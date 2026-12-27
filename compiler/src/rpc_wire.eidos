@@ -70,7 +70,7 @@ send :: () -> Text ->{IO} Result(Text, ()) {
 }
 
 register :: Inbox -> Rpc.Message ->{IO} bool {
-    (Inbox(_, pending), Rpc.Request(id, method, _)) if (Rpc.supports(method)) => {
+    (Inbox(_, pending), Rpc.Request(id, method, _)) if (Rpc.supports(method) || CompilerService.supports(method)) => {
         Async.modify(pending, m => (Dict.insert(m, id, false), ()));
         true
     },
@@ -110,7 +110,7 @@ listen :: Inbox ->{IO} Result(Text, ()) {
 }
 
 cancelled :: Inbox -> Rpc.Message -> bool ->{IO} Option(Text) {
-    (Inbox(_, pending), Rpc.Request(id, method, _), done) if (Rpc.supports(method)) => Async.modify(
+    (Inbox(_, pending), Rpc.Request(id, method, _), done) if (Rpc.supports(method) || CompilerService.supports(method)) => Async.modify(
         pending,
         fn(m) {
             match {

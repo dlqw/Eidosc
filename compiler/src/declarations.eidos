@@ -61,9 +61,9 @@ fieldAttributes :: Tree.Cursor -> Array(Tree.Node) -> Result(
         (name, after) := identifier(advance(p))?;
         label := value(name);
         (args, rest) := match (label) {
-            (_) if (has(attrs, label)) => Err(failure(p, "duplicate JSON field attribute")),
-            ("jsonSkip") => Ok(([], after)),
-            ("jsonDefault") => {
+            (_) if (has(attrs, label)) => Err(failure(p, "duplicate field attribute")),
+            ("jsonSkip" | "nonEmpty") => Ok(([], after)),
+            ("jsonDefault" | "min" | "max" | "minLength" | "maxLength" | "validate") => {
                 (expr, close) := ExprSyntax.expression(expect(after, "(")?)?;
                 Ok(([expr], expect(close, ")")?))
             },
@@ -89,7 +89,7 @@ field :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         (attrs, start) := fieldAttributes(p, [])?;
         match {
             (_) if (look(start) != ":") => Err(
-                failure(start, "JSON attributes require a named field")
+                failure(start, "field attributes require a named field")
             ),
             (_) if (has(attrs, "jsonSkip") && (has(attrs, "jsonName") || has(attrs, "jsonAlias"))) => Err(
                 failure(p, "a skipped field cannot have JSON names")

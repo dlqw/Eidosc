@@ -16,64 +16,72 @@ generic :: Ir.Module -> Text -> bool {
     }(Dict.get(bodies(m), key)),
 }
 
-reserve :: Ir.Module -> Storage.Context -> usize -> (Dict.Map(Text, usize), Set.Set(Text)) -> NativePlan.Definition -> (
-    Dict.Map(Text, usize),
-    Set.Set(Text)
-) {
-    (
-        m,
-        storage,
-        budget,
-        (counts, names),
-        NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), b)
-    ) => {
+// A replayed instance has no body in memory. These are the only facts
+// about it needed by the sharing budget and the musttail constraint.
+pub Profile :: union { Profile(bool, Array(Text)) }
+
+pub profile :: NativeLoans.Info -> Profile {
+    (NativeLoans.Info(NativePlan.Definition(_, _, body), sites, _, mode)) => {
+        targets := Array.filterMap(r => Dict.get(sites, r), Set.toArray(Ir.tails(body)));
+        Profile(mode == ValueAbi.SharedTail, targets)
+    },
+}
+
+Reservation :: alias (Dict.Map(Text, usize), Set.Set(Text), Dict.Map(Text, Array(Text)));
+
+reserve :: Ir.Module -> usize -> Reservation -> (Text, Text, Profile) -> Reservation {
+    (m, budget, (counts, names, edges), (symbol, key, Profile(wide, targets))) => {
         n := Dict.get(counts, key) orelse 0;
         shared := n >= budget && generic(m, key);
-        // A musttail edge with a large product or vector result needs the
-        // same explicit return slot on both ends, even within the budget.
-        wide := match {
-            (true) => false,
-            (false) => match {
-                (Ok(s)) => startsWith("{", s) || startsWith("<", s),
-                (Err(_)) => true,
-            }(NativeLayout.ty(storage, Ir.start(b), Ir.result(b))),
-        }(Set.isEmpty(Ir.tails(b)));
-        chosen := match {
+        chosen := match (shared || wide) {
             (true) => Set.insert(names, symbol),
             (false) => names,
-        }(shared || wide);
-        (Dict.insert(counts, key, n + 1), chosen)
+        };
+        next := match (isEmpty(targets)) {
+            (true) => edges,
+            (false) => Dict.insert(edges, symbol, targets),
+        };
+        (Dict.insert(counts, key, n + 1), chosen, next)
     },
 }
 
 @tailrec
-propagate :: Dict.Map(Text, NativeLoans.Info) -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
+propagate :: Dict.Map(Text, Array(Text)) -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
     (_, chosen, Nil) => chosen,
-    (entries, chosen, Cons(symbol, rest)) => match {
-        (None) => propagate(entries, chosen, rest),
-        (Some(NativeLoans.Info(NativePlan.Definition(_, _, b), sites, _))) => {
-            targets := Array.filterMap(r => Dict.get(sites, r), Set.toArray(Ir.tails(b)));
-            (all, work) := fold(
-                match {
-                    ((seen, queue), k) if (seen.contains(k)) => (seen, queue),
-                    ((seen, queue), k) => (Set.insert(seen, k), Cons(k, queue)),
-                },
-                (chosen, rest),
-                targets
-            );
-            propagate(entries, all, work)
-        },
-    }(Dict.get(entries, symbol)),
+    (entries, chosen, Cons(symbol, rest)) => {
+        (all, work) := fold(
+            match {
+                ((seen, queue), k) if (seen.contains(k)) => (seen, queue),
+                ((seen, queue), k) => (Set.insert(seen, k), Cons(k, queue)),
+            },
+            (chosen, rest),
+            Dict.get(entries, symbol) orelse []
+        );
+        propagate(entries, all, work)
+    },
 }
 
-pub select :: NativePlan.Plan -> NativeLoans.Table -> Storage.Context -> usize -> Set.Set(Text) {
-    (plan, NativeLoans.Table(entries, _), storage, budget) => {
-        (_, chosen) := fold(
-            reserve(NativePlan.program(plan), storage, budget),
-            (Dict.empty(), Set.empty()),
-            NativePlan.definitions(plan)
+pub decide :: Ir.Module -> usize -> Array((Text, Text, Profile)) -> Set.Set(Text) {
+    (m, budget, items) => {
+        (_, chosen, edges) := fold(
+            reserve(m, budget), (Dict.empty(), Set.empty(), Dict.empty()), items
         );
-        propagate(entries, chosen, fold(fn(xs, k) { Cons(k, xs) }, Nil, Set.toArray(chosen)))
+        propagate(edges, chosen, fold(fn(xs, k) { Cons(k, xs) }, Nil, Set.toArray(chosen)))
+    },
+}
+
+pub select :: NativePlan.Plan -> NativeLoans.Table -> usize -> Set.Set(Text) {
+    (plan, NativeLoans.Table(entries, _), budget) => {
+        items := map(match {
+            (NativePlan.Definition(name, NativePlan.Instance(k, _, _), _)) => {
+                item := match (Dict.get(entries, name)) {
+                    (Some(info)) => profile(info),
+                    (None) => Profile(false, []),
+                };
+                (name, k, item)
+            },
+        }, NativePlan.definitions(plan));
+        decide(NativePlan.program(plan), budget, items)
     },
 }
 
@@ -103,7 +111,7 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> (Llvm.Frame, 
     ) => {
         sites := match {
             (NativeLoans.Table(entries, _)) => match {
-                (Some(NativeLoans.Info(_, calls, _))) => calls,
+                (Some(NativeLoans.Info(_, calls, _, _))) => calls,
                 (None) => Dict.empty(),
             }(Dict.get(entries, symbol)),
         }(Llvm.loans(context(f)));
@@ -191,25 +199,26 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
 }
 
 intern :: Text -> Text -> Text -> Llvm.Unit -> (Llvm.Unit, Text, Text) {
-    (shape, wanted, definition, Llvm.Unit(defs, names, todo, debug, trace)) => match {
-        (Some(name)) => (Llvm.Unit(defs, names, todo, debug, trace), name, ""),
+    (shape, wanted, definition, Llvm.Unit(defs, names, todo, debug, trace, log)) => match {
+        (Some(name)) => (Llvm.Unit(defs, names, todo, debug, trace, EmitLog.worker(log, name)), name, ""),
         (None) => (
-            Llvm.Unit(defs, Dict.insert(names, shape, wanted), todo, debug, trace),
+            Llvm.Unit(defs, Dict.insert(names, shape, wanted), todo, debug, trace, EmitLog.worker(log, wanted)),
             wanted,
             definition
         ),
     }(Dict.get(names, shape)),
 }
 
-pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
-    (f, Llvm.Code(_, saved), body, linkage, params, suffix) => match {
+pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> DebugFlow.Plan -> Llvm.Code {
+    (f, Llvm.Code(_, saved), body, linkage, params, plan) => match {
         (Direct) => body,
         (Slots(key, _, targets)) => {
             (unit, source) := Llvm.finish(body);
             name := Llvm.name(f);
             result := Llvm.result(f);
             wanted := concat(["worker.", name]);
-            (inputs, prefix) := loopHeader(f, params);
+            suffix := DebugFlow.suffix(plan);
+            (inputs, prefix) := loopHeader(f, params, concat(DebugFlow.slots(plan)));
             shape := join("\0", ["worker", key, inputs, result, suffix, prefix, source]);
             definition := concat(
                 [
@@ -265,8 +274,10 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Ll
     }(dispatch(f)),
 }
 
-loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
-    (f, params) => {
+// Stack slots for aggregate debug values must dominate every iteration.
+// bb0 is a loop body when a shared worker has a self tail call.
+loopHeader :: Llvm.Frame -> Text -> Text -> (Text, Text) {
+    (f, params, slots) => {
         b := Llvm.body(f);
         edges := Array.filterMap(
             match {
@@ -278,7 +289,8 @@ loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
             TailCalls.code(b)
         );
         match {
-            (true) => (params, ""),
+            (true) if (slots == "") => (params, ""),
+            (true) => (params, concat(["entry:\n", slots, "  br label %bb0\n"])),
             (false) => {
                 regs := Ir.params(Ir.block(b, 0));
                 initial := map(r => concat([repr(f, r), " %initial", show(r)]), regs);
@@ -311,7 +323,7 @@ loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
                 (
                     join(", ", initial),
                     concat(
-                        ["entry:\n  br label %again\nagain:\n", concat(nodes), "  br label %bb0\n"]
+                        ["entry:\n", slots, "  br label %again\nagain:\n", concat(nodes), "  br label %bb0\n"]
                     )
                 )
             },

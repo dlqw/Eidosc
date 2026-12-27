@@ -1,0 +1,227 @@
+// Rebuild the helper stack when a private instance changes its requests.
+// Repeated requests carry a stable label. If the original requester has
+// disappeared, the first remaining use registers the complete request.
+use EmitLog.Step;
+
+Events :: alias Array((Text, Text));
+Bindings :: alias Dict.Map(Text, (Text, Text));
+Stack :: alias List((Text, Text));
+pub Slots :: alias Array(usize);
+pub Index :: alias Array((Text, Text));
+pub Edits :: alias Dict.Map(usize, Text);
+pub Emitter :: alias (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code));
+pub Renderer :: alias (Llvm.Code -> Text -> Llvm.Request -> Result(Ir.Error, Llvm.Code));
+
+pub Restored :: union { Restored(Llvm.Unit, Array(EmitLog.Step), Slots, Edits) }
+State :: union { State(Llvm.Unit, Stack, Array(EmitLog.Step), Slots, Edits) }
+Replay :: union { Replay(Llvm.Unit, Stack, Events) }
+
+helper :: Text -> Text -> bool {
+    (tag, value) => Text.startsWith("n", tag) && Text.startsWith("gen.", value),
+}
+
+@tailrec
+registrations :: Events -> usize -> Bindings -> Result((), Bindings) {
+    (events, i, table) if (i == size(events)) => Ok(table),
+    (events, i, table) => match (events.at(i)) {
+        (Some((tag, name))) if (helper(tag, name)) => match (events.at(i + 1)) {
+            (Some(("r", payload))) if (!Dict.contains(table, name)) => {
+                key := Option.toResult((), Text.slice(tag, 1, Text.byteLength(tag)))?;
+                registrations(events, i + 2, Dict.insert(table, name, (key, payload)))
+            },
+            (_) => Err(()),
+        },
+        (Some(("r", _)) | None) => Err(()),
+        (_) => registrations(events, i + 1, table),
+    },
+}
+
+reference :: Bindings -> Replay -> Text -> Result((), Replay) {
+    (table, Replay(Llvm.Unit(d, n, Nil, info, trace, log), todo, out), name) => {
+        (key, payload) := Option.toResult((), Dict.get(table, name))?;
+        match (Dict.get(n, key)) {
+            (Some(label)) if (label == name) =>
+                Ok(Replay(Llvm.Unit(d, n, Nil, info, trace, log), todo, out.append(("h", name)))),
+            (None) => {
+                unit := Llvm.Unit(d, Dict.insert(n, key, name), Nil, info, trace, log);
+                registered := out.append((Text.concat(["n", key]), name)).append(("r", payload));
+                Ok(Replay(unit, Cons((name, payload), todo), registered))
+            },
+            (_) => Err(()),
+        }
+    },
+    (_, _, _) => Err(()),
+}
+
+event :: Bindings -> Replay -> (Text, Text) -> Result((), Replay) {
+    (labels, s, ("h", name)) => reference(labels, s, name),
+    (labels, s, (tag, value)) if (helper(tag, value)) => reference(labels, s, value),
+    (_, s, ("r", _)) => Ok(s),
+    (_, Replay(unit, todo, out), item) =>
+        Ok(Replay(NativeMemo.effect(unit, item)?, todo, out.append(item))),
+}
+
+pub external :: (Text, Text) -> Option((Text, Text)) {
+    (("r", _)) => None,
+    ((tag, name)) if (helper(tag, name)) => None,
+    (item) => NativeMemo.external(item),
+}
+
+// Re-emitted chunks were produced by the regular LLVM emitter. Its
+// pending stack already has the same reverse order as Native.prepare.
+changed :: Llvm.Code -> (Llvm.Unit, Stack, Events, Text) {
+    (code) => match (Llvm.finish(code)) {
+        ((Llvm.Unit(d, n, requests, info, trace, log), text)) => {
+            queue := List.foldLeft(match {
+                (xs, (name, r)) => Cons((name, NativeRequests.save(r)), xs),
+            }, Nil, requests);
+            (Llvm.Unit(d, n, Nil, info, trace, EmitLog.pause(log)), queue, EmitLog.events(log), text)
+        },
+    },
+}
+
+compatible :: Index -> usize -> Text -> Text -> Events -> Events -> Text -> bool {
+    (index, prior, name, source, before, after, text) => {
+        (digest, header) := LlvmParts.index(text);
+        same := match (index.at(prior)) {
+            (Some((old, stub))) if (Array.any(match { (("w", _)) => true, (_) => false }, before)) =>
+                old == digest && stub == header,
+            (Some((_, stub))) => stub == header,
+            (None) if (name == source) => NativeMemo.privateBody(name, header),
+            (None) => Text.startsWith("gen.", name) && Text.contains(Text.concat(["@", name, "("]), header),
+        };
+        same && Array.filterMap(external, before) == Array.filterMap(external, after)
+    },
+}
+
+record :: Index -> State -> usize -> Text -> Text -> Array(usize) -> Events -> Llvm.Code -> Result((), State) {
+    (index, State(_, todo, steps, slots, edits), prior, name, source, mask, old, code) => {
+        (next, queue, events, text) := changed(code);
+        match (compatible(index, prior, name, source, old, events, text)) {
+            (true) => {
+                i := size(slots);
+                step := Step(i, name, source, mask, events);
+                pending := List.foldLeft(fn(xs, item) { Cons(item, xs) }, todo, queue);
+                Ok(State(next, pending, steps.append(step), slots.append(prior), Dict.insert(edits, i, text)))
+            },
+            (false) => Err(()),
+        }
+    },
+}
+
+keep :: Bindings -> State -> usize -> EmitLog.Step -> Result((), State) {
+    (labels, State(unit, todo, steps, slots, edits), prior, Step(_, name, source, mask, events)) =>
+        match (Array.tryFold(event(labels), Replay(unit, todo, []), events)?) {
+            (Replay(next, queue, updated)) => {
+                step := Step(size(slots), name, source, mask, updated);
+                Ok(State(next, queue, steps.append(step), slots.append(prior), edits))
+            },
+        },
+}
+
+chunk :: Index -> Bindings -> Set.Set(Text) -> Emitter -> State -> (usize, EmitLog.Step) -> Result((), State) {
+    (index, _, dirty, emit, State(unit, todo, steps, slots, edits), (prior, Step(_, name, source, mask, events)))
+        if (source != "" && Set.contains(dirty, source)) => {
+        code := Result.mapError(_ => (), emit(Llvm.recordCode(Llvm.begin(unit)), name, source, mask))?;
+        record(index, State(unit, todo, steps, slots, edits), prior, name, source, mask, events, code)
+    },
+    (_, labels, _, _, s, (prior, item)) => keep(labels, s, prior, item),
+}
+
+@tailrec
+span :: Slots -> usize -> usize -> Slots {
+    (xs, i, end) if (i >= end) => xs,
+    (xs, i, end) => span(xs.append(i), i + 1, end),
+}
+
+wrapper :: Bindings -> usize -> State -> EmitLog.Step -> Result((), State) {
+    (labels, n, State(unit, todo, steps, slots, edits), Step(end, "", "", [], events)) if (end >= n) =>
+        match (Array.tryFold(event(labels), Replay(unit, todo, []), events)?) {
+            (Replay(next, queue, updated)) => {
+                all := span(slots, n, end);
+                Ok(State(next, queue, steps.append(Step(size(all), "", "", [], updated)), all, edits))
+            },
+        },
+    (_, _, _, _) => Err(()),
+}
+
+Requests :: alias Dict.Map(Text, EmitLog.Step);
+Setup :: union { Setup(Index, Bindings, Set.Set(Text), Emitter, Renderer) }
+
+newHelper :: Index -> Renderer -> State -> Text -> Text -> Result((), State) {
+    (index, render, State(unit, todo, steps, slots, edits), name, payload) => {
+        request := Option.toResult((), NativeRequests.load(payload))?;
+        (source, mask) := match (request) {
+            (Llvm.Loaned(source, mask)) => (source, mask),
+            (_) => ("", []),
+        };
+        code := Result.mapError(_ => (), render(Llvm.recordCode(Llvm.begin(unit)), name, request))?;
+        record(index, State(unit, todo, steps, slots, edits), size(index), name, source, mask, [], code)
+    },
+}
+
+unused :: EmitLog.Step -> bool {
+    (Step(_, _, _, _, events)) => isEmpty(Array.filterMap(external, events)),
+}
+
+// The wrapper may occupy several chunks. All helpers after it occupy
+// exactly one chunk each. The final marker only records runtime includes.
+finish :: Bindings -> Requests -> State -> EmitLog.Step -> Option(Restored) {
+    (labels, remaining, State(unit, Nil, steps, slots, edits), Step(0, "", "", [], events))
+        if (Array.all(unused, Dict.values(remaining))) =>
+        match (Result.toOption(Array.tryFold(event(labels), Replay(unit, Nil, []), events))?) {
+            (Replay(last, Nil, updated)) =>
+                Some(Restored(last, steps.append(Step(0, "", "", [], updated)), slots, edits)),
+            (_) => None,
+        },
+    (_, _, _, _) => None,
+}
+
+@tailrec
+prepare :: Setup -> Requests -> State -> Option(Stack) -> EmitLog.Step -> Option(Restored) {
+    (setup, old, State(unit, Nil, steps, slots, edits), Some(later), last) =>
+        prepare(setup, old, State(unit, later, steps, slots, edits), None, last),
+    (Setup(_, labels, _, _, _), old, state, None, last) if (
+        match (state) { (State(_, Nil, _, _, _)) => true, (_) => false }
+    ) => finish(labels, old, state, last),
+    (setup, old, State(unit, Cons((name, payload), rest), steps, slots, edits), Some(later), last)
+        if (NativeRequests.deferred(payload)) =>
+        prepare(setup, old, State(unit, rest, steps, slots, edits), Some(Cons((name, payload), later)), last),
+    (Setup(index, labels, dirty, emit, render), old,
+        State(unit, Cons((name, payload), rest), steps, slots, edits), waiting, last) => {
+        state := State(unit, rest, steps, slots, edits);
+        next := match (Dict.get(old, name)) {
+            (Some(Step(i, k, source, mask, events))) if (
+                Option.map(match { ((_, bytes)) => bytes }, Dict.get(labels, name)) == Some(payload)
+            ) => Result.toOption(chunk(index, labels, dirty, emit, state, (i, Step(i, k, source, mask, events)))),
+            (None) => Result.toOption(newHelper(index, render, state, name, payload)),
+            (_) => None,
+        }?;
+        prepare(Setup(index, labels, dirty, emit, render), Dict.remove(old, name), next, waiting, last)
+    },
+    (_, _, _, _, _) => None,
+}
+
+pub replay :: Llvm.Unit -> Index -> Array(EmitLog.Step) -> usize -> Slots -> Array(EmitLog.Step) ->
+    Set.Set(Text) -> Emitter -> Renderer -> Option(Restored) {
+    (unit, index, steps, n, slots, prefix, dirty, emit, render) if (size(steps) >= n + 2) => {
+        labels := Result.toOption(Array.tryFold(match {
+            (out, Step(_, _, _, _, events)) => registrations(events, 0, out),
+        }, Dict.empty(), steps))?;
+        start := State(unit, Nil, [], [], Dict.empty());
+        first := Result.toOption(Array.tryFold(
+            chunk(index, labels, dirty, emit), start, Array.zip(slots, prefix)
+        ))?;
+        state := Result.toOption(wrapper(labels, n, first, steps.at(n)?))?;
+        helpers := Array.drop(n + 1, Array.take(size(steps) - 1, steps));
+        table := fold(match {
+            (out, Step(i, k, source, mask, events)) => Dict.insert(out, k, Step(i, k, source, mask, events)),
+        }, Dict.empty(), helpers);
+        match (size(table) == size(helpers) && size(table) == size(labels)) {
+            (true) => prepare(Setup(index, labels, dirty, emit, render), table, state, Some(Nil),
+                steps.at(size(steps) - 1)?),
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _, _, _, _, _) => None,
+}

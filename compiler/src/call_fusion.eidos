@@ -1,0 +1,160 @@
+use Ir.{bodies, code, reg, ty, world};
+
+// Expose a producer or a consumer across an ordinary call only if an
+// existing fusion proof can eliminate that exact intermediate value.
+// Decisions use one immutable module, irrespective of declaration order.
+Link :: union { Link(usize, usize, usize) }
+
+source :: Ir.Callee -> bool {
+    (c) => Ir.key(c) == "range" || TextParts.producer(Ir.key(c)) || Pipelines.stage(c),
+}
+
+sink :: Ir.Callee -> bool {
+    (c) => Pipelines.folding(c) || Pipelines.sizeCall(c) || Pipelines.stage(c) ||
+        Fusion.interval(Ir.key(c)) != None,
+}
+
+possible :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => source(c) || sink(c),
+    (_) => false,
+}
+
+// Only pair definitions with consumers in the same straight-line region.
+// All arguments have already been evaluated, even if the callee ignores
+// one of its parameters or uses a different argument order.
+links :: Ir.Body -> usize -> Ir.Block -> Array(Link) {
+    (b, i, part) if (Array.any(possible, code(part))) => {
+        index := Callbacks.index(code(part));
+        Array.flatMap(match {
+            (Ir.Instruction(_, d, Ir.Direct(c), args, _)) => Array.filterMap(fn(arg) {
+                r := reg(arg);
+                match (ty(b, r), Dict.get(index, r)) {
+                    (Ty.Apply(Ty.Name("Array"), _), Some(Ir.Instruction(_, _, Ir.Direct(p), _, _))) =>
+                        match (source(p), sink(c)) {
+                            (true, false) => Some(Link(i, r, d)),
+                            (false, true) => Some(Link(i, r, r)),
+                            (_, _) => None,
+                        },
+                    (_, _) => None,
+                }
+            }, args),
+            (_) => [],
+        }, code(part))
+    },
+    (_, _, _) => [],
+}
+
+nested :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Closure(_), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Invoke(_, _), _, _)) => true,
+    (_) => false,
+}
+
+// An inlined operation keeps its original offset in the same file.
+// Across files only move total operations and collection dispatch.
+// Calls to the reducer still execute in the reducer's own frame.
+file :: Catalog.World -> Text -> Option(Text) {
+    (w, key) => {
+        parent := Array.get(Text.split("$lambda", key), 0)?;
+        match (Catalog.decl(Catalog.get(w, parent)?)) {
+            (Library.Decl(_, Project.Unit(_, _, _, Source.Buffer(path, _, _, _), _), _, _)) => Some(path),
+        }
+    },
+}
+
+movable :: Ir.Module -> Ir.Body -> Ir.Instruction -> bool {
+    (_, _, Ir.Instruction(_, _, Ir.Partial(_), _, _)) => true,
+    (_, _, Ir.Instruction(_, _, Ir.Closure(_), _, _)) => true,
+    (_, _, Ir.Instruction(_, _, Ir.Elements, [], _)) => true,
+    (m, b, inst) => possible(inst) || Callbacks.total(m, b, code(Ir.block(b, 0)), inst),
+}
+
+local :: Ir.Module -> Text -> Ir.Instruction -> bool {
+    (m, owner, Ir.Instruction(_, _, Ir.Direct(c), _, _)) => match (file(world(m), owner)) {
+        (Some(path)) => file(world(m), Ir.key(c)) == Some(path),
+        (None) => false,
+    },
+    (_, _, _) => false,
+}
+
+helper :: Ir.Module -> Text -> Ir.Instruction -> Option(Ir.Body) {
+    (m, owner, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, sig, Ir.Ordinary)), _, _)) if (
+        owner != k && !Ty.quantified(sig)
+    ) => {
+        sym := Catalog.get(world(m), k)?;
+        target := Dict.get(bodies(m), k)?;
+        node := Catalog.node(sym);
+        match (Library.origin(Catalog.decl(sym)) == Library.User &&
+            !Catalog.has(node, "tailrec") && !Catalog.has(node, "requireSimd") &&
+            !Catalog.has(node, "host") && size(code(Ir.block(target, 0))) <= 64 &&
+            Dispatch.implementation(world(m), k, sig) == k &&
+            !Ir.anyInstruction(inst => TailCalls.target(inst) == Some(k), target)) {
+            (false) => None,
+            (true) if (sig == Ir.signature(target)) => Some(target),
+            // Polymorphic captures belong to the original specialization.
+            // Keep the call until those captures can be renamed together.
+            (true) if (Ir.anyInstruction(nested, target)) => None,
+            (true) => Result.toOption(Specialize.body(m, target, sig, [])),
+        }
+    },
+    (_, _, _) => None,
+}
+
+defines :: usize -> Ir.Instruction -> bool {
+    (r, Ir.Instruction(_, d, _, _, _)) => r == d,
+}
+
+eliminated :: Text -> Ir.Module -> Ir.Body -> usize -> usize -> bool {
+    (owner, m, b, i, r) => {
+        ops := code(Ir.block(b, i));
+        match (Array.any(defines(r), ops)) {
+            (false) => true,
+            (true) => {
+                counts := Fusion.references(b);
+                index := Callbacks.index(ops);
+                Array.any(fn(inst) {
+                    !defines(r, inst) && match (TextParts.fusion(m, counts, index, inst)) {
+                        (Some((src, _))) if (src == r) => true,
+                        (_) => match (Pipelines.plan(owner, m, b, counts, ops, inst)) {
+                            (Some(Pipelines.Plan(_, _, _, remove, edits))) =>
+                                contains(r, remove) || Array.any(defines(r), edits),
+                            (_) => false,
+                        },
+                    }
+                }, ops)
+            },
+        }
+    },
+}
+
+attempt :: Ir.Module -> Text -> Ir.Body -> Link -> Option(Ir.Body) {
+    (m, owner, b, Link(i, sourceReg, callReg)) => {
+        ops := code(Ir.block(b, i));
+        _ := Array.find(defines(sourceReg), ops)?;
+        inst := Array.find(defines(callReg), ops)?;
+        child := helper(m, owner, inst)?;
+        sameFile := local(m, owner, inst);
+        expanded := match (sameFile || Array.all(movable(m, child), code(Ir.block(child, 0)))) {
+            (true) => Inline.linear(sameFile, b, i, inst, child),
+            (false) => None,
+        }?;
+        next := Fusion.ranges(world(m), expanded);
+        match (eliminated(owner, m, next, i, sourceReg)) {
+            (true) => Result.toOption(Verify.schedule(m, next)),
+            (false) => None,
+        }
+    },
+}
+
+pub expose :: Ir.Module -> Text -> Ir.Body -> Option(Ir.Body) {
+    (m, owner, b) if (Ir.anyInstruction(possible, b)) => {
+        sites := Array.flatMap(xs => xs, Array.mapIndexed(links(b), Ir.blocks(b)));
+        fold(fn(last, site) {
+            match (attempt(m, owner, last orelse b, site)) {
+                (None) => last,
+                (Some(next)) => Some(next),
+            }
+        }, None, sites)
+    },
+    (_, _, _) => None,
+}

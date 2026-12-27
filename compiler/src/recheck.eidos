@@ -14,12 +14,71 @@ Layers :: union {
     )
 }
 
+// The caller has checked all declaration identities and non-function
+// shapes. Each row belongs to the exact previously expanded syntax.
+Usage :: union { Usage(Array(Text), bool, bool) }
+Links :: union { Links(Dict.Map(Text, Usage), Array(Array(Text))) }
+
+inspect :: Dict.Map(Text, Tree.Node) -> Dict.Map(Text, Usage) -> Set.Set(Text) ->
+    Library.Decl -> (Text, Usage, bool) {
+    (before, cached, names, d) => {
+        k := key(d);
+        n := node(d);
+        same := Dict.get(before, k) == Some(n);
+        match (same, Dict.get(cached, k)) {
+            (true, Some(Usage(calls, context, staged))) =>
+                (k, Usage(calls, context, staged), context || staged),
+            (_, _) => {
+                calls := Items.sortedUnique(filter(Set.contains(names), Groups.references([], [], n)));
+                context := Groups.contextual(d);
+                staged := Tree.anyWhere(_ => true, item =>
+                    Tree.form(item) == Tree.MacroCall || Tree.form(item) == Tree.TypedCall, n);
+                (k, Usage(calls, context, staged), !same || context || staged)
+            },
+        }
+    },
+}
+
+dependencies :: Dict.Map(Text, Tree.Node) -> Option(Links) -> Array(Library.Decl) ->
+    Dict.Map(Text, Lower.Entry) -> (Links, Dict.Map(Text, Lower.Entry)) {
+    (before, prior, functions, saved) => {
+        names := Items.set(map(key, functions));
+        (cached, previous) := match (prior) {
+            (Some(Links(items, groups))) => (items, groups),
+            (None) => (Dict.empty(), []),
+        };
+        rows := map(inspect(before, cached, names), functions);
+        facts := fold(match {
+            (out, (k, item, _)) => Dict.insert(out, k, item),
+        }, Dict.empty(), rows);
+        graph := Dict.mapValues(match { (_, Usage(calls, _, _)) => calls }, facts);
+        changed := Array.filterMap(match { ((k, _, true)) => Some(k), (_) => None }, rows);
+        affected := Components.dependents(graph, changed);
+        valid := Dict.filter(fn(k, _) {
+            Set.contains(names, k) && !Dict.contains(affected, k)
+        }, saved);
+        // Changes to literals and source positions keep the same order.
+        groups := match (Option.isSome(prior) && facts == cached) {
+            (true) => previous,
+            (false) => {
+                seeds := Array.filterMap(match {
+                    ((k, Usage(_, true, _), _)) => Some(k),
+                    (_) => None,
+                }, rows);
+                Groups.ordered(graph, seeds)
+            },
+        };
+        (Links(facts, groups), valid)
+    },
+}
+
 pub Frozen :: opaque union {
     Frozen(
         Dict.Map(Text, Catalog.Symbol),
         Dict.Map(Text, Typed.Definition),
         Layers,
-        Dict.Map(Text, Lower.Entry)
+        Dict.Map(Text, Lower.Entry),
+        Option(Links)
     )
 }
 
@@ -53,7 +112,7 @@ frozen :: Groups.Checked -> Ir.Module -> Layers -> Dict.Map(Text, Lower.Entry) -
             (false) => Some(Frozen(symbols, stable, layers, Dict.filter(
                 fn(name, _) { Dict.contains(stable, name) },
                 entries
-            ))),
+            ), None)),
         }
     },
 }
@@ -70,7 +129,7 @@ restore :: Catalog.World -> Text -> Catalog.Symbol -> Catalog.World {
 }
 
 pub first :: Groups.Checked -> Ir.Module -> Dict.Map(Text, Lower.Entry) -> Result(
-    Driver.Failure, Option(Frozen)
+    Driver.Failure, (Option(Frozen), Ir.Module)
 ) {
     (Groups.Checked(world, defs), m, entries) => {
         a := Saturate.optimize(Saturate.Recheck, m, defs)?;
@@ -78,13 +137,13 @@ pub first :: Groups.Checked -> Ir.Module -> Dict.Map(Text, Lower.Entry) -> Resul
         c := FoldFusion.optimize(b, defs)?;
         d := TextFusion.optimize(c, defs)?;
         checked := Groups.Checked(world, defs);
-        _ := Lower.contracts(checked, d)?;
+        verified := Lower.contracts(checked, d)?;
         layers := Layers(Ir.bodies(m), Ir.bodies(a), Ir.bodies(b), Ir.bodies(c), Ir.bodies(d));
-        Ok(frozen(checked, d, layers, entries))
+        Ok((frozen(checked, d, layers, entries), verified))
     },
 }
 
-owner :: Text -> Text {
+pub owner :: Text -> Text {
     (name) => Text.split("$", name).at(0) orelse name,
 }
 
@@ -110,18 +169,34 @@ select :: Set.Set(Text) -> Ir.Module -> Dict.Map(Text, Ir.Body) {
     (dirty, m) => Dict.filter(fn(k, _) { Set.contains(dirty, owner(k)) }, Ir.bodies(m)),
 }
 
-pub verify :: Frozen -> Resolve.Program -> Dict.Map(Text, Lower.Entry) -> Result(
-    Driver.Failure, (Groups.Checked, Dict.Map(Text, Lower.Entry), usize, Option(Frozen))
+// A group can force re-inference of remaining candidates. Only bodies
+// whose actual definitions were restored can participate in IR replay.
+pub retained :: Dict.Map(Text, Lower.Entry) -> Set.Set(Text) -> Dict.Map(Text, Lower.Entry) {
+    (entries, reused) if (size(entries) == size(reused)) => entries,
+    (entries, reused) => Dict.filter(fn(k, _) { Set.contains(reused, k) }, entries),
+}
+
+pub verify :: Option(u64) -> Frozen -> Resolve.Program -> Dict.Map(Text, Tree.Node) ->
+    Dict.Map(Text, Lower.Entry) ->{IO} Result(
+    Driver.Failure, (Groups.Checked, Dict.Map(Text, Lower.Entry), usize, (Option(Frozen), Option(Ir.Module), Option(Set.Set(Text))), MacroCache.Cache)
 ) {
-    (Frozen(symbols, stable, Layers(raw, a, b, c, d), saved), Resolve.Program(index, decls, pass), old) => {
+    (start, Frozen(symbols, stable, Layers(raw, a, b, c, d), saved, prior),
+        Resolve.Program(index, decls, pass), before, available) => {
+        functions := filter(item => Library.executable(item, false) && Tree.form(node(item)) == Tree.Function, decls);
+        (links, candidates) := dependencies(before, prior, functions, available);
+        order := match (links) { (Links(_, groups)) => groups };
+        checkingNames := BuildTime.report(start, "check dependencies");
         rebuilt := Catalog.build(Resolve.Program(index, decls, pass))?;
         world := Groups.validate(Dict.foldLeft(restore, rebuilt, symbols), decls)?;
-        users := filter(item => Library.executable(item, false), decls);
-        (_, checked) := Result.mapError(
+        solving := BuildTime.report(checkingNames, "check catalog");
+        (after, checked, reused) := Result.mapError(
             Expand.annotate(pass),
-            Groups.analyzeBodies(world, users, pass, false, Lower.saved(old), Execution.All)
+            Groups.local(world, functions, pass, Lower.saved(candidates), order)
         )?;
+        lowering := BuildTime.report(solving, "check solve");
+        old := retained(candidates, reused);
         (local, current, hits) := Lower.cached(checked, old)?;
+        optimizing := BuildTime.report(lowering, "check lower");
         env := Ir.world(local);
         (defs, dirty) := match (checked) {
             (Groups.Checked(_, items)) => (
@@ -142,8 +217,14 @@ pub verify :: Frozen -> Resolve.Program -> Dict.Map(Text, Lower.Entry) -> Result
         folded := merge(env, dirty, c, three);
         texts := TextFusion.selected(folded, defs, Dict.entries(three))?;
         final := merge(env, dirty, d, select(dirty, texts));
-        _ := Lower.contracts(Groups.Checked(env, defs), final)?;
+        checking := BuildTime.report(optimizing, "check optimizeChanged");
+        complete := Groups.Checked(env, defs);
+        verified := Lower.contracts(complete, final)?;
+        _ := BuildTime.report(checking, "check contracts");
         layers := Layers(Ir.bodies(input), Ir.bodies(saturated), Ir.bodies(collected), Ir.bodies(folded), Ir.bodies(final));
-        Ok((checked, Dict.unite(saved, current), hits + size(saved), Some(Frozen(symbols, stable, layers, saved))))
+        Ok((
+            complete, Dict.unite(saved, current), hits + size(saved),
+            (Some(Frozen(symbols, stable, layers, saved, Some(links))), Some(verified), Some(dirty)), Expand.cache(after)
+        ))
     },
 }

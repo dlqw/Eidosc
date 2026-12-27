@@ -75,8 +75,47 @@ buffer :: bool -> Text -> NativeAbi.Value -> Array(Text) -> Llvm.Code -> Llvm.Co
     },
 }
 
-fromExternal :: (Llvm.Code, Array(Text)) -> (usize, NativeAbi.Value) -> (Llvm.Code, Array(Text)) {
-    ((code, args), (i, v)) => {
+// Keep the platform ABI exactly as classified. When both conventions
+// already use addresses, the Eidos worker can consume the caller's
+// by-value argument area and write straight into the C result area.
+// Register-coerced records and imports retain their existing buffers.
+Transfer :: union { Transfer(inputs: Set.Set(usize), output: bool) }
+
+available :: Llvm.Context -> Ty.Type -> NativeAbi.Value -> Option(bool) {
+    (ctx, t, v) => {
+        kind := Result.toOption(NativeLayout.of(Llvm.storage(ctx), 0, t))?;
+        match (ValueAbi.indirect(kind), NativeAbi.mode(v)) {
+            (false, _) => Some(false),
+            (true, NativeAbi.Indirect(_)) => Some(true),
+            (_, _) => None,
+        }
+    },
+}
+
+transfer :: Llvm.Context -> Text -> Text -> Array(Ty.Type) -> Ty.Type -> NativeAbi.Signature ->
+    Option(Transfer) {
+    (ctx, key, name, types, out, NativeAbi.Signature(xs, v)) if (ValueAbi.available(ctx, name, key)) => {
+        output := available(ctx, out, v)?;
+        choices := fold(match {
+            (Some(rs), (i, (t, x))) => match (available(ctx, t, x)) {
+                (Some(true)) => Some(Set.insert(rs, i)),
+                (Some(false)) => Some(rs),
+                (None) => None,
+            },
+            (None, _) => None,
+        }, Some(Set.empty()), Items.indexed(Array.zip(types, xs)))?;
+        match (output || !Set.isEmpty(choices)) {
+            (true) => Some(Transfer(choices, output)),
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+fromExternal :: Set.Set(usize) -> (Llvm.Code, Array(Text)) -> (usize, NativeAbi.Value) -> (Llvm.Code, Array(Text)) {
+    (ptrs, (code, args), (i, _)) if (ptrs.contains(i)) =>
+        (code, args.append(concat(["ptr %c", show(i)]))),
+    (_, (code, args), (i, v)) => {
         id := show(i);
         t := NativeAbi.repr(v);
         (next, name) := match {
@@ -180,11 +219,11 @@ result :: Llvm.Code -> NativeAbi.Value -> bool -> Llvm.Code {
     },
 }
 
-pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize -> Result(
+pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Text -> Ty.Type -> usize -> Result(
     Ir.Error,
     Llvm.Code
 ) {
-    (ctx, code, external, internal, sig, scratch) => {
+    (ctx, code, key, external, internal, sig, scratch) => {
         Shape.ensure(0, concat(["duplicate C symbol ", external]), known(code, external) == false)?;
         (types, out, _) := Ty.split(sig, Ty.arity(sig));
         publicTypes := match {
@@ -207,7 +246,11 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
                         ") {\n"
                     ]
                 );
-                (converted, args) := fold(fromExternal, (start, []), Items.indexed(xs));
+                (name, values) := match (transfer(ctx, key, internal, publicTypes, out, abi)) {
+                    (Some(plan)) => (concat(["value.", internal]), plan),
+                    (None) => (internal, Transfer(Set.empty(), false)),
+                };
+                (converted, args) := fold(fromExternal(values.inputs), (start, []), Items.indexed(xs));
                 (body, actual) := match {
                     (0) => (converted, args),
                     (_) => (
@@ -222,19 +265,20 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
                         args.append("i64 %workspace")
                     ),
                 }(scratch);
-                call := line(
-                    body,
-                    [
-                        "%value = call fastcc ",
-                        NativeAbi.repr(v),
-                        " @",
-                        internal,
-                        "(",
-                        Text.join(", ", actual),
-                        ")"
-                    ]
-                );
-                Ok(emit(result(call, v, true), ["}\n"]))
+                match (values.output) {
+                    (true) => {
+                        inputs := Items.concat(["ptr %sret"], actual);
+                        Ok(emit(body, [
+                            "  call fastcc void @", name, "(", Text.join(", ", inputs), ")\n  ret void\n}\n"
+                        ]))
+                    },
+                    (false) => {
+                        call := line(body, [
+                            "%value = call fastcc ", NativeAbi.repr(v), " @", name, "(", Text.join(", ", actual), ")"
+                        ]);
+                        Ok(emit(result(call, v, true), ["}\n"]))
+                    },
+                }
             },
         }(abi)
     },
@@ -254,12 +298,12 @@ importC :: Llvm.Code -> Tree.Node -> Library.Decl -> NativeAbi.Signature -> Resu
     Ir.Error,
     Llvm.Code
 ) {
-    (Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace), body), node, d, abi) => {
+    (Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace, log), body), node, d, abi) => {
         external := Tree.value(node);
         at := Tree.start(node);
         source := concat(["import:C:", external]);
         marker := concat([source, ":", show(abi)]);
-        code := Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace), body);
+        code := Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace, log), body);
         match {
             (Some(_)) if (names.contains(marker)) => Ok(code),
             (Some(first)) => Err(
@@ -284,7 +328,8 @@ importC :: Llvm.Code -> Tree.Node -> Library.Decl -> NativeAbi.Signature -> Resu
                     known(code, external) == false && LlvmHost.reserved(external) == false
                 )?;
                 index := Dict.insert(Dict.insert(names, source, location(d, at)), marker, "");
-                next := Llvm.Code(Llvm.Unit(defs, index, todo, debug, trace), body);
+                updated := EmitLog.bind(EmitLog.bind(log, source, location(d, at)), marker, "");
+                next := Llvm.Code(Llvm.Unit(defs, index, todo, debug, trace, updated), body);
                 match {
                     (NativeAbi.Signature(_, v)) => Ok(
                         Llvm.declare(

@@ -79,7 +79,22 @@ sum :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Library.Decl -> T
             (init, [("tag", tag)]),
             Layout.variants(d)
         )?;
-        Ok(DebugMeta.product(done, name, parts))
+        // Each arm includes the tag so differently aligned products
+        // start at exactly the offset used by its own LLVM layout.
+        match (Layout.managed(Storage.of(ctx), t) && size(parts) > 2) {
+            (false) => Ok(DebugMeta.product(done, name, parts)),
+            (true) => {
+                (final, arms) := fold(match {
+                    ((st, xs), (key, payload)) => {
+                        (next, arm) := DebugMeta.product(
+                            st, Text.concat([name, ".", key, ".case"]), [("tag", tag), ("fields", payload)]
+                        );
+                        (next, xs.append((key, arm)))
+                    },
+                }, (done, [("tag", tag)]), Array.drop(1, parts));
+                Ok(DebugMeta.overlay(final, name, arms))
+            },
+        }
     },
 }
 
@@ -207,7 +222,7 @@ resolve :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Re
     ),
     (ctx, path, s, t) => match {
         (None) => Ok(DebugMeta.pointer(s, "null")),
-        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+        (Some(d)) if (Layout.record(Storage.of(ctx), t)) => {
             v := Option.toResult(Ir.Invalid(0, "missing record"), Layout.variants(d).at(0))?;
             variant(ctx, path, s, Ty.render(t), d, t, v)
         },

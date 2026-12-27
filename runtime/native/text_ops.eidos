@@ -1,13 +1,117 @@
 // Text is already valid UTF-8. A non-empty valid delimiter can only
 // match on a scalar boundary. Empty delimiters advance one scalar.
+
+// Use both lexicographic orders to find a critical factorization.
+// The suffix offsets are zero-based, and length is the matched prefix
+// of the current pair. An offset equal to the size marks the end.
 @tailrec
+suffix :: usize -> usize -> bool -> usize -> usize -> usize -> usize ->{IO} (usize, usize) {
+    (_, size, _, best, next, length, period) if (length >= size - next) => (best, period),
+    (pat, size, reverse, best, next, length, period) => {
+        a := Ram.byte(pat + next + length);
+        b := Ram.byte(pat + best + length);
+        match (a == b) {
+            (true) if (length + 1 == period) =>
+                suffix(pat, size, reverse, best, next + period, 0, period),
+            (true) => suffix(pat, size, reverse, best, next, length + 1, period),
+            (false) if ((a < b) != reverse) => {
+                start := next + length + 1;
+                suffix(pat, size, reverse, best, start, 0, start - best)
+            },
+            (false) => suffix(pat, size, reverse, next, next + 1, 0, 1),
+        }
+    },
+}
+
+@tailrec
+right :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, _, i, size) if (i == size) => i,
+    (pat, p, i, size) => match (Ram.byte(pat + i) == Ram.byte(p + i)) {
+        (true) => right(pat, p, i + 1, size),
+        (false) => i,
+    },
+}
+
+@tailrec
+left :: usize -> usize -> usize -> usize ->{IO} bool {
+    (_, _, i, known) if (i <= known) => true,
+    (pat, p, i, known) => match (Ram.byte(pat + (i - 1)) == Ram.byte(p + (i - 1))) {
+        (true) => left(pat, p, i - 1, known),
+        (false) => false,
+    },
+}
+
+// Two-Way search uses constant extra space. A right-side mismatch
+// rules out all starts up to that mismatch relative to the cut.
+// After a full right match, only a proven period can carry a prefix
+// from this window to the next.
+@tailrec
+twoWay :: usize -> usize -> usize -> usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (_, size, p, end, _, _, _, _) if (size > end - p) => end,
+    (pat, size, p, end, cut, step, overlap, known) => {
+        start := match (cut < known) { (true) => known, (false) => cut };
+        i := right(pat, p, start, size);
+        match (i == size) {
+            (false) => twoWay(pat, size, p + (i - cut + 1), end, cut, step, overlap, 0),
+            (true) => match (left(pat, p, cut, known)) {
+                (true) => p,
+                (false) => twoWay(pat, size, p + step, end, cut, step, overlap, overlap),
+            },
+        }
+    },
+}
+
+periodic :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (pat, size, p, end) => {
+        (a, x) := suffix(pat, size, false, 0, 1, 0, 1);
+        (b, y) := suffix(pat, size, true, 0, 1, 0, 1);
+        (cut, period) := match (a < b) { (true) => (b, y), (false) => (a, x) };
+        match (period <= size - cut && Bytes.equal(pat, pat + period, cut)) {
+            (true) => twoWay(pat, size, p, end, cut, period, size - period, 0),
+            (false) => {
+                skip := match (cut > size - cut) { (true) => cut, (false) => size - cut };
+                twoWay(pat, size, p, end, cut, skip, 0, 0)
+            },
+        }
+    },
+}
+
+// Check eight possible starts together whenever both probes fit.
+// Switch to Two-Way after a failed long comparison with a shared
+// prefix. At the tail there are at most eight windows left to try.
+@tailrec
+scan :: usize -> usize -> usize -> usize -> usize -> u64 -> u64 ->{FFI, IO} usize {
+    (_, size, p, end, _, _, _) if (size > end - p) => end,
+    (pat, size, p, end, at, first, other) => {
+        advance := match (end - p - size >= 7) {
+            (true) => Bytes.candidate(p, p + at, first, other),
+            (false) => 0,
+        };
+        q := p + advance;
+        match (advance) {
+            (8) => scan(pat, size, q, end, at, first, other),
+            (_) => match (Bytes.equal(pat, q, size)) {
+                (true) => q,
+                (false) => match (size >= 32 && end - q - size >= 8 && Bytes.equal(pat, q, 8)) {
+                    (true) => periodic(pat, size, q + 1, end),
+                    (false) => scan(pat, size, q + 1, end, at, first, other),
+                },
+            },
+        }
+    },
+}
+
 pub search :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
     (_, _, p, end) if (p >= end) => end,
     (_, size, p, end) if (size > end - p) => end,
-    (pat, size, p, end) => match {
-        (true) => p,
-        (false) => search(pat, size, p + 1, end),
-    }(Ram.byte(pat) == Ram.byte(p) && Bytes.memcmp(pat, p, size) == 0),
+    (_, 0, p, _) => p,
+    (pat, 1, p, end) => Bytes.findByte(p, end, Ram.byte(pat)),
+    (pat, size, p, end) => {
+        first: u64 = Int.wrapCast(Ram.byte(pat)) * 72340172838076673;
+        at := Bytes.probe(pat, size - 1, first);
+        second: u64 = Int.wrapCast(Ram.byte(pat + at)) * 72340172838076673;
+        scan(pat, size, p, end, at, first, second)
+    },
 }
 
 @export
@@ -15,36 +119,41 @@ pub search :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
 pub eidos_rt_matches :: usize -> usize -> usize -> usize -> u32 ->{FFI, IO} u32 {
     (_, 0, _, _, _) => 1,
     (_, size, _, n, _) if (size > n) => 0,
-    (pat, size, p, n, kind) => {
-        found := match {
-            (0) => Bytes.memcmp(pat, p, size) == 0,
-            (1) => Bytes.memcmp(pat, p + n - size, size) == 0,
-            (_) => search(pat, size, p, p + n) != p + n,
-        }(kind);
-        match {
+    (pat, size, p, n, kind) if (kind <= 1) => {
+        start := match (kind) { (0) => p, (_) => p + (n - size) };
+        match (Bytes.prefix(pat, start, size)) {
             (true) => 1,
             (false) => 0,
-        }(found)
+        }
+    },
+    (pat, size, p, n, _) => match (search(pat, size, p, p + n) == p + n) {
+        (true) => 0,
+        (false) => 1,
     },
 }
 
+// The bound is the zero-based index of the last part to emit.
+// Subtract only after checking for zero. Callers may pass usize.max.
 @tailrec
-pieces :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
-    (pat, size, p, end, sink, put) => {
-        at := search(pat, size, p, end);
+pieces :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (pat, size, p, end, sink, put, last) => {
+        at := match {
+            (1) => Bytes.findByte(p, end, Ram.byte(pat)),
+            (_) => search(pat, size, p, end),
+        }(size);
         Grapheme.emit(sink, put, p, at - p);
         match {
             (true) => (),
-            (false) => pieces(pat, size, at + size, end, sink, put),
-        }(at == end)
+            (false) => pieces(pat, size, at + size, end, sink, put, last - 1),
+        }(at == end || last == 0)
     },
 }
 
 @tailrec
-lines :: usize -> usize -> usize -> usize ->{FFI, IO} () {
-    (p, end, _, _) if (p == end) => (),
-    (p, end, sink, put) => {
-        at := Request.find(p, end, 10);
+lines :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, end, _, _, _) if (p == end) => (),
+    (p, end, sink, put, last) => {
+        at := Bytes.findByte(p, end, 10);
         len := match {
             (true) => at - p - 1,
             (false) => at - p,
@@ -52,37 +161,93 @@ lines :: usize -> usize -> usize -> usize ->{FFI, IO} () {
         Grapheme.emit(sink, put, p, len);
         match {
             (true) => (),
-            (false) => lines(at + 1, end, sink, put),
-        }(at == end)
+            (false) => lines(at + 1, end, sink, put, last - 1),
+        }(at == end || last == 0)
     },
 }
 
 @tailrec
-scalars :: usize -> usize -> usize -> usize ->{FFI, IO} () {
-    (p, 0, sink, put) => Grapheme.emit(sink, put, p, 0),
-    (p, n, sink, put) => match {
+scalars :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, 0, sink, put, _) => Grapheme.emit(sink, put, p, 0),
+    (p, n, sink, put, last) => match {
         (Some((_, w))) => {
             Grapheme.emit(sink, put, p, w);
-            scalars(p + w, n - w, sink, put)
+            match {
+                (0) => (),
+                (_) => scalars(p + w, n - w, sink, put, last - 1),
+            }(last)
         },
         (None) => Os.stop(134),
     }(Utf.scalar(p, n)),
 }
 
 @export
-pub eidos_rt_split :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
-    (0, 1, p, n, sink, put) => Grapheme.split(sink, put, p, n),
-    (0, _, p, n, sink, put) => lines(p, p + n, sink, put),
-    (_, 0, p, n, sink, put) => {
+pub eidos_rt_split_until :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (0, 1, p, n, sink, put, last) => Grapheme.split(sink, put, p, n, last),
+    (0, _, p, n, sink, put, last) => lines(p, p + n, sink, put, last),
+    (_, 0, p, n, sink, put, last) => {
         Grapheme.emit(sink, put, p, 0);
-        scalars(p, n, sink, put)
+        match {
+            (0) => (),
+            (_) => scalars(p, n, sink, put, last - 1),
+        }(last)
     },
-    (pat, size, p, n, sink, put) => pieces(pat, size, p, p + n, sink, put),
+    (pat, size, p, n, sink, put, last) => pieces(pat, size, p, p + n, sink, put, last),
+}
+
+@export
+pub eidos_rt_split :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (pat, size, p, n, sink, put) => eidos_rt_split_until(pat, size, p, n, sink, put, 18446744073709551615),
+}
+
+// Fold eight independent high-bit flags in pairs. No partial sum
+// can overflow its byte.
+flags :: usize -> usize {
+    (bits) => {
+        markers := Int.shiftRight(Int.bitAnd(bits, 9259542123273814144), 7);
+        pairs := markers + Int.shiftRight(markers, 32);
+        groups := pairs + Int.shiftRight(pairs, 16);
+        Int.bitAnd(groups + Int.shiftRight(groups, 8), 255)
+    },
+}
+
+// Each UTF-8 continuation has high bits 10.
+continuations :: usize -> usize {
+    (word) => flags(Int.bitAnd(word, Int.bitNot(Int.shiftLeft(word, 1)))),
+}
+
+// XOR makes matching bytes zero. Adding 0x7f to the low seven bits
+// sets the high bit for every nonzero low part without carrying into
+// another byte. Include the original high bit before inverting.
+matches :: usize -> usize -> usize {
+    (word, repeated) => {
+        x := Int.bitXor(word, repeated);
+        low := 9187201950435737471;
+        nonzero := Int.bitOr(x, Int.bitAnd(x, low) + low);
+        flags(Int.bitNot(nonzero))
+    },
+}
+
+@tailrec
+countByte :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, 0, _, k) => k,
+    (p, n, repeated, k) if (n >= 8 && p % 8 == 0) =>
+        countByte(p + 8, n - 8, repeated, k + matches(Ram.word(p), repeated)),
+    (p, n, repeated, k) => match {
+        (true) => countByte(p + 1, n - 1, repeated, k + 1),
+        (false) => countByte(p + 1, n - 1, repeated, k),
+    }(Ram.byte(p) == Int.wrapCast(repeated)),
+}
+
+occurrences :: usize -> usize -> u8 ->{IO} usize {
+    (p, n, c) => countByte(p, n, Int.wrapCast(c) * 72340172838076673, 0),
 }
 
 @tailrec
 countScalars :: usize -> usize -> usize ->{IO} usize {
     (_, 0, k) => k,
+    (p, n, k) if (n >= 8 && p % 8 == 0) =>
+        countScalars(p + 8, n - 8, k + 8 - continuations(Ram.word(p))),
     (p, n, k) => match {
         (b) if (b >= 128 && b < 192) => countScalars(p + 1, n - 1, k),
         (_) => countScalars(p + 1, n - 1, k + 1),
@@ -128,6 +293,22 @@ count :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} usize {
     }(search(pat, size, p, end)),
 }
 
+// A null pattern selects lines or graphemes. A non-null empty
+// separator contributes an empty field at each end, even for "".
+@export
+@noalloc
+pub eidos_rt_part_count :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (0, 1, p, n) => Grapheme.count(p, n),
+    (0, _, _, 0) => 0,
+    (0, _, p, n) => match {
+        (10) => occurrences(p, n, 10),
+        (_) => occurrences(p, n, 10) + 1,
+    }(Ram.byte(p + n - 1)),
+    (_, 0, p, n) => eidos_rt_scalars(p, n) + 2,
+    (pat, 1, p, n) => occurrences(p, n, Ram.byte(pat)) + 1,
+    (pat, size, p, n) => count(pat, size, p, p + n, 1),
+}
+
 @export
 @noalloc
 pub eidos_rt_replace_length :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} isize {
@@ -145,7 +326,7 @@ pub eidos_rt_replace_length :: usize -> usize -> usize -> usize -> usize -> usiz
                 (_) => Int.wrapCast(keep + width * k),
             }(k)
         },
-    }(size == width && Bytes.memcmp(pat, r, size) == 0),
+    }(size == width && Bytes.equal(pat, r, size)),
 }
 
 // An empty pattern matches before the first scalar, between scalars

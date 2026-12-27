@@ -8,7 +8,14 @@ pub Documents :: union { Documents(bool, bool, bool, Dict.Map(Text, Buffer)) }
 // declarations alongside the checked bodies for source navigation.
 pub Analysis :: union { Analysis(Names.Index, Groups.Checked, bool) }
 
-pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Analysis)) }
+pub Revision :: union {
+    Revision(cache: Incremental.Cache, mode: Text, reused: usize, failedInputs: Array((Text, Text)),
+        hint: Option((Array(Text), NativeProof.Hint)))
+}
+
+pub cold :: () -> Revision { () => Revision(Incremental.empty(), "miss", 0, [], None) }
+
+pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Analysis), Revision) }
 
 pub Sessions :: union { Sessions(Dict.Map(Text, Result(Text, Snapshot))) }
 
@@ -113,7 +120,7 @@ pub apply :: Documents -> Text -> Json.Value ->{IO} Result(Text, Option(Document
     (_, _, _) => Ok(None),
 }
 
-read :: Documents -> Text ->{IO} Result(Text, Text) {
+pub read :: Documents -> Text ->{IO} Result(Text, Text) {
     (docs, file) => match {
         (Some(Buffer(_, _, doc))) => Ok(LspText.text(doc)),
         (None) => Location.read(file),
@@ -143,11 +150,11 @@ pub doc :: Project.Unit -> LspText.Doc {
 }
 
 pub units :: Snapshot -> Array(Project.Unit) {
-    (Snapshot(project, _)) => Project.files(project),
+    (Snapshot(project, _, _)) => Project.files(project),
 }
 
 pub checked :: Snapshot -> Option(Analysis) {
-    (Snapshot(_, result)) => Result.toOption(result),
+    (Snapshot(_, result, _)) => Result.toOption(result),
 }
 
 pub check :: Resolve.Program -> bool -> Result(Driver.Failure, Analysis) {
@@ -187,28 +194,68 @@ pub analyze :: Project.Loaded ->{IO} Result(Driver.Failure, Analysis) {
     (project) => check(Resolve.project(project)?, false),
 }
 
-pub load :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
-    (docs, Sessions(old), root) => {
-        loaded := Project.open(root, false, false, false, read(docs))?;
-        match {
-            (Some(Ok(Snapshot(project, previous)))) if (
-                Project.fingerprint(project) == Project.fingerprint(loaded) && Project.protected(
-                    project
-                ) == Project.protected(loaded)
-            ) => Ok(Snapshot(project, previous)),
-            (_) => match {
-                (Project.Loaded(files, pins, digest, paths, base)) => {
-                    project := Project.Loaded(
-                        Array.mapIndexed(fn(_, unit) { canonical(unit) }, files),
-                        pins,
-                        digest,
-                        paths,
-                        base
-                    );
-                    Ok(Snapshot(project, analyze(project)))
+pub normalize :: Project.Loaded ->{IO} Project.Loaded {
+    (Project.Loaded(files, pins, digest, paths, base)) => Project.Loaded(
+        Array.mapIndexed(fn(_, unit) { canonical(unit) }, files), pins, digest, paths, base
+    ),
+}
+
+standard :: Project.Loaded ->{IO} bool {
+    (project) if (Project.root(project) == None) => match (Project.files(project).at(0), Library.files()) {
+        (Some(unit), Ok(files)) => Array.any(path => LspPath.identity(path) == file(unit), files),
+        (_, _) => false,
+    },
+    (_) => false,
+}
+
+// A failed revision can keep the last successful cache for the next edit.
+// Only the result of this revision can authorize a build or test.
+pub prepare :: bool -> Sessions -> Text -> Project.Loaded ->{IO} Snapshot {
+    (timed, Sessions(old), root, project) => {
+        last := match (Dict.get(old, root)) {
+            (Some(Ok(Snapshot(_, _, revision)))) => revision,
+            (_) => cold(),
+        };
+        prior := last.cache;
+        match (Library.inputs(), Dict.get(old, root)) {
+            (Err(e), _) => Snapshot(project, Err(e), Revision(prior, "failed", 0, [], last.hint)),
+            (Ok(sdk), Some(Ok(Snapshot(before, Err(e), last)))) if (
+                sdk == last.failedInputs && Project.fingerprint(before) == Project.fingerprint(project) &&
+                Project.protected(before) == Project.protected(project) && Project.files(before) == Project.files(project)
+            ) => Snapshot(project, Err(e), last),
+            (Ok(sdk), _) => match (Incremental.resident(timed, sdk, project, prior)) {
+                (Err(e)) => {
+                    errors := Diagnostics.snapshot(Some(sdk), project, e);
+                    Snapshot(project, Err(Driver.Batch(errors)), Revision(prior, "failed", 0, sdk, last.hint))
                 },
-            }(loaded),
-        }(Dict.get(old, root))
+                (Ok((cache, _, mode, count))) => {
+                    result := match (Incremental.image(cache)) {
+                        (Some(info)) => Ok(Analysis(info.index, info.typed, false)),
+                        (None) => Err(Driver.Failure(1, "missing compiler analysis")),
+                    };
+                    Snapshot(project, result, Revision(cache, mode, count, [], last.hint))
+                },
+            },
+        }
+    },
+}
+
+pub native :: bool -> bool -> Snapshot ->{IO} Snapshot {
+    (timed, stats, Snapshot(project, Ok(result), revision)) => {
+        cache := Incremental.native(timed, stats, revision.cache);
+        Snapshot(project, Ok(result), revision with { cache = cache })
+    },
+    (_, _, other) => other,
+}
+
+pub load :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
+    (docs, old, root) => {
+        loaded := Project.open(root, false, false, false, read(docs))?;
+        project := normalize(loaded);
+        match (standard(project)) {
+            (true) => Ok(Snapshot(project, analyze(project), cold())),
+            (false) => Ok(prepare(false, old, root, project)),
+        }
     },
 }
 

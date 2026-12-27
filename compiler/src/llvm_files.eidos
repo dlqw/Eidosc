@@ -110,19 +110,29 @@ read :: LlvmAbi.Function -> Llvm.Code -> Text -> usize -> bool -> bool -> Result
     },
 }
 
-tryClose :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
-    (f, code) => {
+tryClose :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, callback) => {
         repr := LlvmAbi.out(f);
         index := tag(f, LlvmAbi.result(f), "Ok")?;
         next := declare(code, "eidos_rt_try_close", "i32", "ptr");
-        call := LlvmCalls.apply(next, "%returned", repr, "%y", "ptr %file");
+        call := match (LlvmAbi.name(f)) {
+            ("File.withExclusive") => {
+                t := Ty.arguments(LlvmAbi.result(f)).at(1) orelse Ty.Hole;
+                value := ty(context(f), 0, t)?;
+                called := LlvmLoop.invoke(f, next, callback, "%client", value, ["{} zeroinitializer"])?;
+                LlvmAbi.variant(f, called, "%returned", LlvmAbi.result(f), "Ok", [
+                    Text.concat([value, " %client"])
+                ])
+            },
+            (_) => LlvmLoop.invoke(f, next, callback, "%returned", repr, ["ptr %file"]),
+        }?;
         branch := Llvm.emit(
             call,
             [
                 "  %closed = call i32 @eidos_rt_try_close(ptr %file)\n  %close.failed = icmp eq i32 %closed, 0\n",
-                "  %returned.tag = extractvalue ",
+                "  %outcome = extractvalue ",
                 repr,
-                " %returned, 0\n  %ok = icmp eq i32 %returned.tag, ",
+                " %returned, 0\n  %ok = icmp eq i32 %outcome, ",
                 show(index),
                 "\n",
                 "  %override = and i1 %close.failed, %ok\n  br i1 %override, label %discard, label %done\ndone:\n  ret ",
@@ -142,13 +152,13 @@ tryClose :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     },
 }
 
-scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
-    (f, code, checked) => {
+scope :: LlvmAbi.Function -> Llvm.Code -> bool -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, checked, callback) => {
         name := LlvmAbi.name(f);
         mode := match {
             (_) if (endsWith("Read", name)) => "0",
             (_) if (endsWith("Write", name)) => "1",
-            ("File.tryWithLock") => "3",
+            ("File.tryWithLock" | "File.withExclusive") => "3",
             (_) => "2",
         }(name);
         init := LlvmArrays.data(LlvmArrays.length(code, "%n", "%x"), "%data", "%x");
@@ -189,11 +199,11 @@ scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
         }(checked)?;
         use := Llvm.emit(failed, ["use:\n"]);
         match {
-            (true) => tryClose(f, use),
+            (true) => tryClose(f, use, callback),
             (false) => {
                 result := Ty.arguments(LlvmAbi.result(f)).at(0) orelse Ty.Hole;
                 repr := ty(context(f), 0, result)?;
-                call := LlvmCalls.apply(use, "%value", repr, "%y", "ptr %file");
+                call := LlvmLoop.invoke(f, use, callback, "%value", repr, ["ptr %file"])?;
                 end := line(
                     declare(call, "eidos_rt_close", "void", "ptr"),
                     ["call void @eidos_rt_close(ptr %file)"]
@@ -201,6 +211,17 @@ scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
                 some(f, end, Text.concat([repr, " %value"]))
             },
         }(checked)
+    },
+}
+
+pub consumer :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, callback) => {
+        name := LlvmAbi.name(f);
+        checked := name == "File.withExclusive" || startsWith("File.try", name);
+        match (name) {
+            ("File.foldBytes" | "File.tryFoldBytes") => foldBytes(f, code, checked, callback),
+            (_) => scope(f, code, checked, callback),
+        }
     },
 }
 
@@ -222,13 +243,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     (_) => write(f, init, "%file", 0, false),
                 }(index)
             },
-            ("File.foldBytes") => foldBytes(f, code, false),
-            ("File.tryFoldBytes") => foldBytes(f, code, true),
-            (_) if (Text.contains("With", name) || Text.contains("with", name)) => scope(
-                f,
-                code,
-                checked
-            ),
+            (_) if (Folds.position(name) != 0) => consumer(f, code, LlvmLoop.Indirect),
             (_) if (Text.contains("Write", name) || Text.contains("write", name)) => write(
                 f,
                 code,
@@ -250,10 +265,11 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 }
 
 // Keep only the current accumulator and callback alive between reads.
-// The callback can store a chunk in the next accumulator, so ownership
-// of each non-empty buffer passes to the callback on the indirect path.
-foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
-    (f, code, checked) => {
+// The indirect path transfers every non-empty chunk to the callback.
+// A borrowing step can lend the same buffer to the next read only if
+// the caller is still its sole owner. An error never reaches that read.
+foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, checked, callback) => {
         ctx := context(f);
         t := input(f, 3);
         repr := LlvmAbi.repr(f, 3);
@@ -265,31 +281,30 @@ foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code
             (true) => line(reader(code), ["%count = freeze i64 %y"]),
             (false) => line(reader(code), ["%count = sext i32 %y to i64"]),
         }(checked);
+        borrowed := LlvmLoop.reads(callback);
+        (carry, chunk) := match (borrowed) {
+            (true) => ("  %prior = phi ptr [ null, %entry ], [ %spare, %continue ]\n", "%prior"),
+            (false) => ("", "null"),
+        };
         test := Llvm.emit(
             start,
             [
                 "  %positive = icmp sgt i64 %count, 0\n  br label %test\ntest:\n",
                 "  %acc = phi ",
                 repr,
-                " [ %w, %entry ], [ %next, %continue ]\n  br i1 %positive, label %read, label %failure\nread:\n",
-                "  %value = call ptr @file.read(ptr %x, i64 %count, ptr null)\n  %missing = icmp eq ptr %value, null\n  br i1 %missing, label %failure, label %inspect\ninspect:\n",
+                " [ %w, %entry ], [ %next, %continue ]\n", carry, "  br i1 %positive, label %read, label %failure\nread:\n",
+                "  %value = call ptr @file.read(ptr %x, i64 %count, ptr ", chunk, ")\n  %missing = icmp eq ptr %value, null\n  br i1 %missing, label %failure, label %inspect\ninspect:\n",
                 "  %n = call i64 @text.length(ptr %value)\n  %empty = icmp eq i64 %n, 0\n  br i1 %empty, label %eof, label %step\nstep:\n"
             ]
         );
-        dup := NativeRefs.reference(ctx, 0, true, input(f, 2), "%z", test)?;
-        partial := LlvmCalls.apply(
-            dup,
-            "%partial",
-            "{ptr, ptr}",
-            "%z",
-            Text.concat([repr, " %acc"])
-        );
-        step := LlvmCalls.apply(partial, "%result", out, "%partial", "ptr %value");
+        call := LlvmLoop.invoke(f, test, callback, "%result", out, [
+            Text.concat([repr, " %acc"]), "ptr %value"
+        ])?;
         progress := match {
             (true) => {
                 ok := tag(f, LlvmAbi.result(f), "Ok")?;
                 check := Llvm.emit(
-                    step,
+                    call,
                     [
                         "  %tag = extractvalue ",
                         out,
@@ -298,7 +313,13 @@ foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code
                         "\n  br i1 %ok, label %continue, label %abort\nabort:\n"
                     ]
                 );
-                stop := close(f, check, "%result", [2])?;
+                abort := match (borrowed) {
+                    (true) => NativeRefs.reference(
+                        ctx, 0, false, Ty.Apply(Ty.Name("Array"), Ty.Name("u8")), "%value", check
+                    ),
+                    (false) => Ok(check),
+                }?;
+                stop := close(f, abort, "%result", [2])?;
                 Ok(
                     Llvm.emit(
                         stop,
@@ -314,13 +335,17 @@ foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code
             },
             (false) => Ok(
                 Llvm.emit(
-                    step,
+                    call,
                     ["  br label %continue\ncontinue:\n  %next = freeze ", repr, " %result\n"]
                 )
             ),
         }(checked)?;
+        ready := match (borrowed) {
+            (true) => line(progress, ["%spare = call ptr @file.spare(ptr %value)"]),
+            (false) => progress,
+        };
         end := Llvm.emit(
-            progress,
+            ready,
             [
                 "  br label %test\neof:\n  %last = call ptr @rc.release(ptr %value, ptr null)\n  call void @rc.drain(ptr %last)\n"
             ]

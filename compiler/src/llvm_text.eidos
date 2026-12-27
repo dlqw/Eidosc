@@ -71,54 +71,6 @@ predicate :: Llvm.Code -> Text -> Text -> Llvm.Code {
     },
 }
 
-split :: Llvm.Code -> Text -> Llvm.Code {
-    (code, name) => {
-        (init, alloc) := require(code, Llvm.ArrayNew(Ty.Name("Text")));
-        (start, push) := require(init, Llvm.Push(Ty.Name("Text")));
-        part := define(
-            start,
-            "text.part",
-            Text.concat(
-                [
-                    "declare void @eidos_rt_split(ptr, i64, ptr, i64, ptr, ptr)\ndefine internal void @text.part(ptr %sink, ptr %src, i64 %n) {\n  %part = call ptr @text.copy(ptr %src, i64 %n)\n  call {} @",
-                    push,
-                    "(ptr %sink, ptr %part)\n  ret void\n}",
-                    "\n"
-                ]
-            )
-        );
-        (param, setup, pattern) := match {
-            ("Unicode.graphemes") => ("", "", "ptr null, i64 1"),
-            ("Text.lines") => ("", "", "ptr null, i64 0"),
-            (_) => (
-                "ptr %pattern, ",
-                "  %p = call ptr @text.data(ptr %pattern)\n  %size = call i64 @text.length(ptr %pattern)\n",
-                "ptr %p, i64 %size"
-            ),
-        }(name);
-        define(
-            part,
-            name,
-            Text.concat(
-                [
-                    "define internal ptr @",
-                    name,
-                    "(",
-                    param,
-                    "ptr %s) {\n",
-                    setup,
-                    "  %data = call ptr @text.data(ptr %s)\n  %n = call i64 @text.length(ptr %s)\n  %sink = alloca %builder\n  %initial = call ptr @",
-                    alloc,
-                    "(i64 0)\n  store %builder zeroinitializer, ptr %sink\n  store ptr %initial, ptr %sink\n  call void @eidos_rt_split(",
-                    pattern,
-                    ", ptr %data, i64 %n, ptr %sink, ptr @text.part)\n  %result = load ptr, ptr %sink\n  ret ptr %result\n}",
-                    "\n"
-                ]
-            )
-        )
-    },
-}
-
 operation :: Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
     (code, name) => match {
         ("Text.join") => Ok(snippet(code, "text/join.ll")),
@@ -181,9 +133,6 @@ operation :: Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
                 )
             )
         },
-        (_) if (name == "Text.split" || name == "Text.lines" || name == "Unicode.graphemes") => Ok(
-            split(code, name)
-        ),
         (_) => Err(Llvm.failure(0, name)),
     }(name),
 }
@@ -226,7 +175,7 @@ pub handles :: Text -> bool {
     (name) => Array.any(
         x => Text.startsWith(x, name),
         ["Text.", "Locale.", "Unicode.", "TimeZone.", "Json.parseF"]
-    ) || name == "Net.request" || name == "Compression.run" || name == "parseInt",
+    ) || name == "Net.request" || name == "Compression.run" || name == "parseInt" || name == "#Unicode.validPrefix",
 }
 
 pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
@@ -234,6 +183,14 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         ("Text.bytes") => Ok(ret(f, code, "%x")),
         ("Text.byteLength") => LlvmArrays.count(f, code),
         ("Text.fromBytes") => decode(f, snippet(code, "text/view.ll")),
+        ("#Unicode.validPrefix") => {
+            base := declare(snippet(code, "text/view.ll"), "eidos_rt_valid_prefix", "i64", "ptr, i64");
+            checked := Llvm.emit(base, [
+                "  %bytes = call ptr @text.data(ptr %x)\n  %n = call i64 @text.length(ptr %x)\n",
+                "  %r = call i64 @eidos_rt_valid_prefix(ptr %bytes, i64 %n)\n"
+            ]);
+            close(f, checked, "%r", [0])
+        },
         ("Text.slice") => slice(f, storage(code)),
         ("TimeZone.namedOffset") => {
             decl := declare(code, "eidos_rt_zone_offset", "i32", "i64, i64");

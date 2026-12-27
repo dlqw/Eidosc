@@ -89,6 +89,7 @@ public sealed class OfflineBundleManager
         {
             ZipFile.CreateFromDirectory(source, temporary, CompressionLevel.Optimal, includeBaseDirectory: false);
             File.Move(temporary, output, overwrite: true);
+            Touch(source);
         }
         finally
         {
@@ -153,7 +154,7 @@ public sealed class OfflineBundleManager
     {
         try
         {
-            Directory.SetLastAccessTimeUtc(path, DateTime.UtcNow);
+            File.SetLastAccessTimeUtc(Path.Combine(path, "index.json"), DateTime.UtcNow);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

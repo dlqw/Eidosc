@@ -1,0 +1,200 @@
+// An independently reusable definition must also reproduce the helper
+// requests it introduced. This format is private to this compiler revision.
+use IrCodec.{ty, number, string, array, readTy, readNumber, readString, readArray};
+
+flag :: Array(u8) -> bool -> Array(u8) {
+    (out, true) => out.append(1),
+    (out, false) => out.append(0),
+}
+
+readFlag :: IrCodec.Input -> Option((IrCodec.Input, bool)) {
+    (input) => match (readNumber(input)?) {
+        ((p, n)) if (n < 2) => Some((p, n == 1)),
+        (_) => None,
+    },
+}
+
+mode :: Array(u8) -> LlvmAbi.Mode -> Array(u8) {
+    (out, LlvmAbi.Owned) => out.append(0),
+    (out, LlvmAbi.ReadOnly) => out.append(1),
+    (out, LlvmAbi.View) => out.append(2),
+    (out, LlvmAbi.Extract) => out.append(3),
+}
+
+readMode :: IrCodec.Input -> Option((IrCodec.Input, LlvmAbi.Mode)) {
+    (input) => {
+        (p, n) := readNumber(input)?;
+        Some((p, Array.get([LlvmAbi.Owned, LlvmAbi.ReadOnly, LlvmAbi.View, LlvmAbi.Extract], n)?))
+    },
+}
+
+site :: Array(u8) -> (Text, usize, usize) -> Array(u8) {
+    (out, (name, a, b)) => number(number(string(out, name), a), b),
+}
+
+readSite :: IrCodec.Input -> Option((IrCodec.Input, (Text, usize, usize))) {
+    (input) => {
+        (a, name) := readString(input)?;
+        (b, left) := readNumber(a)?;
+        (c, right) := readNumber(b)?;
+        Some((c, (name, left, right)))
+    },
+}
+
+encode :: Llvm.Request -> Array(u8) {
+    (Llvm.Copy(a)) => ty([0], a),
+    (Llvm.Release(a)) => ty([1], a),
+    (Llvm.Destroy(a)) => ty([2], a),
+    (Llvm.Display(a)) => ty([3], a),
+    (Llvm.PrintStep(a)) => ty([4], a),
+    (Llvm.ArrayNew(a)) => ty([5], a),
+    (Llvm.Push(a)) => ty([6], a),
+    (Llvm.Equal(a)) => ty([7], a),
+    (Llvm.Compare(a)) => ty([8], a),
+    (Llvm.Prefix(a, b, c)) => array(ty, ty(string([9], a), b), c),
+    (Llvm.Loaned(a, b)) => array(number, string([10], a), b),
+    (Llvm.Reader(a, b, c)) => mode(number(IrCodec.callee([11], a), b), c),
+    (Llvm.Builtin(a, b)) => number(IrCodec.callee([12], a), b),
+    (Llvm.Adapter(a, b, c, d)) => number(array(ty, ty(string([13], a), b), c), d),
+    (Llvm.Transfer(a, b, c, d)) => number(number(ty(ty([14], a), b), c), d),
+    (Llvm.Reducer(a, b, c, d, e, f, g)) => IrCodec.optional(site, flag(array(number, ty(array(ty, string(string([15], a), b), c), d), e), f), g),
+    (Llvm.Table(a)) => IrCodec.dictionary([16], a),
+    (Llvm.Foreign(a, b)) => ty(string([17], a), b),
+    (Llvm.SlotRefs(a, b, c, d)) => array(number, number(flag(ty([18], a), b), c), d),
+    (Llvm.AppendSlot(a, fields)) => array(number, ty([19], a), fields),
+}
+
+read :: IrCodec.Input -> Option((IrCodec.Input, Llvm.Request)) {
+    (input) => {
+        (p0, tag) := readNumber(input)?;
+        match (tag) {
+            (0) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Copy(a)))
+            },
+            (1) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Release(a)))
+            },
+            (2) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Destroy(a)))
+            },
+            (3) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Display(a)))
+            },
+            (4) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.PrintStep(a)))
+            },
+            (5) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.ArrayNew(a)))
+            },
+            (6) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Push(a)))
+            },
+            (7) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Equal(a)))
+            },
+            (8) => {
+                (p1, a) := readTy(p0)?;
+                Some((p1, Llvm.Compare(a)))
+            },
+            (9) => {
+                (p1, a) := readString(p0)?;
+                (p2, b) := readTy(p1)?;
+                (p3, c) := readArray(readTy, p2)?;
+                Some((p3, Llvm.Prefix(a, b, c)))
+            },
+            (10) => {
+                (p1, a) := readString(p0)?;
+                (p2, b) := readArray(readNumber, p1)?;
+                Some((p2, Llvm.Loaned(a, b)))
+            },
+            (11) => {
+                (p1, a) := IrCodec.readCallee(p0)?;
+                (p2, b) := readNumber(p1)?;
+                (p3, c) := readMode(p2)?;
+                Some((p3, Llvm.Reader(a, b, c)))
+            },
+            (12) => {
+                (p1, a) := IrCodec.readCallee(p0)?;
+                (p2, b) := readNumber(p1)?;
+                Some((p2, Llvm.Builtin(a, b)))
+            },
+            (13) => {
+                (p1, a) := readString(p0)?;
+                (p2, b) := readTy(p1)?;
+                (p3, c) := readArray(readTy, p2)?;
+                (p4, d) := readNumber(p3)?;
+                Some((p4, Llvm.Adapter(a, b, c, d)))
+            },
+            (14) => {
+                (p1, a) := readTy(p0)?;
+                (p2, b) := readTy(p1)?;
+                (p3, c) := readNumber(p2)?;
+                (p4, d) := readNumber(p3)?;
+                Some((p4, Llvm.Transfer(a, b, c, d)))
+            },
+            (15) => {
+                (p1, a) := readString(p0)?;
+                (p2, b) := readString(p1)?;
+                (p3, c) := readArray(readTy, p2)?;
+                (p4, d) := readTy(p3)?;
+                (p5, e) := readArray(readNumber, p4)?;
+                (p6, f) := readFlag(p5)?;
+                (p7, g) := IrCodec.readOptional(readSite, p6)?;
+                Some((p7, Llvm.Reducer(a, b, c, d, e, f, g)))
+            },
+            (16) => {
+                (p1, a) := IrCodec.readDictionary(p0)?;
+                Some((p1, Llvm.Table(a)))
+            },
+            (17) => {
+                (p1, a) := readString(p0)?;
+                (p2, b) := readTy(p1)?;
+                Some((p2, Llvm.Foreign(a, b)))
+            },
+            (18) => {
+                (p1, a) := readTy(p0)?;
+                (p2, b) := readFlag(p1)?;
+                (p3, c) := readNumber(p2)?;
+                (p4, d) := readArray(readNumber, p3)?;
+                Some((p4, Llvm.SlotRefs(a, b, c, d)))
+            },
+            (19) => {
+                (p1, a) := readTy(p0)?;
+                (p2, fields) := readArray(readNumber, p1)?;
+                Some((p2, Llvm.AppendSlot(a, fields)))
+            },
+            (_) => None,
+        }
+    },
+}
+
+// The compare and display traversals consume the complete set of
+// constructors. These tags match Native.prepare's deferred requests.
+pub deferred :: Text -> bool {
+    (encoded) => match (IrCodec.readNumber(IrCodec.start(encoded))) {
+        (Some((_, 4)) | Some((_, 8))) => true,
+        (_) => false,
+    },
+}
+
+pub save :: Llvm.Request -> Text {
+    (r) => Text.fromBytes(encode(r)) orelse "",
+}
+
+pub load :: Text -> Option(Llvm.Request) {
+    (bytes) => {
+        (end, r) := read(IrCodec.start(bytes))?;
+        match (IrCodec.done(end)) {
+            (true) => Some(r),
+            (false) => None,
+        }
+    },
+}

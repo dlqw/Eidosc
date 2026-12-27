@@ -1,0 +1,249 @@
+// The object cache can live inside a checkout. Only a private, checksummed
+// record may certify that an earlier, warning-free compilation succeeded.
+// Each receipt selects the analysis and LLVM image from the same build.
+// Paths are computed here. A receipt can never supply a cache destination.
+
+@derive(Binary)
+Version :: union {
+    Version(side: bool, image: bool, delta: bool, analysis: Option(bool), calls: Option(bool))
+}
+
+@derive(Binary)
+Receipt :: union { Receipt(Text, Text, Version, Text) }
+
+pub Changes :: union { Changes(delta: bool, calls: bool) }
+pub History :: opaque union { History(Text, Text, Array(Receipt), Version) }
+pub Store :: union { Off, Slot(Location.Root, Text, History, Array(Text), Text) }
+
+@derive(Json)
+pub Piece :: union { Piece(Array(u8), Text) }
+
+@derive(Json)
+Stamp :: union { Stamp(Array(Piece), Array(Text), Text) }
+
+pub select :: Project.Loaded -> CheckStore.Store -> Array(Text) ->{IO} Store {
+    (project, slot, options) => match (slot) {
+        (CheckStore.Off) => Off,
+        (CheckStore.Slot(root, base, key, paths)) => {
+            // Keep all native build records in the same revision. A compiler
+            // upgrade must invalidate whole-program receipts as well as pieces.
+            id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("native-build-v47"), options)));
+            path := Text.concat([base, ".", id, ".build"]);
+            fingerprint := Text.concat(["build-v5", key, Project.fingerprint(project), id]);
+            scope := Text.concat([key, id]);
+            items := recent(path, scope) orelse [];
+            version := match (items.at(0)) {
+                (Some(Receipt(_, _, current, _))) => current,
+                (None) => Version(true, true, false, None, None),
+            };
+            journal := History(path, fingerprint, items, version);
+            Slot(root, selectPath(path, version.side), journal, paths, scope)
+        },
+    },
+}
+
+content :: Array((Text, Text)) -> Text {
+    (files) => Digest.hex(Digest.hash(fold(
+        match { (bytes, (file, data)) => Digest.addText(Digest.addText(bytes, file), data) },
+        [], files
+    ))),
+}
+
+load :: Text -> Text ->{IO} Result(Text, (Text, Text)) {
+    (root, file) => {
+        path := Text.concat([root, "/src/llvm/", file]);
+        Ok((file, Location.read(path)?))
+    },
+}
+
+decode :: Text -> Result(Json.Error, Stamp) {
+    (text) => Json.decode(text),
+}
+
+// Keep the last two successful inputs together in one atomic file. An
+// undo can use its exact receipt even after a change to the module graph.
+// The outer checksum covers both project fingerprints and their stamps.
+// Decode only the selected stamp and still verify every include and object.
+recent :: Text -> Text ->{IO} Option(Array(Receipt)) {
+    (path, scope) => {
+        data := CheckStore.read(path, scope, 8388608)?;
+        Result.toOption(Binary.decodeWithLimits(8, 2, Text.bytes(data)))
+    },
+}
+
+selectPath :: Text -> bool -> Text {
+    (path, false) => path,
+    (path, true) => Text.concat([path, ".other"]),
+}
+
+pub archive :: History -> Text {
+    (History(path, _, _, version)) => selectPath(Text.concat([path, ".llvm"]), version.image),
+}
+
+pub peer :: Text -> Text {
+    (path) if (Text.endsWith(".other", path)) =>
+        Text.slice(path, 0, Text.byteLength(path) - 6) orelse "",
+    (path) => selectPath(path, true),
+}
+
+pub active :: History -> bool {
+    (History(_, _, items, _)) => !isEmpty(items),
+}
+
+pub overlay :: History -> bool {
+    (History(_, _, _, version)) => version.delta,
+}
+
+pub analysis :: History -> Option(Text) {
+    (History(path, _, _, version)) => Option.map(selectPath(path), version.analysis),
+}
+
+pub callbacks :: History -> Option(Text) {
+    (History(path, _, _, version)) => Option.map(
+        side => Text.concat([selectPath(path, side), ".llvm.calls"]), version.calls
+    ),
+}
+
+pub forAnalysis :: Store -> Store {
+    (Slot(root, _, journal, inputs, scope)) => match (analysis(journal)) {
+        (Some(path)) => Slot(root, path, journal, inputs, scope),
+        (None) => Off,
+    },
+    (Off) => Off,
+}
+
+advance :: Option(bool) -> bool -> Option(bool) {
+    (before, false) => before,
+    (before, true) => Some(!(before orelse true)),
+}
+
+// A resident build can skip the disk frontend. A complete callback hit
+// also has no new rows to write. Keep each unchanged table in place
+// and advance only the tables for which this build has fresh data.
+pub next :: Store -> bool -> Changes -> Store {
+    (Off, _, _) => Off,
+    (Slot(root, _, History(path, key, items, prior), inputs, scope), checked, changes) => {
+        image := match (changes.delta) { (true) => prior.image, (false) => !prior.image };
+        version := Version(!prior.side, image, changes.delta,
+            advance(prior.analysis, checked), advance(prior.calls, changes.calls));
+        journal := History(path, key, items, version);
+        Slot(root, selectPath(path, version.side), journal, inputs, scope)
+    },
+}
+
+pub pieces :: Store -> Text ->{IO} Option(Array(Piece)) {
+    (Off, _) => None,
+    (Slot(_, _, History(_, key, items, _), _, _), tools) => {
+        data := match (Array.find(matches(key, tools), items)?) {
+            (Receipt(_, _, _, data)) => data,
+        };
+        match (Result.toOption(decode(data))?) {
+            (Stamp(objects, names, expected)) if (
+                !isEmpty(objects) && Array.all(match {
+                    (Piece(key, sum)) => size(key) == 32 && RegistryFiles.validDigest(sum),
+                }, objects)
+            ) => {
+                root := Result.toOption(Targets.setting("EIDOS_SYSROOT", "."))?;
+                files := Result.toOption(Array.tryMap(load(root), names))?;
+                match (content(files) == expected) {
+                    (true) => Some(objects),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+}
+
+pub lookup :: Store -> Text ->{IO} Option((Array(u8), Text)) {
+    (store, tools) => match (pieces(store, tools)?) {
+        ([Piece(key, checksum)]) => Some((key, checksum)),
+        (_) => None,
+    },
+}
+
+pub publish :: Store -> Text -> Array(u8) -> Text -> Array((Text, Text)) -> Text ->{IO} () {
+    (store, tools, key, checksum, files, output) => record(store, tools, [Piece(key, checksum)], files, output),
+}
+
+commit :: Location.Root -> Text -> Array(Text) -> Text -> Array(Receipt) ->{IO} () {
+    (root, path, protected, scope, items) => match (Text.fromBytes(Binary.encode(items))) {
+        (Some(data)) if (Text.byteLength(data) <= 8388544) => {
+            _ := CheckStore.save(root, protected, path, scope, data);
+            ()
+        },
+        (_) => (),
+    },
+}
+
+matches :: Text -> Text -> Receipt -> bool {
+    (key, tools, Receipt(id, version, _, _)) => id == key && version == tools,
+}
+
+// Switch the next edit to the restored analysis only after a successful
+// link. Failed or partial object hits cannot promote a stale receipt.
+pub promote :: Store -> Text -> Text ->{IO} () {
+    (Slot(root, _, History(path, key, [first, old], _), inputs, scope), tools, output)
+        if (matches(key, tools, old)) => commit(root, path, inputs.append(output), scope, [old, first]),
+    (_, _, _) => (),
+}
+
+pub record :: Store -> Text -> Array(Piece) -> Array((Text, Text)) -> Text ->{IO} () {
+    (Off, _, _, _, _) => (),
+    (Slot(root, _, History(path, key, prior, version), inputs, scope), tools, objects, files, output) => {
+        names := map(match { ((name, _)) => name }, files);
+        stamp := serialize(Stamp(objects, names, content(files)));
+        item := Receipt(key, tools, version, stamp);
+        items := match (prior.at(0)) {
+            (Some(old)) if (!matches(key, tools, old)) => [item, old],
+            (_) => [item],
+        };
+        commit(root, path, inputs.append(output), scope, items)
+    },
+}
+
+// The per-unit index is advisory and never certifies a program. Always
+// require a fresh frontend, current LLVM verification and object checksum.
+@derive(Json)
+Index :: union { Index(Array(Text), Array(Piece)) }
+
+index :: Text -> Result(Json.Error, Index) {
+    (data) => Json.decode(data),
+}
+
+pub indexed :: Store ->{IO} bool {
+    (Slot(_, _, History(_, _, [], _), _, _)) => false,
+    (Slot(_, path, _, _, _)) => match (File.metadata(Text.concat([path, ".parts"]))) {
+        (Ok(File.Metadata(_, _, true, _, false))) => true,
+        (_) => false,
+    },
+    (Off) => false,
+}
+
+pub prior :: Store -> Text -> Array(Text) -> Array(Text) -> Array((Text, Text)) ->{IO} Option(Array(Option(Piece))) {
+    (Slot(_, path, _, _, context), tools, keys, related, files) if (!isEmpty(keys)) => {
+        data := CheckStore.read(Text.concat([path, ".parts"]), Text.concat([context, tools, content(files)]), 4194304)?;
+        match (Result.toOption(index(data))?) {
+            (Index(previous, pieces)) if (size(previous) == size(keys) && size(pieces) == size(keys)) =>
+                Some(map(match {
+                    ((i, ((before, after), Piece(key, sum)))) if (
+                        (before == after || related.at(i) == Some(before)) && size(key) == 32 && RegistryFiles.validDigest(sum)
+                    ) => Some(Piece(key, sum)),
+                    (_) => None,
+                }, Items.indexed(Array.zip(Array.zip(previous, keys), pieces)))),
+            (_) => None,
+        }
+    },
+    (_, _, _, _, _) => None,
+}
+
+pub remember :: Store -> Text -> Array(Text) -> Array(Piece) -> Array((Text, Text)) -> Text ->{IO} () {
+    (Slot(root, path, _, inputs, context), tools, keys, objects, files, output) if (size(keys) == size(objects)) => {
+        _ := CheckStore.save(
+            root, inputs.append(output), Text.concat([path, ".parts"]),
+            Text.concat([context, tools, content(files)]), serialize(Index(keys, objects))
+        );
+        ()
+    },
+    (_, _, _, _, _, _) => (),
+}

@@ -43,14 +43,46 @@ op :: Site -> Ir.Instruction -> Ir.Instruction {
     ),
 }
 
-block :: Site -> usize -> Ir.Block -> Ir.Block {
-    (s, 0, Ir.Block(_, _, code, end)) => Ir.Block([], [], map(op(s), code), term(s, end)),
-    (s, _, Ir.Block(ps, _, code, end)) => Ir.Block(
+// The emitted frame belongs to the caller's file. A direct callee can
+// come from another module, so attribute its work to this call, never
+// to an unrelated byte offset in that file. A lifted local shares it.
+location :: Ir.Instruction -> usize -> usize {
+    (Ir.Instruction(pos, _, Ir.Direct(_), _, _), _) => pos,
+    (_, at) => at,
+}
+
+nested :: Ir.Instruction -> Site -> Ir.Instruction -> Ir.Instruction {
+    (call, s, Ir.Instruction(at, d, action, args, u)) =>
+        op(s, Ir.Instruction(location(call, at), d, action, args, u)),
+}
+
+block :: Ir.Instruction -> Site -> usize -> Ir.Block -> Ir.Block {
+    (call, s, 0, Ir.Block(_, _, code, end)) =>
+        Ir.Block([], [], map(nested(call, s), code), term(s, end)),
+    (call, s, _, Ir.Block(ps, _, code, end)) => Ir.Block(
         map(reg(s), ps),
         [],
-        map(op(s), code),
+        map(nested(call, s), code),
         term(s, end)
     ),
+}
+
+// Substitute existing, dominating values for eliminated instructions.
+// Keep return boundaries and block labels intact. The caller schedules
+// moves and drops again before making the rewritten body visible.
+pub aliases :: Dict.Map(usize, usize) -> Ir.Block -> Ir.Block {
+    (values, Ir.Block(params, _, code, end)) => {
+        site := Site(0, 0, 0, values);
+        kept := Array.filterMap(match {
+            (Ir.Instruction(_, r, _, _, _)) if (Dict.contains(values, r)) => None,
+            (i) => Some(op(site, i)),
+        }, code);
+        result := match (end) {
+            (Ir.Return(v)) => Ir.Return(arg(site, v)),
+            (_) => term(site, end),
+        };
+        Ir.Block(params, [], kept, result)
+    },
 }
 
 pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(Ir.Error, Ir.Body) {
@@ -58,9 +90,10 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
         Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names),
         i,
         j,
-        Ir.Instruction(pos, r, _, args, _),
+        Ir.Instruction(pos, r, action, args, u),
         child
     ) => {
+        call := Ir.Instruction(pos, r, action, args, u);
         before := Ir.Invalid(pos, "missing inline block");
         old := Option.toResult(before, Array.get(bs, i))?;
         start := size(bs);
@@ -84,7 +117,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
         rest := Ir.Block([r], [], Array.drop(j + 1, Ir.code(old)), Ir.end(old));
         first := Option.toResult(before, Array.replace(bs, i, prefix))?;
         expanded := Array.append(
-            Items.concat(first, Array.mapIndexed(block(s), Ir.blocks(child))),
+            Items.concat(first, Array.mapIndexed(block(call, s), Ir.blocks(child))),
             rest
         );
         ss := fold(Set.insert, schemes, map(reg(s), Set.toArray(Ir.schemes(child))));
@@ -116,7 +149,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
                     Option.map(reg(s), prev),
                     reg(s, value),
                     label,
-                    at
+                    location(call, at)
                 ),
             },
             Ir.bindings(child)
@@ -135,4 +168,40 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
             )
         )
     },
+}
+
+// A straight-line return needs no continuation. Keep the caller's
+// destination and substitute already evaluated argument registers.
+// No nested lexical bindings are visible after this call.
+pub linear :: bool -> Ir.Body -> usize -> Ir.Instruction -> Ir.Body -> Option(Ir.Body) {
+    (sameFile, body, i, Ir.Instruction(at, r, action, args, unused), child) if (
+        Set.isEmpty(Ir.schemes(child)) && Set.isEmpty(Ir.tails(child))
+    ) => {
+        entry := Ir.block(child, 0);
+        ps := Ir.params(entry);
+        instructions := Ir.code(entry);
+        match (Ir.end(entry), Array.get(instructions, size(instructions) - 1)) {
+            (Ir.Return(value), Some(Ir.Instruction(_, last, _, _, _))) if (
+                Ir.reg(value) == last && size(ps) == size(args) && Ir.arity(child) == size(ps)
+            ) => {
+                call := Ir.Instruction(at, r, action, args, unused);
+                formals := Callbacks.bindings(ps, map(Ir.reg, args));
+                s := Site(size(Ir.types(body)), 0, 0, Dict.insert(formals, last, r));
+                block := Array.get(Ir.blocks(body), i)?;
+                expanded := Array.flatMap(match {
+                    (Ir.Instruction(_, dst, _, _, _)) if (dst == r) =>
+                        match (sameFile) {
+                            (true) => map(op(s), instructions),
+                            (false) => map(nested(call, s), instructions),
+                        },
+                    (inst) => [inst],
+                }, Ir.code(block));
+                next := Ir.Block(Ir.params(block), [], expanded, Ir.end(block));
+                ts := Items.concat(Ir.types(body), Ir.types(child));
+                Some(Ir.withTypesAndBlocks(body, ts, Array.replace(Ir.blocks(body), i, next)?))
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _, _, _) => None,
 }

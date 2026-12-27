@@ -1,9 +1,22 @@
 // All native callers share an immutable snapshot of the quantified
 // field requirements. A new demand causes the compiler to replan them.
-pub Context :: union { Context(Layout.Context, Adapters.Table) }
+pub Named :: union {
+    Named(kind: Layout.Kind, abi: Text, references: Array(Array(usize)), identity: Text)
+}
+
+pub Context :: union { Context(Layout.Context, Adapters.Table, Dict.Map(Text, Named)) }
+
+pub cold :: Layout.Context -> Adapters.Table -> Context {
+    (layout, tables) => Context(layout, tables, Dict.empty()),
+}
+
+pub named :: Context -> Ty.Type -> Option(Named) {
+    (Context(_, _, cache), Ty.Name(key)) => Dict.get(cache, key),
+    (_, _) => None,
+}
 
 pub of :: Context -> Layout.Context {
-    (Context(layout, _)) => layout,
+    (Context(layout, _, _)) => layout,
 }
 
 pub world :: Context -> Catalog.World {
@@ -11,11 +24,11 @@ pub world :: Context -> Catalog.World {
 }
 
 pub open :: Context -> bool {
-    (Context(_, table)) => isEmpty(Adapters.entries(table)) == false,
+    (Context(_, table, _)) => isEmpty(Adapters.entries(table)) == false,
 }
 
 pub slots :: Context -> Ty.Type -> Array(Ty.Type) {
-    (Context(_, table), scheme) => Adapters.get(table, scheme) orelse [],
+    (Context(_, table, _), scheme) => Adapters.get(table, scheme) orelse [],
 }
 
 @tailrec
@@ -173,20 +186,32 @@ pub compact :: Ty.Type -> bool {
     (_) => false,
 }
 
+slot :: Context -> Library.Decl -> Ty.Type -> Tree.Node -> Ty.Type {
+    (ctx, d, t, v) => {
+        group := Ty.Tuple(fields(ctx, d, t, v));
+        match (compact(t) && Tree.value(v) == "Cons") {
+            (true) => Ty.Apply(Ty.Name("#packed"), group),
+            (false) => group,
+        }
+    },
+}
+
+// A heap node carries its own destructor. Its tag selects the only
+// product that is present, including for mutually recursive types.
+pub heapPayload :: Context -> usize -> Ty.Type -> usize -> Result(Ir.Error, Ty.Type) {
+    (ctx, at, t, index) => {
+        d := Option.toResult(Ir.Invalid(at, "missing heap type"), Catalog.data(world(ctx), root(t)))?;
+        v := Option.toResult(Ir.Invalid(at, "unknown heap tag"), Array.get(Layout.variants(d), index))?;
+        Ok(Ty.Tuple([Ty.Name("i32"), slot(ctx, d, t, v)]))
+    },
+}
+
+// By-value unions need a common, fully initialized representation.
 pub payload :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
     (ctx, at, t) => {
         missing := Ir.Invalid(at, Text.concat(["no layout for ", Ty.render(t)]));
         d := Option.toResult(missing, Catalog.data(world(ctx), root(t)))?;
-        cases := map(
-            fn(v) {
-                slot := Ty.Tuple(fields(ctx, d, t, v));
-                match {
-                    (true) => Ty.Apply(Ty.Name("#packed"), slot),
-                    (false) => slot,
-                }(compact(t) && Tree.value(v) == "Cons")
-            },
-            Layout.variants(d)
-        );
+        cases := map(slot(ctx, d, t), Layout.variants(d));
         Ok(Ty.Tuple(Items.concat([Ty.Name("i32")], cases)))
     },
 }

@@ -1,0 +1,89 @@
+// A library method can keep its signature while changing callback
+// order, multiplicity or effects. Compare its resolved branches and
+// the helpers they invoke before replacing them with a native loop.
+// Locations do not affect behavior. Any unfamiliar tree falls back
+// to the ordinary implementation.
+same :: Tree.Node -> Tree.Node -> bool {
+    (Tree.Node(k, _, _, a, xs), Tree.Node(t, _, _, b, ys)) =>
+        k == t && a == b && equalParts(xs, ys),
+}
+
+equalParts :: Array(Tree.Node) -> Array(Tree.Node) -> bool {
+    (xs, ys) => size(xs) == size(ys) && Array.all(match {
+        ((a, b)) => same(a, b),
+    }, Array.zip(xs, ys)),
+}
+
+v :: Text -> Tree.Node { (s) => Tree.Node(Tree.Variable, 0, 0, s, []) }
+bind :: Text -> Tree.Node { (s) => Tree.Node(Tree.Bind, 0, 0, s, []) }
+app :: Text -> Array(Tree.Node) -> Tree.Node {
+    (s, args) => SyntaxValues.call(v(s), v(s), args),
+}
+
+clause :: Array(Tree.Node) -> Tree.Node -> Tree.Node {
+    (ps, body) => SyntaxValues.branch(body, ps, body),
+}
+
+standard :: Catalog.World -> Text -> Array(Tree.Node) -> bool {
+    (w, key, expected) => match (Catalog.get(w, key)) {
+        (Some(Catalog.Symbol(d, n, _))) if (Library.origin(d) == Library.Standard) =>
+            equalParts(expected, Catalog.branches(n)),
+        (_) => false,
+    },
+}
+
+method :: Catalog.World -> Text -> Text -> Tree.Node -> bool {
+    (w, proto, receiver, expected) => match (Array.find(fn(item) {
+        head := Instances.head(item);
+        Ty.className(head) == proto && Ty.root(Ty.target(head)) == receiver
+    }, Catalog.instances(w))) {
+        (Some(Catalog.Instance(d, _, []))) if (Library.origin(d) == Library.Prelude) =>
+            match (Tree.childrenOf(Tree.Function, Library.node(d))) {
+                ([f]) => equalParts([expected], Catalog.branches(f)),
+                (_) => false,
+            },
+        (_) => false,
+    },
+}
+
+nil :: () -> Tree.Node { () => Tree.Node(Tree.Constructor, 0, 0, "Nil", []) }
+cons :: () -> Tree.Node { () => Tree.Node(Tree.Constructor, 0, 0, "Cons", [bind("x"), bind("xs")]) }
+
+pub listFold :: Catalog.World -> bool {
+    (w) => standard(w, "List.foldLeft", [
+        clause([bind("_"), bind("state"), nil()], v("state")),
+        clause([bind("f"), bind("state"), cons()],
+            app("List.foldLeft", [v("f"), app("f", [v("state"), v("x")]), v("xs")]))
+    ]),
+}
+
+pub listMap :: Catalog.World -> Text -> bool {
+    (w, proto) => method(w, proto, "List", clause([bind("f"), bind("xs")],
+        app("List.reverse", [app("List.mapReverse", [v("f"), v("xs")])]))) &&
+        standard(w, "List.reverse", [clause([bind("xs")], app("List.reverseInto", [v("xs"), v("Nil")]))]) &&
+        standard(w, "List.reverseInto", [
+            clause([nil(), bind("out")], v("out")),
+            clause([cons(), bind("out")], app("List.reverseInto", [v("xs"), app("Cons", [v("x"), v("out")])]))
+        ]) &&
+        standard(w, "List.mapReverse", [clause([bind("f"), bind("xs")],
+            app("List.mapInto", [v("f"), v("xs"), v("Nil")]))]) &&
+        standard(w, "List.mapInto", [
+            clause([bind("_"), nil(), bind("out")], v("out")),
+            clause([bind("f"), cons(), bind("out")],
+                app("List.mapInto", [v("f"), v("xs"), app("Cons", [app("f", [v("x")]), v("out")])]))
+        ]),
+}
+
+pub arrayTraverse :: Catalog.World -> bool {
+    (w) => {
+        body := app("Array.append", [v("out"), app("f", [v("x")])]);
+        step := Tree.Node(Tree.Lambda, 0, 0, "", [
+            Tree.Node(Tree.Branch, 0, 0, "", [
+                Tree.Node(Tree.ArgumentList, 0, 0, "binding", [bind("out"), bind("x")]),
+                Tree.Node(Tree.Block, 0, 0, "", [body])
+            ])
+        ]);
+        method(w, "Traverse", "Array", clause([bind("f"), bind("xs")],
+            app("fold", [step, Tree.Node(Tree.ArrayLiteral, 0, 0, "", []), v("xs")])))
+    },
+}

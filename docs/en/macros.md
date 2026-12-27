@@ -39,30 +39,13 @@ The [dependency analysis](../../compiler/src/execution.eidos) follows references
 
 Within a single compilation, later layers share the type and instance environment and reuse verified functions and lifted closures. The [scheduler](../../compiler/src/schedule.eidos) can also pass verified standard library functions to the local macro stage. It rechecks them if library resolution changes, the project overrides arithmetic, or the project declares protocols or instances. The [constant evaluator](../../compiler/src/constants.eidos) lowers the combined dependencies of all `@eval` sites once. The full program check still validates runtime functions outside that set.
 
-Run these commands at the repository root. The [bootstrap test](../../tests/support/macros.eidos) re-expands the standard macros and compares syntax trees, signatures and IR with a fresh compilation.
+From the repository root, run the following command to see how much time the compiler spends preparing and expanding macros.
 
 ```powershell
 & $compiler check examples/readings.eidos --offline --timings
-python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
 ```
 
 The `expand library=` line breaks down `check expand` in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The `bodies` count includes lifted closures. The `inherited` count includes each verified function passed to the local stage once, together with its closures. It is zero when no local stage is needed or the compiler must recheck the library. Sum only the `check` lines for the total. Typed calls during program inference and constant evaluation contribute to `solve`.
-
-### Historical protocol analysis in the Rust compiler
-
-The [protocol tests](../../tests/macros.rs) define `Measure` for integers and booleans. A generic call to `measure(41)` selects the integer implementation. The boolean method can still depend on the macro. The [analyzer](../../src/expand/dependencies/methods.rs) tracks dependencies by method and type, so only a cycle through a required method blocks expansion.
-
-For dynamic dispatch the [receiver analysis](../../src/expand/dependencies/methods/flow.rs) traces `@pack` through local bindings, constructor fields and tuples. It distinguishes individual calls to a generic wrapper.
-
-```text
-wrap :: (x) => @pack(Metric, x);
-apply :: (f, x) => f(x);
-answer :: macro Syntax(Expr) -> Syntax(Expr) {
-    (_) => Syntax.integer(apply(first, wrap(40)) + apply(second, wrap(true)))
-}
-```
-
-The [callback analysis](../../src/expand/dependencies/methods/flow/callbacks.rs) associates the two calls through `apply` with `first` and `second` respectively. It tracks positions in array literals and considers callbacks in maps, filters and folds. After a filter, every surviving element may move. Unknown indices, indirect calls and unbounded recursive shapes can add conservative dependencies.
 
 ## Names in reflection
 
@@ -85,11 +68,11 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 
 An expression macro receives unevaluated syntax. For a literal, `duplicate` emits two copies. For a call such as `trace(saved)`, it binds the result once and uses the binding twice.
 
-[Hygienic expansion](../../src/expand/hygiene.rs) keeps the generated `saved` distinct from a caller's variable with the same spelling.
+[Hygienic expansion](../../compiler/src/expand.eidos) keeps the generated `saved` distinct from a caller's variable with the same spelling.
 
 ## Local syntax
 
-The [parser](../../src/parse/tokens.rs) balances delimiters and preserves source positions inside `@name{...}`. A macro taking `Syntax(Tokens)` must produce `Syntax(Expr)`.
+The [parser](../../compiler/src/lexer.eidos) balances delimiters and preserves source positions inside `@name{...}`. A macro taking `Syntax(Tokens)` must produce `Syntax(Expr)`.
 
 | Operation | Behavior |
 | --- | --- |
@@ -145,7 +128,7 @@ The first two lines come from `trace`. The last line is the result.
 | `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | [`Collections.foldLeft`](../../stdlib/collections.eidos) visits arrays, lists, queues, ordered sets or hash sets. The macro appends matching results to an array. Hash sets have no guaranteed sort order. |
 | `@when(len(pairs) > 0, pairs, trace([]))` | Evaluate the condition once and run the selected branch. Here the array is nonempty, so the trace never runs. |
 
-The [native backend](../../src/llvm/update.rs) copies a shared array on append and reuses a unique buffer, growing it when necessary.
+The [native backend](../../compiler/src/ownership.eidos) copies a shared array on append and reuses a unique buffer, growing it when necessary.
 
 `fold` and `filter` run callbacks in index order. Their effects occur when the array argument arrives. A comprehension generates ordinary functions. Within one of those functions, `?` returns from the innermost function. Use `expand` to inspect the boundaries.
 
@@ -164,7 +147,7 @@ The result shows the generated label and mapped packet.
 ("Packet(Text, i32)", Packet("data", 42))
 ```
 
-The [reflection interface](../../stdlib/reflection.eidos) supplies the qualified type name, parameter names and kinds, constructors and fields. The macro returns an `Implementation` with the protocol, prerequisites and syntax trees for its methods. The [compiler](../../src/expand/declaration.rs) uses the protocol's kind to select the target and checks the generated methods like handwritten code.
+The [reflection interface](../../stdlib/reflection.eidos) supplies the qualified type name, parameter names and kinds, constructors and fields. The macro returns an `Implementation` with the protocol, prerequisites and syntax trees for its methods. The [compiler](../../compiler/src/generated.eidos) uses the protocol's kind to select the target and checks the generated methods like handwritten code.
 
 `autoLabel` generates `label` for the complete `Packet(a, b)` type. `Functor` expects a constructor with one parameter left, so the compiler registers `Packet(a)`. Its map transforms only the second field.
 
@@ -185,7 +168,7 @@ Outside the defining module, an opaque type exposes its name and kind only. Refl
 
 ## Updating records
 
-Use `with` to update named fields of a single-constructor type. It requires no derivations. The [record update tests](../../tests/fixtures/record_updates.eidos) cover generic fields, chaining and early returns. This example returns `(11, 42, 21, 7, 9)`.
+Use `with` to update named fields of a single-constructor type. This works without deriving accessors. This example returns `(11, 42, 21, 7, 9)`.
 
 ```eidos
 @derive(Accessors, Updates)
@@ -204,6 +187,33 @@ The [compiler](../../compiler/src/record_update.eidos) evaluates the original re
 For a reusable pure function, [derive](../../stdlib/derive.eidos) `Updates`. Each function takes the original record followed by the replacement. Unnamed fields get names such as `withField0`. Only the declaring module can update an opaque representation or call its derived update functions.
 
 Empty or duplicate assignments produce `E001`. An unknown field or multiple constructors produce `E101`. The result must retain the input type (`E202`). Access violations produce `E401`. Deriving `Updates` on a type with multiple constructors produces `E501`.
+
+### Update a field from its previous value
+
+Use [`@derive(Modifiers)`](../../examples/record_modifiers.eidos) when a replacement depends on the current field. `Item.modifyStock` takes a record and calls its callback once with the stock count. The callback must return the same field type. Its effects are also the effects of the generated function. Other fields retain their values.
+
+```eidos
+@derive(Modifiers)
+Item :: union { Item(name: Text, stock: i32) }
+
+receive :: Item -> i32 -> Item {
+    (item, amount) => Item.modifyStock(item, n => n + amount),
+}
+
+main :: () {
+    original := Item("tea", 8);
+    (original, receive(original, 5))
+}
+```
+
+The result is `(Item("tea", 8), Item("tea", 13))`. The original record still holds the previous count. Unnamed fields get names such as `modifyField0`. Only the defining module can call a modifier on an opaque type. A type with multiple constructors produces `E501`.
+
+To see just the relevant expansion steps, pass a macro name to `expand --macro`. Add `--entry` to restrict the search to one declaration. With `--json`, each step includes source locations. The command exits with status 1 when no expansion matches.
+
+```sh
+eidosc expand examples/record_modifiers.eidos --entry Item --macro Modifiers --offline
+eidosc type examples/record_modifiers.eidos --entry Item.modifyStock --offline
+```
 
 ## Accessors and JSON
 
@@ -263,19 +273,82 @@ Player :: union {
 
 Names and aliases must be unique within a constructor. Skipped fields cannot declare new names or aliases. Macro authors can query [`Syntax.jsonNames`, `Syntax.jsonDefault` and `Syntax.jsonSkip`](../../compiler/src/stage.eidos) with a constructor and a zero-based field index.
 
+## Look up text and parse tokens
+
+Use a table when the keys are known at compile time. The key expression can still come from a file or a user. This example recognizes two spellings of a command, then looks up its code and position.
+
+```eidos
+transition :: i32 -> Text -> Text {
+    (state, token) => @parseTable{
+        state, token;
+        0, "start" | "begin" => "open";
+        1, "stop" => "close";
+        _ => "error"
+    },
+}
+
+main :: () {
+    action := transition(0, "begin");
+    code := @lookup{ action; "open" => 10; "close" => 20; _ => 0 };
+    column := @staticIndex{ action; "open", "close" };
+    level := @precedence{ "-"; "||"; "&&"; "+" | "-"; "*" | "/" };
+    (code, column, level, transition(0, "stop"))
+}
+```
+
+The result is `(10, Some(0), 3, "error")`.
+
+| Macro | Result on a match | Result on a miss |
+| --- | --- | --- |
+| `@lookup` | The expression after `=>`. Use `\|` to share a branch between keys. | The final `_` branch. |
+| `@parseTable` | The action for the state and token together. States in the table are nonnegative integer literals. | The final `_` branch, including unknown states. |
+| `@staticIndex` | `Some(i)` with a zero-based `usize` position in the list. | `None`. |
+| `@precedence` | A `usize` level starting at 1. Semicolons separate levels from lowest to highest. Alternatives share a level. | Zero. |
+
+Keys must be text literals. A key can occur once per state. The compiler reports duplicates and missing fallbacks in action tables. Matching is exact, including Unicode spelling. A table evaluates the state before the token, evaluates each input once and runs only the selected action. It groups literal keys by byte length and distinguishing bytes at compile time, then checks the entire candidate. No runtime dictionary is constructed.
+
+Table parsing counts each input token toward the evaluation budget. Nested delimiters and separators inside strings stay in the same entry. Generated expressions also count toward the syntax budget. If an exceptionally large table exceeds a limit, `E503` identifies the macro invocation.
+
+## Generate code from a union type
+
+```eidos
+Event :: union(a) { Idle, Received(a), Closed }
+
+caseCount :: macro Typed(a) -> Typed(i32) {
+    (x) => Syntax.integer(Int.wrapCast(List.size(Syntax.variantsOf(x)))),
+}
+
+main :: () {
+    event := Received(17);
+    (@caseName(event), @caseIndex(event), @caseCount(event))
+}
+```
+
+This program returns `("Received", 1, 3)`. `@caseName` and `@caseIndex` inspect the active constructor. The index starts at zero and changes if you reorder constructors. `@caseCount` uses `Syntax.variantsOf` to count every constructor of the argument's type at expansion time. The argument itself still evaluates once at runtime.
+
+The macro needs a fully determined union type and access to the constructors. If the payload type is ambiguous, give the argument a type, for example `event: Event(i32) = Idle;`. An opaque type keeps its constructors private outside the defining module.
+
+For a field-based example, [derive JSON, a binary codec and validation together](records.md). A custom deriver can read validation annotations with `Syntax.fieldRules`. Use `Syntax.letIn((pattern, value), body)` to introduce a local binding in generated code. A binding preserves the enclosing context for `?`.
+
+## Inspect reuse after an edit
+
+Run `eidosc check . --cache-stats --explain-cache`, edit one macro argument and run the same command again. When expansion runs, `reusedExpansions` counts reused calls and `executedExpansions` counts calls evaluated in this check. An unchanged project can reuse the entire check before visiting any macro.
+
+The compiler checks the macro input, the types used by typed macros, definitions and metadata read during expansion, and any resources the macro read. For example, a change to a reflected field can invalidate a derive even when the `@derive` line is unchanged. Use `--no-cache` for an independent check.
+
 ## Typed macro arguments
 
-The [standard library](../../stdlib/syntax.eidos) declares `lanesOf` as `Typed(a) -> Typed(i32)`. For a `Simd(f32, 8)` input the [checker](../../src/check/typed.rs) constrains the input and output types and binds the argument to a fresh variable. The macro queries `Syntax.typeOf` and emits `8` with `Syntax.integer`.
+The [standard library](../../stdlib/syntax.eidos) declares `lanesOf` as `Typed(a) -> Typed(i32)`. For a `Simd(f32, 8)` input the [checker](../../compiler/src/typed.eidos) constrains the input and output types and binds the argument to a fresh variable. The macro queries `Syntax.typeOf` and emits `8` with `Syntax.integer`.
 
 Runtime arguments evaluate once in source order, including arguments that the expansion never reads. If an input type depends on the expansion itself, the checker reports `E502`.
 
 ## Compile-time restrictions
 
-The [staging environment](../../src/expand/stage.rs) checks macro functions separately. They cannot read arbitrary files or gain privileges by generating `unsafe` blocks. The caller's module rechecks the expansion. Diagnostics include the macro's definition site.
+The [staging environment](../../compiler/src/stage.eidos) checks macro functions separately. They cannot read arbitrary files or gain privileges by generating `unsafe` blocks. The caller's module rechecks the expansion. Diagnostics include the macro's definition site.
 
-[Dependency analysis](../../src/expand/dependencies/methods/flow/graph.rs) tracks array indices through bindings, typed macros and forwarded arguments. A known index restricts the method dependencies. An unknown index includes every possible target.
+Dependency analysis tracks array indices through bindings, typed macros and forwarded arguments. A known index restricts the method dependencies. An unknown index includes every possible target.
 
-The [scheduler](../../src/expand/hygiene/schedule.rs) counts rechecked typed expansions only on the final pass. Retained expansions still count. Cached derives restore generated functions, instances and the associated costs.
+The [scheduler](../../compiler/src/schedule.eidos) counts rechecked typed expansions only on the final pass. Retained expansions still count. Cached derives restore generated functions, instances and the associated costs.
 
 Exceeding a budget produces `E503` at the call site.
 
@@ -283,11 +356,11 @@ Exceeding a budget produces `E503` at the call site.
 | --- | --- |
 | Expansion depth | 48 nested calls. Typed macros inherit the current depth. |
 | Evaluation | 100,000 steps per invocation and 96 nested evaluations. Calls, IR instructions, range generation, array copying, comparisons and text processing all consume steps. Tail calls reuse frames. Diagnostics report the most expensive call path. |
-| Generated syntax | 200,000 nodes per compilation. The [counter](../../src/expand/budget.rs) checks before copying trees. The highest-cost path can differ from the call that reaches the limit. |
+| Generated syntax | 200,000 nodes per compilation. The [counter](../../compiler/src/expand.eidos) checks before copying trees. The highest-cost path can differ from the call that reaches the limit. |
 
 Generated names and literal text have a separate budget of 25,600,000 bytes per compilation. Inserting the same syntax more than once counts each copy.
 
-The [constant converter](../../src/eval/constants.rs) limits each `@eval` result to 100,000 values, 100,000 bytes of text and 256 nesting levels. Shared fields count each time they appear in the expanded result.
+The [constant converter](../../compiler/src/constants.eidos) limits each `@eval` result to 100,000 values, 100,000 bytes of text and 256 nesting levels. Shared fields count each time they appear in the expanded result.
 
 ## Check evaluation order
 
@@ -301,4 +374,4 @@ twice :: macro Typed(i32) -> Typed(i32) {
 main :: () => @twice(trace(21));
 ```
 
-An input whose type depends on the expansion produces `E502`. Declaration macros also accept module-qualified names in `@derive`. [Cross-module tests](../../tests/macros.rs) check that quoted protocol methods resolve in the defining module.
+An input whose type depends on the expansion produces `E502`. Declaration macros also accept module-qualified names in `@derive`. Protocol methods inside a quote resolve in the module that defines the macro.

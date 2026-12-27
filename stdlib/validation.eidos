@@ -1,0 +1,157 @@
+Validation :: module {
+    pub Segment :: union { Field(Text), Item(usize) }
+    pub Reason :: union { Below(Text), Above(Text), Empty, TooShort(usize), TooLong(usize), Rejected }
+    pub Error :: union { At(List(Segment), Reason) }
+
+    // Build the path only while unwinding a failure.
+    pub atField :: Text -> Result(Error, ()) -> Result(Error, ()) {
+        (_, Ok(())) => Ok(()),
+        (name, Err(At(path, reason))) => Err(At(Cons(Field(name), path), reason)),
+    }
+    pub atIndex :: usize -> Result(Error, ()) -> Result(Error, ()) {
+        (_, Ok(())) => Ok(()),
+        (i, Err(At(path, reason))) => Err(At(Cons(Item(i), path), reason)),
+    }
+    segment :: Array(Text) -> Segment -> Array(Text) {
+        (parts, Field(name)) if (Array.size(parts) == 0) => Array.append(parts, name),
+        (parts, Field(name)) => Array.append(Array.append(parts, "."), name),
+        (parts, Item(i)) => Array.concat(parts, ["[", show(i), "]"]),
+    }
+    pub path :: Error -> Text {
+        (At(parts, _)) => Text.concat(List.foldLeft(segment, [], parts)),
+    }
+
+    pub minimum :: a -> a -> Result(Error, ()) where Ordered(a) {
+        (bound, x) if (x >= bound) => Ok(()),
+        (bound, _) => Err(At(Nil, Below(show(bound)))),
+    }
+    pub maximum :: a -> a -> Result(Error, ()) where Ordered(a) {
+        (bound, x) if (x <= bound) => Ok(()),
+        (bound, _) => Err(At(Nil, Above(show(bound)))),
+    }
+    pub nonEmpty :: usize -> Result(Error, ()) {
+        (0) => Err(At(Nil, Empty)),
+        (_) => Ok(()),
+    }
+    pub minLength :: usize -> usize -> Result(Error, ()) {
+        (bound, n) if (n < bound) => Err(At(Nil, TooShort(bound))),
+        (_, _) => Ok(()),
+    }
+    pub maxLength :: usize -> usize -> Result(Error, ()) {
+        (bound, n) if (n > bound) => Err(At(Nil, TooLong(bound))),
+        (_, _) => Ok(()),
+    }
+    pub require :: bool -> Result(Error, ()) {
+        (true) => Ok(()),
+        (false) => Err(At(Nil, Rejected)),
+    }
+
+    pub element :: usize -> a -> Result(Error, usize) where Validate(a) {
+        (i, x) => {
+            atIndex(i, validate(x))?;
+            Ok(i + 1)
+        },
+    }
+    pub entry :: usize -> k -> v -> Result(Error, usize) where Validate(k), Validate(v) {
+        (i, k, v) => {
+            atIndex(i, atField("key", validate(k)))?;
+            atIndex(i, atField("value", validate(v)))?;
+            Ok(i + 1)
+        },
+    }
+    @tailrec
+    pub array :: Array(a) -> usize -> Result(Error, ()) where Validate(a) {
+        (xs, i) => match (Array.get(xs, i)) {
+            (None) => Ok(()),
+            (Some(x)) => {
+                atIndex(i, validate(x))?;
+                array(xs, i + 1)
+            },
+        },
+    }
+    @tailrec
+    pub list :: List(a) -> usize -> Result(Error, ()) where Validate(a) {
+        (Nil, _) => Ok(()),
+        (Cons(x, xs), i) => {
+            atIndex(i, validate(x))?;
+            list(xs, i + 1)
+        },
+    }
+}
+
+pub Validate :: protocol(a: Type) {
+    validate: a -> Result(Validation.Error, ());
+}
+
+impl Validate(Text) { validate :: (_) => Ok(()); }
+impl Validate(bool) { validate :: (_) => Ok(()); }
+impl Validate(Int(n)) { validate :: (_) => Ok(()); }
+impl Validate(UInt(n)) { validate :: (_) => Ok(()); }
+impl Validate(usize) { validate :: (_) => Ok(()); }
+impl Validate(isize) { validate :: (_) => Ok(()); }
+impl Validate(f32) { validate :: (_) => Ok(()); }
+impl Validate(f64) { validate :: (_) => Ok(()); }
+impl Validate(()) { validate :: (_) => Ok(()); }
+impl Validate(Decimal.Decimal) { validate :: (_) => Ok(()); }
+impl Validate(BigInt.BigInt) { validate :: (_) => Ok(()); }
+
+impl Validate(Array(a)) where Validate(a) {
+    validate :: (xs) => Validation.array(xs, 0);
+}
+impl Validate(List(a)) where Validate(a) {
+    validate :: (xs) => Validation.list(xs, 0);
+}
+impl Validate(Queue.Queue(a)) where Validate(a) {
+    validate :: (q) => map(_ => (), Queue.tryFold(Validation.element, 0, q));
+}
+impl Validate(Set.Set(a)) where Validate(a) {
+    validate :: (s) => map(_ => (), Set.tryFold(Validation.element, 0, s));
+}
+impl Validate(HashSet.Set(a)) where Validate(a) {
+    validate :: (s) => map(_ => (), HashSet.tryFold(Validation.element, 0, s));
+}
+impl Validate(Dict.Map(k, v)) where Validate(k), Validate(v) {
+    validate :: (m) => map(_ => (), Dict.tryFold(Validation.entry, 0, m));
+}
+impl Validate(HashMap.Map(k, v)) where Validate(k), Validate(v) {
+    validate :: (m) => map(_ => (), HashMap.tryFold(Validation.entry, 0, m));
+}
+impl Validate(Option(a)) where Validate(a) {
+    validate :: match {
+        (None) => Ok(()),
+        (Some(x)) => validate(x),
+    }
+}
+impl Validate(Result(e, a)) where Validate(e), Validate(a) {
+    validate :: match {
+        (Err(e)) => validate(e),
+        (Ok(x)) => validate(x),
+    }
+}
+impl Validate((a, b)) where Validate(a), Validate(b) {
+    validate :: match {
+        ((x0, x1)) => {
+            Validation.atIndex(0, validate(x0))?;
+            Validation.atIndex(1, validate(x1))
+        },
+    }
+}
+impl Validate((a, b, c)) where Validate(a), Validate(b), Validate(c) {
+    validate :: match {
+        ((x0, x1, x2)) => {
+            Validation.atIndex(0, validate(x0))?;
+            Validation.atIndex(1, validate(x1))?;
+            Validation.atIndex(2, validate(x2))
+        },
+    }
+}
+impl Validate((a, b, c, d)) where Validate(a), Validate(b), Validate(c), Validate(d) {
+    validate :: match {
+        ((x0, x1, x2, x3)) => {
+            Validation.atIndex(0, validate(x0))?;
+            Validation.atIndex(1, validate(x1))?;
+            Validation.atIndex(2, validate(x2))?;
+            Validation.atIndex(3, validate(x3))
+        },
+    }
+}

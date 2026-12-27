@@ -2,26 +2,36 @@
 // allocation carries a 16-byte prefix [owner page, requested length].
 // A free block uses its first word as a link. Only non-full pages are
 // indexed. The shared lock protects the index and all page metadata.
-@storage(96, 16)
+// One lock word followed by 39 page heads. Sizes include the prefix.
+// Classes 0..14 step by 16 bytes from 32 to 256. Each doubling above
+// 256 adds four equal steps, ending at 16384. Pages store both the
+// class and the stride as u32 at offsets 32 and 36 respectively.
+@storage(320, 16)
 index :: () ->{IO} usize;
 
 head :: usize ->{IO} usize {
     (class) => unsafe { index() } + 8 + class * 8,
 }
 
-@tailrec
-classOf :: usize -> usize -> usize -> usize {
-    (total, stride, level) if (total <= stride) => level,
-    (total, stride, level) => classOf(total, stride * 2, level + 1),
+classOf :: usize -> usize {
+    (total) if (total <= 32) => 0,
+    (total) if (total <= 256) => (total - 17) / 16,
+    (total) if (total <= 512) => 15 + (total - 257) / 64,
+    (total) if (total <= 1024) => 19 + (total - 513) / 128,
+    (total) if (total <= 2048) => 23 + (total - 1025) / 256,
+    (total) if (total <= 4096) => 27 + (total - 2049) / 512,
+    (total) if (total <= 8192) => 31 + (total - 4097) / 1024,
+    (total) => 35 + (total - 8193) / 2048,
 }
 
 stride :: usize -> usize {
-    (class) => Int.shiftLeft(32, Int.wrapCast(class)),
+    (level) if (level < 15) => (level + 2) * 16,
+    (level) => Int.shiftLeft(5 + (level - 15) % 4, Int.wrapCast(6 + (level - 15) / 4)),
 }
 
 insert :: usize ->{IO} () {
     (page) => {
-        slot := head(Ram.word(page + 32));
+        slot := head(Int.wrapCast(Ram.int(page + 32)));
         old := Ram.word(slot);
         Ram.putWord(page, old);
         Ram.putWord(page + 8, 0);
@@ -58,7 +68,7 @@ unlink :: usize ->{IO} () {
         next := Ram.word(page);
         prev := Ram.word(page + 8);
         match {
-            (0) => Ram.putWord(head(Ram.word(page + 32)), next),
+            (0) => Ram.putWord(head(Int.wrapCast(Ram.int(page + 32))), next),
             (_) => Ram.putWord(prev, next),
         }(prev);
         match {
@@ -78,7 +88,8 @@ create :: usize ->{FFI, IO} usize {
             Ram.putWord(page + 16, 0);
             Ram.putWord(page + 40, page + 48);
             Ram.putWord(page + 24, 0);
-            Ram.putWord(page + 32, class);
+            Ram.putInt(page + 32, Int.wrapCast(class));
+            Ram.putInt(page + 36, Int.wrapCast(stride(class)));
             insert(page);
             page
         },
@@ -106,7 +117,7 @@ small :: usize -> usize ->{FFI, IO} usize {
                 fresh := Ram.word(p + 40);
                 b := match (Ram.word(p + 16)) {
                     (0) => {
-                        step := stride(class);
+                        step: usize = Int.wrapCast(Ram.int(p + 36));
                         next := fresh + step;
                         match (next + step <= p + 65536) {
                             (true) => Ram.putWord(p + 40, next),
@@ -214,9 +225,10 @@ pub allocate :: usize ->{FFI, IO} usize {
     // Treat it as a mapping so several live buffers can be reused.
     (n) if (n > 16368) => prepare(large(n + 16), 0, n),
     (n) => {
+        class := classOf(n + 16);
         lock := unsafe { index() };
         Lock.eidos_lock(lock);
-        result := small(classOf(n + 16, 32, 0), n);
+        result := small(class, n);
         Lock.eidos_unlock(lock);
         result
     },
@@ -296,6 +308,6 @@ pub resize :: usize -> usize ->{FFI, IO} usize {
                     next
                 },
             }(allocate(n)),
-        }(old == n || (page != 0 && n <= stride(Ram.word(page + 32)) - 16))
+        }(old == n || (page != 0 && n <= Int.wrapCast(Ram.int(page + 36)) - 16))
     },
 }

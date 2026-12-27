@@ -1,0 +1,170 @@
+// The private manifest contains headers, per-chunk digests and the common
+// definitions. Read source and helper bodies only after the object cache
+// has identified the units actually needed by llvm-extract.
+use Text.concat;
+
+pub Storage :: union {
+    Inline,
+    Save(Array(LlvmParts.Group), Array(Text), Array((Text, Text))),
+    Restore(Text, Array((Text, Text))),
+    Transfer(Text, Array(LlvmParts.Group), Array((Text, Text)), Array(LlvmParts.Group),
+        Array((Text, Text)), Array(Text), Array(bool))
+}
+
+pub separate :: Array(LlvmParts.Group) -> Array(Text) -> bool {
+    (groups, chunks) => size(groups) >= 8 && size(chunks) >= 256,
+}
+
+pub skeleton :: Array(LlvmParts.Group) -> Array(Text) -> Array(Text) {
+    (groups, chunks) => {
+        selected := Items.set(Array.flatMap(LlvmParts.indices, groups));
+        Array.mapIndexed(fn(i, chunk) {
+            match (Set.contains(selected, i)) {
+                (true) => "",
+                (false) => chunk,
+            }
+        }, chunks)
+    },
+}
+
+unit :: Text -> usize -> Text {
+    (path, i) => concat([path, ".unit.", show(i)]),
+}
+
+stamp :: Array((Text, Text)) -> Array(usize) -> Text {
+    (index, ids) => Digest.hex(Digest.hash(fold(fn(out, i) {
+        match (index.at(i)) {
+            (Some((hash, _))) => IrCodec.string(out, hash),
+            (None) => out,
+        }
+    }, [], ids))),
+}
+
+write :: BuildStore.Store -> Text -> Array(LlvmParts.Group) -> Array(Text) -> Array((Text, Text)) ->
+    Array(bool) ->{IO} Result(Text, ()) {
+    (BuildStore.Slot(root, _, journal, inputs, _), output, groups, chunks, index, changed) => {
+        base := BuildStore.archive(journal);
+        protected := inputs.append(output);
+        Array.tryForEach(match {
+            ((i, _)) if (changed.at(i) == Some(false)) => Ok(()),
+            ((i, LlvmParts.Group(_, ids))) => {
+                texts := map(k => chunks.at(k) orelse "", ids);
+                data := Option.toResult("invalid LLVM unit", Text.fromBytes(IrCodec.array(IrCodec.string, [], texts)))?;
+                CheckStore.save(root, protected, unit(base, i), stamp(index, ids), data)
+            },
+        }, Items.indexed(groups))
+    },
+    (_, _, _, _, _, _) => Ok(()),
+}
+
+pub save :: BuildStore.Store -> Text -> Storage ->{IO} Result(Text, ()) {
+    (store, output, Save(groups, chunks, index)) => write(store, output, groups, chunks, index, []),
+    (store, output, Transfer(_, _, _, groups, index, chunks, changed)) =>
+        write(store, output, groups, chunks, index, changed),
+    (_, _, _) => Ok(()),
+}
+
+read :: Text -> Text ->{IO} Option(Array(Text)) {
+    (path, key) => {
+        data := CheckStore.read(path, key, 134217728)?;
+        (last, chunks) := IrCodec.readArray(IrCodec.readString, IrCodec.start(data))?;
+        match (IrCodec.done(last)) {
+            (true) => Some(chunks),
+            (false) => None,
+        }
+    },
+}
+
+// Transfers keep unchanged units in place. A peer is usable only when
+// its ordered chunk digests match the requested unit exactly.
+readUnit :: Text -> usize -> Text ->{IO} Option(Array(Text)) {
+    (path, i, key) => match (read(unit(path, i), key)) {
+        (Some(texts)) => Some(texts),
+        (None) => read(unit(BuildStore.peer(path), i), key),
+    },
+}
+
+restore :: Text -> Array((Text, Text)) -> Array(bool) -> Dict.Map(usize, Text) ->
+    (usize, LlvmParts.Group) ->{IO} Result((), Dict.Map(usize, Text)) {
+    (_, _, required, out, (i, _)) if (required.at(i) == Some(false)) => Ok(out),
+    (path, index, _, out, (i, LlvmParts.Group(_, ids))) => {
+        texts := Option.toResult((), readUnit(path, i, stamp(index, ids)))?;
+        match (size(texts) == size(ids)) {
+            (true) => Ok(fold(match {
+                (xs, (k, text)) => Dict.insert(xs, k, text),
+            }, out, Array.zip(ids, texts))),
+            (false) => Err(()),
+        }
+    },
+}
+
+// An unchanged unit is bound to its ordered list of content digests,
+// not to absolute offsets. Moving a definition must not force every
+// later unit to be read or written. Load only the changed units and
+// require an exact digest match for each retained body in those units.
+materialize :: Text -> Array(LlvmParts.Group) -> Array((Text, Text)) -> Array((Text, Text)) ->
+    (Array(Text), Array(bool)) -> (usize, LlvmParts.Group) ->{IO} Result((), (Array(Text), Array(bool))) {
+    (path, before, old, current, (chunks, changed), (i, LlvmParts.Group(_, ids))) => {
+        group := Option.toResult((), before.at(i))?;
+        was := LlvmParts.indices(group);
+        key := stamp(old, was);
+        match (key == stamp(current, ids)) {
+            (true) => Ok((chunks, changed.append(false))),
+            (false) => {
+                source := Option.toResult((), readUnit(path, i, key))?;
+                table := fold(match {
+                    (m, (k, body)) => {
+                        (digest, _) := old.at(k) orelse ("", "");
+                        Dict.insert(m, digest, body)
+                    },
+                }, Dict.empty(), Array.zip(was, source));
+                filled := Array.tryFold(fn(xs, k) {
+                    (digest, _) := Option.toResult((), current.at(k))?;
+                    match (xs.at(k)) {
+                        (Some("")) => {
+                            text := Option.toResult((), Dict.get(table, digest))?;
+                            Option.toResult((), Array.replace(xs, k, text))
+                        },
+                        (Some(_)) => Ok(xs),
+                        (None) => Err(()),
+                    }
+                }, chunks, ids)?;
+                Ok((filled, changed.append(true)))
+            },
+        }
+    },
+}
+
+pub transfer :: Text -> Array(LlvmParts.Group) -> Array((Text, Text)) -> Array((Text, Text)) ->
+    Array(LlvmParts.Group) -> Array((Text, Text)) -> Array(Text) ->{IO} Option((Storage, Array(Text))) {
+    (path, before, base, previous, groups, index, chunks) if (size(groups) == size(before) && separate(groups, chunks)) => {
+        (code, changed) := Result.toOption(Array.tryFold(
+            materialize(path, before, base, index), (chunks, []), Items.indexed(groups)
+        ))?;
+        Some((Transfer(path, before, previous, groups, index, code, changed), code))
+    },
+    (_, _, _, _, _, _, _) => None,
+}
+
+pub alternative :: Storage -> Array(Text) -> Array(Text) {
+    (Transfer(_, before, previous, groups, index, _, _), data) =>
+        LlvmParts.related(before, previous, groups, index, data),
+    (_, _) => [],
+}
+
+pub load :: Storage -> Array(LlvmParts.Group) -> Array(Text) -> Array(bool) ->{IO} Option(Array(Text)) {
+    (Transfer(path, _, _, _, index, _, changed), groups, chunks, required) => {
+        missing := Array.mapIndexed(fn(i, dirty) { !dirty && required.at(i) != Some(false) }, changed);
+        load(Restore(path, index), groups, chunks, missing)
+    },
+    (Restore(path, index), groups, chunks, required) => {
+        actual := Result.toOption(Array.tryFold(
+            restore(path, index, required), Dict.empty(), Items.indexed(groups)
+        ))?;
+        Some(Array.mapIndexed(match {
+            (i, "") => Dict.get(actual, i) orelse "",
+            (_, text) => text,
+        }, chunks))
+    },
+    (_, _, chunks, _) => Some(chunks),
+}

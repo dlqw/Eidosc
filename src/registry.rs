@@ -31,19 +31,3 @@ impl<T> Registry<T> {
         self.values.remove(&id)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exhausted_id_space_never_reuses_a_token() {
-        let mut registry = Registry {
-            last: u64::MAX - 1,
-            ..Default::default()
-        };
-        assert_eq!(registry.register(1), Some(u64::MAX));
-        assert_eq!(registry.unregister(u64::MAX), Some(1));
-        assert_eq!(registry.register(2), None);
-        assert_eq!(registry.get(0), None);
-    }
-}

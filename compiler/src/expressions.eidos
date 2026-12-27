@@ -277,28 +277,16 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
 }
 
 priority :: Text -> usize {
-    ("orelse") => 1,
-    ("||") => 2,
-    ("&&") => 3,
-    ("==") => 4,
-    ("!=") => 4,
-    ("<") => 4,
-    (">") => 4,
-    ("<=") => 4,
-    (">=") => 4,
-    ("+") => 5,
-    ("-") => 5,
-    ("*") => 6,
-    ("/") => 6,
-    ("%") => 6,
-    (_) => 0,
+    (op) => @precedence{
+        op; "orelse"; "||"; "&&"; "==" | "!=" | "<" | ">" | "<=" | ">="; "+" | "-"; "*" | "/" | "%"
+    },
 }
 
 pub expression :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
-    (p) => precedence(1, p),
+    (p) => parsePrecedence(1, p),
 }
 
-precedence :: usize -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+parsePrecedence :: usize -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (minimum, p) => nested(begin(minimum), p),
 }
 
@@ -424,7 +412,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
                     (1) => 1,
                     (_) => n + 1,
                 }(n);
-                (rhs, rest) := precedence(rightMin, advance(p))?;
+                (rhs, rest) := parsePrecedence(rightMin, advance(p))?;
                 node := make(Tree.Infix, first, rest, op, [lhs, rhs]);
                 suffix(first, node, rest, minimum, compared || n == 4)
             },
@@ -597,7 +585,7 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
             Ok((make(Tree.MacroCall, p, rest, value(name), items), rest))
         },
         ("!") => {
-            (operand, rest) := precedence(7, advance(p))?;
+            (operand, rest) := parsePrecedence(7, advance(p))?;
             other := make(Tree.Literal, p, advance(p), "false", []);
             Ok((make(Tree.Infix, p, rest, "==", [operand, other]), rest))
         },
@@ -606,7 +594,7 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
             Ok((make(Tree.Literal, p, rest, Text.concat(["-", look(p)]), []), rest))
         },
         ("-") => {
-            (operand, rest) := precedence(7, advance(p))?;
+            (operand, rest) := parsePrecedence(7, advance(p))?;
             Ok((make(Tree.Negate, p, rest, "-", [operand]), rest))
         },
         (_) => {

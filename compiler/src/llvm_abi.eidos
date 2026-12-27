@@ -114,7 +114,7 @@ pub variant :: Function -> Llvm.Code -> Text -> Ty.Type -> Text -> Array(Text) -
         repr := ty(ctx, 0, t)?;
         match {
             ("ptr") => {
-                payload := Storage.payload(storage(ctx), 0, t)?;
+                payload := Storage.heapPayload(storage(ctx), 0, t, index)?;
                 layout := ty(ctx, 0, payload)?;
                 (next, value) := LlvmData.product(
                     Llvm.define(code, LlvmData.witness(t, index), ""),

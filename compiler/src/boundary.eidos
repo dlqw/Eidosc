@@ -236,6 +236,8 @@ pub workspace :: Tree.Node -> Option(usize) {
 
 pub validate :: Catalog.World -> Library.Decl -> Result(Driver.Failure, ()) {
     (_, d) if (origin(d) != Library.User) => Ok(()),
+    (_, d) if (Tree.form(Library.node(d)) != Tree.Foreign &&
+        !Library.has(Tree.Attribute, Library.node(d))) => Ok(()),
     (world, d) => {
         node := Library.node(d);
         t := Ty.signature(node) orelse Ty.Hole;

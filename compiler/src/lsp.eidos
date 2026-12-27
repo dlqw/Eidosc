@@ -1,6 +1,6 @@
 // Notifications replace the workspace atomically. A query observes the
 // same version of every open document used to publish its diagnostics.
-State :: union { New, Running(Editor.Documents, Editor.Sessions, LspReports.Published), Stopped }
+State :: union { New, Running(Editor.Documents, Editor.Sessions, LspReports.Published, bool), Stopped }
 
 pub Service :: union {
     Service(
@@ -18,13 +18,13 @@ log :: Text -> Text {
 notify :: State -> Text -> Json.Value ->{IO} (State, Array(Text), Option(bool)) {
     (Stopped, "exit", _) => (Stopped, [], Some(true)),
     (state, "exit", _) => (state, [], Some(false)),
-    (Running(docs, sessions, old), method, params) => match {
-        (Err(e)) => (Running(docs, sessions, old), [log(e)], None),
-        (Ok(None)) => (Running(docs, sessions, old), [], None),
+    (Running(docs, sessions, old, enabled), method, params) => match {
+        (Err(e)) => (Running(docs, sessions, old, enabled), [log(e)], None),
+        (Ok(None)) => (Running(docs, sessions, old, enabled), [], None),
         (Ok(Some(next))) => {
             projects := Editor.projects(next, sessions);
             (after, notes) := LspReports.refresh(next, projects, old);
-            (Running(next, projects, after), notes, None)
+            (Running(next, projects, after, enabled), notes, None)
         },
     }(Editor.apply(docs, method, params)),
     (state, _, _) => (state, [], None),
@@ -45,11 +45,13 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
     (_, state, Rpc.Malformed) => (state, [Rpc.error("null", -32700, "Parse error")], None),
     (_, state, Rpc.Invalid(id)) => (state, [Rpc.error(id, -32600, "Invalid Request")], None),
     (_, state, Rpc.Note(method, params)) => notify(state, method, params),
-    (_, New, Rpc.Request(id, "initialize", params)) => (
-        Running(Editor.init(params), Editor.Sessions(Dict.empty()), LspReports.empty()),
-        [Rpc.reply(id, Rpc.capabilities())],
-        None
-    ),
+    (_, New, Rpc.Request(id, "initialize", params)) => {
+        enabled := Rpc.flag(params, ["initializationOptions", "compilerService"]);
+        (
+            Running(Editor.init(params), Editor.Sessions(Dict.empty()), LspReports.empty(), enabled),
+            [Rpc.reply(id, Rpc.capabilities(enabled))], None
+        )
+    },
     (_, New, Rpc.Request(id, _, _)) => (
         New,
         [Rpc.error(id, -32002, "Server not initialized")],
@@ -66,7 +68,11 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
         None
     ),
     (_, _, Rpc.Request(id, "shutdown", _)) => (Stopped, [Rpc.reply(id, "null")], None),
-    (service, Running(docs, sessions, old), Rpc.Request(id, method, params)) => {
+    (_, Running(docs, sessions, old, true), Rpc.Request(id, method, params)) if (CompilerService.supports(method)) => {
+        (next, reply) := CompilerService.dispatch(docs, sessions, id, method, params);
+        (Running(docs, next, old, true), [reply], None)
+    },
+    (service, Running(docs, sessions, old, enabled), Rpc.Request(id, method, params)) => {
         reply := match {
             (false) => Rpc.error(id, -32601, "Method not found"),
             (true) => match {
@@ -74,7 +80,7 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
                 (Ok(value)) => Rpc.reply(id, value),
             }(query(service, docs, sessions, method, params)),
         }(Rpc.supports(method));
-        (Running(docs, sessions, old), [reply], None)
+        (Running(docs, sessions, old, enabled), [reply], None)
     },
 }
 

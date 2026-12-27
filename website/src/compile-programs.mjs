@@ -6,7 +6,7 @@ import { programs, digest, sourcePath } from './programs.mjs'
 import runEidosExample from './runner.cjs'
 
 const root = join(import.meta.dirname, '..', '..')
-const compiler = join(root, 'target/release', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
+const compiler = process.env.EIDOSC || join(root, 'target/release', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
 const buildDir = mkdtempSync(join(tmpdir(), 'eidos-site-'))
 const exec = (bin, ...args) => execFileSync(bin, args, { cwd: root, encoding: 'utf8' }).trim()
 
@@ -28,14 +28,14 @@ async function compile({ file: name, expanded }) {
     '-Wno-override-module',
     '-Oz',
     '-nostdlib',
-    '-Wl,--strip-all,--no-entry,--export=main,--export=__heap_base,--allow-undefined',
+    '-Wl,--strip-all,--no-entry,--export=eidos_main,--export=__heap_base,--allow-undefined',
     ll,
     '-o',
     binary,
   )
   const wasm = readFileSync(binary).toString('base64')
   const output = await runEidosExample(wasm)
-  if (output !== exec(compiler, 'interpret', file) || output !== exec(compiler, 'run', file))
+  if (output !== exec(compiler, 'interpret', file) || output !== exec(compiler, 'run', file, '--standalone'))
     throw Error('Inconsistent output from ' + file)
   console.log(file, output)
   let expansion

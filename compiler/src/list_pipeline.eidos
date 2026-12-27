@@ -48,7 +48,7 @@ contains :: Ir.Instruction -> bool {
 }
 
 pub lower :: Ir.Module -> Ir.Body -> Ir.Body {
-    (m, b) if (Array.any(contains, TailCalls.code(b))) => {
+    (m, b) if (Ir.anyInstruction(contains, b)) => {
         loops := Folds.loops(m, b);
         Ir.replace(
             b,

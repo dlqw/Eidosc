@@ -25,7 +25,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
     },
 }
 
-interfaces :: Library.Decl -> Result(Driver.Failure, ()) {
+pub interfaces :: Library.Decl -> Result(Driver.Failure, ()) {
     (d) => { Array.tryForEach(interface(d), Catalog.methods(d)) },
 }
 
@@ -98,9 +98,8 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
         solver := Typing.solver(state);
         (required, _, _, facts) := Typing.data(state);
         mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
-        _ := mapError(
-            Typing.report(scope, node),
-            Constraints.infer(world, solver, Solve.resolve(solver, t), premises, required, true)
+        _ := Typing.constraints(
+            scope, node, solver, Solve.resolve(solver, t), premises, map(Typing.bound, required), true, required
         )?;
         ty := Solve.resolve(solver, t);
         body := ByValue.rewrite(world, d, state, node)?;
@@ -126,7 +125,7 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
     },
 }
 
-implementation :: Catalog.World -> (Library.Decl -> bool) -> (
+pub implementation :: Catalog.World -> (Library.Decl -> bool) -> (
     Expand.Pass,
     Array((Text, Typed.Definition))
 ) -> Catalog.Instance -> Result(Driver.Failure, (Expand.Pass, Array((Text, Typed.Definition)))) {

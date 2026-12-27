@@ -50,6 +50,33 @@ push :: State -> u32 -> (State, bool) {
     },
 }
 
+// Only the low seven property bits affect grapheme boundaries.
+// ASCII has CR, LF, other controls and ordinary characters.
+clusterBits :: u32 ->{IO} u32 {
+    (13) => 1,
+    (10) => 2,
+    (c) if (c < 32 || c == 127) => 3,
+    (c) if (c < 128) => 0,
+    (c) => properties(c),
+}
+
+@tailrec
+tally :: usize -> usize -> State -> usize ->{FFI, IO} usize {
+    (_, 0, _, total) => total,
+    (p, n, state, total) => match {
+        (None) => { Os.stop(134); total },
+        (Some((c, w))) => {
+            (next, split) := push(state, clusterBits(c));
+            more := match { (true) => total + 1, (false) => total }(split || total == 0);
+            tally(p + w, n - w, next, more)
+        },
+    }(Utf.scalar(p, n)),
+}
+
+pub count :: usize -> usize ->{FFI, IO} usize {
+    (p, n) => tally(p, n, Boundary(0, 0, false, false, false), 0),
+}
+
 @indirect
 extern "C" part: usize -> usize -> usize -> usize ->{FFI} ();
 
@@ -58,26 +85,27 @@ pub emit :: usize -> usize -> usize -> usize ->{FFI} () {
 }
 
 @tailrec
-walk :: usize -> usize -> usize -> usize -> usize -> State ->{FFI, IO} () {
-    (_, _, _, 0, 0, _) => (),
-    (sink, put, p, 0, start, _) => emit(sink, put, start, p - start),
-    (sink, put, p, n, start, state) => match {
+walk :: usize -> usize -> usize -> usize -> usize -> State -> usize ->{FFI, IO} () {
+    (sink, put, p, 0, start, _, _) => emit(sink, put, start, p - start),
+    (sink, put, p, n, start, state, last) => match {
         (None) => Os.stop(134),
         (Some((c, w))) => {
-            (next, split) := push(state, properties(c));
-            head := match {
-                (true) if (p > start) => {
+            (next, split) := push(state, clusterBits(c));
+            match {
+                (true) => {
                     emit(sink, put, start, p - start);
-                    p
+                    match {
+                        (0) => (),
+                        (_) => walk(sink, put, p + w, n - w, p, next, last - 1),
+                    }(last)
                 },
-                (_) => start,
-            }(split);
-            walk(sink, put, p + w, n - w, head, next)
+                (false) => walk(sink, put, p + w, n - w, start, next, last),
+            }(split && p > start)
         },
     }(Utf.scalar(p, n)),
 }
 
-pub split :: usize -> usize -> usize -> usize ->{FFI, IO} () {
-    (_, _, _, 0) => (),
-    (sink, put, p, n) => walk(sink, put, p, n, p, Boundary(0, 0, false, false, false)),
+pub split :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (_, _, _, 0, _) => (),
+    (sink, put, p, n, last) => walk(sink, put, p, n, p, Boundary(0, 0, false, false, false), last),
 }

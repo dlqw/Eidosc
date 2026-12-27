@@ -81,14 +81,21 @@ shared:
   ret void
 }
 
-; Reuse candidates have exactly the same physical and logical type.
+; The type of a candidate is known statically, but its active variant
+; can be smaller than the new payload. Private nodes keep the actual
+; capacity in the work-list word. Never read it after publication.
 define internal ptr @rc.allocate(ptr %candidate, i64 %size, ptr %destroy) {
   %empty = icmp eq ptr %candidate, null
   br i1 %empty, label %allocate, label %check
 check:
   %count = call i64 @rc.count(ptr %candidate)
   %unique = icmp eq i64 %count, 1
-  br i1 %unique, label %reuse, label %shared
+  br i1 %unique, label %space, label %shared
+space:
+  %bytes = getelementptr %header, ptr %candidate, i32 0, i32 1
+  %available = load i64, ptr %bytes
+  %fits = icmp uge i64 %available, %size
+  br i1 %fits, label %reuse, label %shared
 reuse:
   ; The old and new constructors can own different edges.
   %oldslot = getelementptr %header, ptr %candidate, i32 0, i32 2
@@ -110,6 +117,8 @@ fail:
   unreachable
 init:
   store i64 1, ptr %p
+  %capacity = getelementptr %header, ptr %p, i32 0, i32 1
+  store i64 %size, ptr %capacity
   %slot = getelementptr %header, ptr %p, i32 0, i32 2
   store ptr %destroy, ptr %slot
   ret ptr %p

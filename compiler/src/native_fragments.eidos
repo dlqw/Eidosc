@@ -1,0 +1,304 @@
+// A changed declaration can change the module ABI without affecting
+// independent functions. Certify each concrete body against its own
+// layouts, closure arities and loan conventions. The index references
+// the existing LLVM archive, so no code is stored twice.
+use IrCodec.{string, number, array};
+use Text.concat;
+
+pub Update :: opaque union {
+    Skip,
+    Save(Text, Text, Text, Array((Text, Text)), usize)
+}
+
+pub hits :: Update -> usize {
+    (Save(_, _, _, _, n)) => n,
+    (Skip) => 0,
+}
+
+pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
+    (BuildStore.Slot(root, _, journal, inputs, _), output, Save(scope, key, id, entries, _)) => {
+        start := string(string([], key), id);
+        labels := array(IrCodec.section, start, entries);
+        data := Text.fromBytes(labels) orelse "";
+        _ := CheckStore.save(root, inputs.append(output), concat([BuildStore.archive(journal), ".functions"]), scope, data);
+        ()
+    },
+    (_, _, _) => (),
+}
+
+Row :: union { Row(Text, Text, Array((Text, Text)), Dict.Map(Text, Text)) }
+
+bindings :: EmitLog.Step -> Array((Text, Text)) {
+    (EmitLog.Step(_, _, _, _, events)) => Array.filterMap(match {
+        ((tag, name)) if (Text.startsWith("n", tag)) =>
+            Some((Text.slice(tag, 1, Text.byteLength(tag))?, name)),
+        (_) => None,
+    }, events),
+}
+
+identity :: Array((Text, Text)) -> Text {
+    (rows) => Digest.hex(Digest.hash(array(IrCodec.section, [], rows))),
+}
+
+// The ordinary delta may have been replaced by a concurrent build.
+// Bind to the immutable base, including its ordered list of body hashes.
+readTable :: Text -> Text ->{IO} Option((Text, Text, Array((Text, Text)))) {
+    ("", _) => None,
+    (path, scope) => {
+        data := CheckStore.read(concat([path, ".functions"]), scope, 16777216)?;
+        (a, key) := IrCodec.readString(IrCodec.start(data))?;
+        (b, id) := IrCodec.readString(a)?;
+        (end, table) := IrCodec.readArray(IrCodec.readSection, b)?;
+        match (IrCodec.done(end)) {
+            (true) => Some((key, id, table)),
+            (false) => None,
+        }
+    },
+}
+
+load :: Text -> Text ->{IO} Option(Dict.Map(Text, Row)) {
+    (path, scope) => {
+        (key, id, table) := readTable(path, scope)?;
+        base := NativeMemo.decode(CheckStore.read(path, key, 268435456)?)?;
+        match (base) {
+            (NativeMemo.Image(rows, groups, steps, code, index)) if (
+                size(table) == size(rows) && id == identity(rows)
+            ) => {
+                chunks := match (LlvmArchive.separate(groups, code)) {
+                    (true) => LlvmArchive.load(LlvmArchive.Restore(path, index), groups, code, []),
+                    (false) => Some(code),
+                }?;
+                labels := fold(match {
+                    (out, (key, name)) => Dict.insert(out, name, key),
+                }, Dict.empty(), Array.flatMap(bindings, Array.take(size(rows), steps)));
+                Some(fold(match {
+                    (out, ((name, proof), EmitLog.Step(i, symbol, source, [], events))) if (
+                        name == symbol && name == source && proof != ""
+                    ) => {
+                        Dict.insert(out, name, Row(proof, chunks.at(i) orelse "", events, labels))
+                    },
+                    (out, _) => out,
+                }, Dict.empty(), Array.zip(table, steps)))
+            },
+            (_) => None,
+        }
+    },
+}
+
+summary :: Dict.Map(Text, Set.Set(usize)) -> Set.Set(Text) -> Array(u8) -> Text -> Array(u8) {
+    (known, shared, out, symbol) => {
+        header := string(out, symbol);
+        tagged := header.append(match (Set.contains(shared, symbol)) { (true) => 1, (false) => 0 });
+        array(number, tagged, Set.toArray(Dict.get(known, symbol) orelse Set.empty()))
+    },
+}
+
+// A lifted closure can change arity without changing its arrow type.
+// An otherwise identical partial can also change its dispatch target.
+// A fused consumer uses the callback's borrow summary when deciding
+// which captures and items to retain. That dependency is not a direct
+// call in NativeLoans.Info and must be certified here as well.
+binding :: NativePlan.Plan -> (Array(u8) -> Text -> Array(u8)) -> Ir.Body ->
+    Array(u8) -> Ir.Instruction -> Result((), Array(u8)) {
+    (plan, convention, b, bytes, Ir.Instruction(at, d, Ir.Closure(k), xs, _)) => {
+        child := Option.toResult((), Dict.get(Ir.bodies(NativePlan.program(plan)), k))?;
+        symbol := Result.mapError(_ => (), NativePlan.symbol(plan, at, NativePlan.closure(b, k, d, xs)))?;
+        Ok(number(convention(bytes, symbol), Ir.arity(child)))
+    },
+    (plan, convention, _, bytes, Ir.Instruction(at, _, Ir.Partial(Ir.Callee(k, sig, mode)), _, _)) if (!RankPrefix.compact(sig)) => {
+        m := NativePlan.program(plan);
+        (_, n, _) := Result.mapError(_ => (), Dispatch.resolve(Ir.world(m), at, k, sig))?;
+        symbol := match (NativePlan.staticCall(m, Ir.Callee(k, sig, mode))) {
+            (Some(inst)) => Result.unwrapOr("", NativePlan.symbol(plan, at, inst)),
+            (None) => "",
+        };
+        Ok(number(convention(bytes, symbol), n))
+    },
+    (_, _, _, _, Ir.Instruction(_, _, Ir.Partial(_), _, _)) => Err(()),
+    (_, _, _, bytes, _) => Ok(bytes),
+}
+
+stamp :: Llvm.Context -> BuildTypes.Update -> Evidence.Shapes -> Dict.Map(Text, Text) ->
+    NativePlan.Definition -> Option(Text) {
+    (Llvm.Context(plan, _, _, _, _, NativeLoans.Table(entries, known), shared, _),
+        types, shapes, hashes, NativePlan.Definition(name, NativePlan.Instance(key, sig, env), _)) => {
+        hash := Dict.get(hashes, name)?;
+        match (Dict.get(entries, name)?) {
+            (NativeLoans.Info(NativePlan.Definition(_, _, b), sites, _, _)) if (!Set.contains(shared, name)) => {
+                owner := Text.split("$", key).at(0) orelse key;
+                uses := BuildTypes.dependencies(types, owner);
+                ts := Items.concat(Ir.types(b), env.append(sig).append(Ir.result(b)));
+                header := fold(string, [], [hash, name, key, uses, Evidence.physical(shapes, ts)]);
+                convention := summary(known, shared);
+                calls := array(convention, header, Dict.values(sites).append(name));
+                targets := Result.toOption(Array.tryFold(binding(plan, convention, b), calls, TailCalls.code(b)))?;
+                Some(Digest.hex(Digest.hash(targets)))
+            },
+            (_) => None,
+        }
+    },
+}
+
+// Replacing the immutable archive must also advance its fragment index.
+// Slots refer to discovery order, while body hashes are keyed by symbol.
+// Never carry a proof across a changed body or an older delta.
+pub Refresh :: alias (Text -> NativeHelpers.Index -> NativeHelpers.Slots ->
+    NativeHelpers.Edits -> Set.Set(Text) ->{IO} Update);
+
+pub refresh :: NativeMemo.Store -> Llvm.Context -> NativeMemo.Plan -> NativePlan.Order ->
+    Text -> NativeHelpers.Index -> NativeHelpers.Slots -> NativeHelpers.Edits -> Set.Set(Text) ->{IO} Update {
+    (NativeMemo.Store(_, _, _, types), ctx, NativeMemo.Plan(path, key, rows), order,
+        old, base, slots, edits, dirty) if (isEmpty(Adapters.entries(NativePlan.tables(Llvm.plan(ctx))))) =>
+        match (BuildTypes.fragments(types), ctx) {
+            (Some((scope, shapes)), Llvm.Context(_, _, _, _, _, NativeLoans.Table(entries, _), _, _)) => {
+                previous := match (readTable(path.image, scope)) {
+                    (Some((source, id, table))) if (source == old && size(table) == size(base) && id == identity(base)) =>
+                        table,
+                    (_) => [],
+                };
+                hashes := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
+                certify := stamp(ctx, types, shapes, hashes);
+                index := Array.mapIndexed(match {
+                    (i, (name, _)) => {
+                        slot := slots.at(i) orelse size(previous);
+                        match (previous.at(slot)) {
+                            (Some((prior, proof))) if (prior == name && !Set.contains(dirty, name) &&
+                                !Dict.contains(edits, slot)) => (name, proof),
+                            (_) => match (Dict.get(entries, name)) {
+                                (Some(NativeLoans.Info(def, _, _, _))) => (name, certify(def) orelse ""),
+                                (_) => (name, ""),
+                            },
+                        }
+                    },
+                }, order);
+                Save(scope, key, identity(rows), index, 0)
+            },
+            (_, _) => Skip,
+        },
+    (_, _, _, _, _, _, _, _, _) => Skip,
+}
+
+reference :: Llvm.Unit -> Text -> Text -> Option(Llvm.Unit) {
+    (Llvm.Unit(defs, names, pending, debug, trace, log), key, name) if (Dict.get(names, key) == Some(name)) =>
+        Some(Llvm.Unit(defs, names, pending, debug, trace, EmitLog.read(log, key, name))),
+    (unit, key, name) if (Text.startsWith("text:", key)) => {
+        (code, id) := Llvm.text(Llvm.begin(unit), Text.slice(key, 5, Text.byteLength(key))?);
+        (next, _) := Llvm.finish(code);
+        match (id == name) { (true) => Some(next), (false) => None }
+    },
+    (_, _, _) => None,
+}
+
+// Replay through the emitter itself, rebuilding the current request
+// queue. A missing name, moved literal or ambiguous binding causes a
+// local miss. No changes are visible outside a failed attempt.
+event :: Llvm.Unit -> Text -> Text -> Array((Text, Text)) -> usize -> Option((Llvm.Unit, usize)) {
+    (u, tag, value, items, i) => {
+        key := Text.slice(tag, 1, Text.byteLength(tag))?;
+        code := Llvm.begin(u);
+        match (Text.slice(tag, 0, 1)?) {
+            ("d") => {
+                (next, _) := Llvm.finish(Llvm.define(code, key, value));
+                Some((next, i + 1))
+            },
+            ("u") => Some((reference(u, key, value)?, i + 1)),
+            ("q") if (Llvm.known(code, key)) => {
+                (next, _) := Llvm.finish(Llvm.observed(code, key));
+                Some((next, i + 1))
+            },
+            ("n") => match (items.at(i + 1)?) {
+                (("r", payload)) => {
+                    (after, id) := Llvm.requireAs(code, NativeRequests.load(payload)?, key);
+                    (next, _) := Llvm.finish(after);
+                    match (id == value) {
+                        (true) => Some((next, i + 2)),
+                        (false) => None,
+                    }
+                },
+                (_) => None,
+            },
+            ("s") if (Text.startsWith("text:", key)) => {
+                (tagged, _) := items.at(i + 1)?;
+                (after, id) := Llvm.text(code, Text.slice(key, 5, Text.byteLength(key))?);
+                (next, _) := Llvm.finish(after);
+                match (id == value && tagged == concat(["t", id])) {
+                    (true) => Some((next, i + 2)),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+}
+
+requirement :: Llvm.Unit -> Text -> Text -> Option(Llvm.Unit) {
+    (Llvm.Unit(d, n, pending, info, trace, log), key, name) if (Dict.get(n, key) == Some(name)) =>
+        Some(Llvm.Unit(d, n, pending, info, trace, EmitLog.reused(log, name))),
+    (_, _, _) => None,
+}
+
+@tailrec
+replay :: Dict.Map(Text, Text) -> Llvm.Unit -> Array((Text, Text)) -> usize -> Option(Llvm.Unit) {
+    (_, u, items, i) if (i == size(items)) => Some(u),
+    (names, u, items, i) => match (items.at(i)?) {
+        (("h", name)) => {
+            next := requirement(u, Dict.get(names, name)?, name)?;
+            replay(names, next, items, i + 1)
+        },
+        ((tag, value)) => {
+            (next, after) := event(u, tag, value, items, i)?;
+            replay(names, next, items, after)
+        },
+    },
+}
+
+restore :: Dict.Map(Text, Row) -> Text -> Text -> Llvm.Unit -> Option((Llvm.Unit, Text)) {
+    (table, name, proof, unit) => match (Dict.get(table, name)?) {
+        (Row(old, text, events, labels)) if (old == proof && text != "") =>
+            Some((replay(labels, unit, events, 0)?, text)),
+        (_) => None,
+    },
+}
+
+State :: union { State(Llvm.Code, Array((Text, Text)), usize) }
+
+definition :: (NativePlan.Definition -> Option(Text)) -> Dict.Map(Text, Row) ->
+    (Llvm.Code -> NativePlan.Definition -> Result(Ir.Error, Llvm.Code)) ->
+    State -> NativePlan.Definition -> Result(Ir.Error, State) {
+    (proof, prior, emit, State(Llvm.Code(unit, chunks), rows, n), NativePlan.Definition(name, inst, b)) => {
+        item := NativePlan.Definition(name, inst, b);
+        key := proof(item) orelse "";
+        updated := rows.append((name, key));
+        match (restore(prior, name, key, unit)) {
+            (Some((next, text))) => Ok(State(
+                Llvm.Code(Llvm.mark(next, size(chunks), name, name, []), chunks.append(text)), updated, n + 1
+            )),
+            (None) => Ok(State(emit(Llvm.Code(unit, chunks), item)?, updated, n)),
+        }
+    },
+}
+
+pub generate :: NativeMemo.Store -> NativeMemo.Plan -> Llvm.Context -> Llvm.Code ->
+    (Llvm.Code -> NativePlan.Definition -> Result(Ir.Error, Llvm.Code)) ->{IO} Result(Ir.Error, (Llvm.Code, Update)) {
+    (store, cache, ctx, initial, emit) => {
+        defs := NativePlan.definitions(Llvm.plan(ctx));
+        active := match (store, cache) {
+            (NativeMemo.Store(_, _, _, types), NativeMemo.Plan(path, key, rows)) if (
+                isEmpty(Adapters.entries(NativePlan.tables(Llvm.plan(ctx))))
+            ) => Option.map(fn(pair) { (types, path.image, key, rows, pair) }, BuildTypes.fragments(types)),
+            (_, _) => None,
+        };
+        match (active) {
+            (None) => Ok((Array.tryFold(emit, initial, defs)?, Skip)),
+            (Some((types, path, key, rows, (scope, shapes)))) => {
+                prior := load(path, scope) orelse Dict.empty();
+                hashes := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
+                certify := stamp(ctx, types, shapes, hashes);
+                start := State(initial, [], 0);
+                match (Array.tryFold(definition(certify, prior, emit), start, defs)?) {
+                    (State(after, table, n)) => Ok((after, Save(scope, key, identity(rows), table, n))),
+                }
+            },
+        }
+    },
+}

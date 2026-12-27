@@ -107,12 +107,25 @@ member :: Library.Decl -> Scheme -> World -> Tree.Node -> World {
     },
 }
 
+// Effect parameters on generated modifiers must not capture a type
+// or an effect parameter from the record being transformed.
+@tailrec
+modifierEffect :: Array(Text) -> Text -> Ty.Type {
+    (used, name) if (contains(name, used)) => modifierEffect(used, Text.concat([name, "0"])),
+    (_, name) => Ty.row([], [Ty.Name(name)]),
+}
+
 pub projectionType :: Tree.Projection -> Ty.Type -> Tree.Node -> Ty.Type {
     (kind, target, field) => {
         value := Ty.fromNode(Kind.child(field, 0));
         match {
             (Tree.ReadField) => Ty.function([target], value),
             (Tree.UpdateField) => Ty.function([target, value], target),
+            (Tree.ModifyField) => {
+                fx := modifierEffect(Ty.parameters(Ty.Tuple([target, value])), "e");
+                step := Ty.Arrow(value, fx, value);
+                Ty.Arrow(target, Ty.pure(), Ty.Arrow(step, fx, target))
+            },
         }(kind)
     },
 }

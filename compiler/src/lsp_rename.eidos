@@ -73,13 +73,13 @@ compare :: LspSymbols.Index -> LspSymbols.Index -> ((), LspFile.File, LspFile.Fi
 }
 
 analyze :: Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, LspSymbols.Index) {
-    (Editor.Snapshot(Project.Loaded(_, pins, digest, paths, root), _), sources) => {
+    (Editor.Snapshot(Project.Loaded(_, pins, digest, paths, root), _, _), sources) => {
         units := Project.rebase(sources);
         // This private project never enters the session or the object cache.
         project := Project.Loaded(units, pins, digest, paths, root);
         result := Result.mapError(Driver.describe, Editor.analyze(project))?;
         files := Array.mapIndexed(LspFile.index, units);
-        Ok(LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?))
+        Ok(LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result), Editor.cold()), files)?))
     },
 }
 

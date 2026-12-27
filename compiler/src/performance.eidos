@@ -1,0 +1,314 @@
+use Text.{concat, jsonString};
+use Ir.{reg, ty};
+
+// Site counts refer to the compiler's decisions, never to executions.
+// Keep raw byte offsets alongside one-based display positions. Multiple
+// specializations making the same decision at one expression count once.
+pub Style :: union { Silent, Readable, Machine(Array(Text)) }
+
+pub Note :: union { Note(usize, Text, Text, Text) }
+pub Site :: union {
+    Site(path: Text, line: usize, column: usize, offset: usize, owner: Text, code: Text, action: Text, detail: Text)
+}
+pub Trace :: union {
+    Disabled,
+    Report(Style, Dict.Map(Text, Array(Note)), Dict.Map(Text, Site), Option(Text))
+}
+
+insert :: Source.Buffer -> Text -> Dict.Map(Text, Site) -> Note -> Dict.Map(Text, Site) {
+    (file, owner, sites, Note(at, code, action, detail)) => {
+        (line, column) := Source.position(file, at);
+        path := match (file) { (Source.Buffer(name, _, _, _)) => name };
+        key := Text.join("\n", [path, owner, show(at % 4294967296), code, action, detail]);
+        Dict.insert(sites, key, Site(path, line, column, at % 4294967296, owner, code, action, detail))
+    },
+}
+
+// These rewrites happen before concrete specialization. Attribute the
+// transformation to the source call even when a later pass inlines it.
+proof :: Ir.Instruction -> Option(Note) {
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee("HashMap.emptyRange", _, Ir.Ordinary)), _, _)) =>
+        Some(Note(at, "P305", "table capacity", "Distinct integer keys allow capacity planning from the range length.")),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee("HashMap.emptyFor", _, Ir.Ordinary)), _, _)) =>
+        Some(Note(at, "P305", "table capacity", "The input length sets a bounded initial capacity for the hash table.")),
+    (Ir.Instruction(at, _, Ir.Closure(k), _, _)) if (Text.contains("$lambdaPipeline", k)) =>
+        Some(Note(at, "P301", "fusion", "A single loop consumes the collection pipeline.")),
+    (Ir.Instruction(at, _, Ir.Closure(k), _, _)) if (Text.contains("$lambdaCollect", k)) =>
+        Some(Note(at, "P301", "fusion", "The comprehension feeds the accumulator without an intermediate array.")),
+    (Ir.Instruction(at, _, Ir.Closure(k), _, _)) if (Text.contains("$lambdaUpdate", k)) =>
+        Some(Note(at, "P302", "lookup", "The lookup and write use one search for the key.")),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee(
+        "Array.foldByRange" | "Array.foldPairsRange" | "Array.foldIntegralRange" |
+        "Array.reduceByRange" | "Array.reducePairsRange" | "Array.reduceIntegralRange" |
+        "Array.countByRange", _, Ir.Ordinary
+    )), _, _)) => Some(Note(at, "P301", "fusion",
+        "Grouping consumes the range in order without storing the input array.")),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), _, _)) if (
+        Items.has(name, ["Array.tryForEachRange", "Array.findRange", "Array.anyRange",
+            "Array.allRange", "Array.tryMapRange"])
+    ) => Some(Note(at, "P301", "fusion", concat([
+        "The call to ", Text.slice(name, 0, Text.byteLength(name) - 5) orelse name,
+        " consumes range without storing the input array."
+    ]))),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee("Dict.modify" | "Dict.updateValid", _, Ir.Ordinary)), _, _)) =>
+        Some(Note(at, "P302", "lookup", "The ordered map locates the entry and updates it in one tree search.")),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee("HashMap.change", _, Ir.Ordinary)), _, _)) =>
+        Some(Note(at, "P302", "lookup", "The hash table reuses the slot from this lookup for the update.")),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), _, _)) if (
+        Items.has(name, ["Dict.insertIfAbsent", "Dict.tryInsertIfAbsent", "HashMap.tryInsertIfAbsent"])
+    ) => Some(Note(at, "P302", "lookup", concat([name, " keeps existing entries in one search."]))),
+    (Ir.Instruction(at, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), _, _)) if (
+        Items.has(name, ["Dict.Map.update", "HashMap.Map.update", "Dict.updateWith", "HashMap.updateWith",
+            "Dict.Map.tryUpdate", "HashMap.Map.tryUpdate", "Dict.tryUpdateWith", "HashMap.tryUpdateWith"])
+    ) => Some(Note(at, "P302", "lookup", concat([name, " updates the entry in one search."]))),
+    (_) => None,
+}
+
+// A small update wrapper may disappear during saturation. For the
+// inlined hash path, check the actual slot and freshness projections,
+// the hash and the key. A plain insertion also tests for an existing
+// entry, but does not keep the previous value live for an update.
+// Only build the definition index for relevant bodies.
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(
+        "HashMap.writeEntry" | "Dict.update" | "Dict.tryUpdate" | "HashMap.update" | "HashMap.tryUpdate",
+        _, Ir.Ordinary
+    )), _, _)) => true,
+    (_) => false,
+}
+
+slot :: Dict.Map(usize, Ir.Instruction) -> usize -> Ir.Operand -> Option(usize) {
+    (defs, index, operand) => match (Dict.get(defs, reg(operand))) {
+        (Some(Ir.Instruction(_, _, Ir.Project(None, i), [source], _))) if (i == index) => Some(reg(source)),
+        (_) => None,
+    },
+}
+
+update :: Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> Option(Note) {
+    (defs, Ir.Instruction(at, _, Ir.Direct(Ir.Callee("HashMap.writeEntry", _, Ir.Ordinary)),
+        [_, index, fresh, present, hash, key, _], _)) => {
+        read := slot(defs, 0, index)?;
+        flag := slot(defs, 1, fresh)?;
+        prior := match (Dict.get(defs, reg(present))) {
+            (Some(Ir.Instruction(pos, _, Ir.Direct(Ir.Callee("Option.isSome", _, Ir.Ordinary)),
+                [Ir.Dup(old)], _))) if (pos == at) => slot(defs, 2, Ir.Dup(old)),
+            (_) => None,
+        }?;
+        match (Dict.get(defs, read)) {
+            (Some(Ir.Instruction(pos, _, Ir.Direct(Ir.Callee("HashMap.findSlot", _, Ir.Ordinary)),
+                [_, _, h, k], _))) if (
+                    at == pos && read == flag && read == prior && reg(hash) == reg(h) && reg(key) == reg(k)
+                ) => Some(Note(at, "P302", "lookup", "The update uses the slot and previous value from one lookup.")),
+            (_) => None,
+        }
+    },
+    (defs, Ir.Instruction(at, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [_, _, step], _)) =>
+        match (Dict.get(defs, reg(step))) {
+            // A fused read and write already have a note at the original lookup.
+            (Some(Ir.Instruction(_, _, Ir.Closure(k), _, _))) if (Text.contains("$lambdaUpdate", k)) => None,
+            (_) => Some(Note(at, "P302", "lookup", concat([name, " handles the entry in one search."]))),
+        },
+    (_, _) => None,
+}
+
+proofs :: Array(Ir.Instruction) -> Array(Note) {
+    (code) => {
+        notes := Array.filterMap(proof, code);
+        match (filter(candidate, code)) {
+            ([]) => notes,
+            (calls) => Items.concat(notes, Array.filterMap(update(Callbacks.index(code)), calls)),
+        }
+    },
+}
+
+pub start :: Style -> Ir.Module -> Trace {
+    (Silent, _) => Disabled,
+    (style, m) => {
+        facts := Dict.foldLeft(fn(out, name, b) {
+            notes := proofs(TailCalls.code(b));
+            match (isEmpty(notes)) {
+                (true) => out,
+                (false) => Dict.insert(out, name, notes),
+            }
+        }, Dict.empty(), Ir.bodies(m));
+        Report(style, facts, Dict.empty(), None)
+    },
+}
+
+pass :: Text -> bool {
+    ("fold" | "map" | "mapEffect" | "Array.concat" | "filter" | "Array.foldLeft" | "Array.foldRight" |
+        "Array.tryFold" | "Array.mapIndexed" | "Array.tryMap" | "Array.filterMap" | "Array.flatMap" |
+        "Array.reverse" | "Array.sort" | "Array.sortBy" | "Array.forEach" | "Array.tryForEach" |
+        "Array.foldBy" | "Array.reduceBy" | "Array.countBy" | "Array.distinct" |
+        "Array.foldPairs" | "Array.reducePairs" | "Array.countPairs" | "Array.find" |
+        "Array.any" | "Array.all" | "Collections.foldLeft" | "List.foldLeft" | "List.map" |
+        "List.filter" | "List.reverse" | "Text.join") => true,
+    (_) => false,
+}
+
+sequence :: Ty.Type -> bool {
+    (t) => Ty.root(t) == "Array" || Ty.root(t) == "List",
+}
+
+production :: Ir.Body -> Ir.Instruction -> Option((usize, Text)) {
+    (b, Ir.Instruction(_, d, Ir.Direct(Ir.Callee(name, _, _)), _, _)) if (
+        sequence(ty(b, d)) && (pass(name) || TextParts.producer(name) || name == "range" ||
+            name == "#map.range" || name == "#filter.range" || name == "Array.mapIndexedRange")
+    ) => Some((d, name)),
+    (_, _) => None,
+}
+
+Scan :: union { Scan(Dict.Map(usize, Text), Array(Note)) }
+Paths :: union { Paths(Dict.Map(usize, Dict.Map(usize, Text)), Array(Note)) }
+
+visit :: Ir.Body -> Dict.Map(usize, Text) -> Scan -> Ir.Instruction -> Scan {
+    (b, produced, Scan(seen, notes), Ir.Instruction(at, _, Ir.Direct(Ir.Callee(k, _, _)), vs, _)) if (
+        pass(k) && !isEmpty(vs)
+    ) => {
+        r := reg(Array.get(vs, size(vs) - 1) orelse Ir.Take(0));
+        result := match (Dict.get(produced, r), Dict.get(seen, r)) {
+            (_, Some(prev)) => notes.append(Note(at, "P202", "repeated traversal", concat([
+                k, " reads the same collection after ", prev, ". Combine independent reductions when order permits."
+            ]))),
+            (Some(prev), _) => notes.append(Note(at, "P201", "intermediate collection", concat([
+                prev, " produces a collection consumed by ", k,
+                ". Other uses, effects or a possible failure can require separate traversals."
+            ]))),
+            (_, _) => notes,
+        };
+        match (sequence(ty(b, r))) {
+            (false) => Scan(seen, notes),
+            (true) => Scan(Dict.insert(seen, r, k), result),
+        }
+    },
+    (_, _, state, _) => state,
+}
+
+// At a merge, retain only observations common to every incoming path.
+// Traversals in mutually exclusive alternatives cannot cause a repeat.
+propagate :: Dict.Map(usize, Text) -> Dict.Map(usize, Dict.Map(usize, Text)) -> usize ->
+    Dict.Map(usize, Dict.Map(usize, Text)) {
+    (seen, incoming, id) => {
+        kept := match (Dict.get(incoming, id)) {
+            (None) => seen,
+            (Some(prior)) => Dict.filter(fn(r, op) { Dict.get(prior, r) == Some(op) }, seen),
+        };
+        Dict.insert(incoming, id, kept)
+    },
+}
+
+walk :: Ir.Body -> Dict.Map(usize, Text) -> Paths -> usize -> Paths {
+    (b, produced, Paths(incoming, notes), id) => {
+        part := Ir.block(b, id);
+        start := Scan(Dict.get(incoming, id) orelse Dict.empty(), notes);
+        match {
+            (Scan(seen, out)) => Paths(fold(propagate(seen), incoming, Ir.successors(Ir.end(part))), out),
+        }(fold(visit(b, produced), start, Ir.code(part)))
+    },
+}
+
+traversals :: Ir.Body -> Array(Note) {
+    (b) => {
+        produced := fold(match { (out, (r, k)) => Dict.insert(out, r, k) }, Dict.empty(),
+            Array.filterMap(production(b), TailCalls.code(b)));
+        match {
+            (Paths(_, out)) => out,
+        }(fold(walk(b, produced), Paths(Dict.empty(), []), Result.unwrapOr([], Flow.order(b))))
+    },
+}
+
+pub enter :: Trace -> Catalog.World -> Source.Buffer -> Text -> Ir.Body -> Trace {
+    (Report(style, facts, sites, _), world, file, key, b) => {
+        name := Array.get(Text.split("$lambda", key), 0) orelse key;
+        match {
+            (Some(d)) if (Library.origin(d) == Library.User) => {
+                notes := Items.concat(Dict.get(facts, key) orelse [], traversals(b));
+                Report(style, facts, fold(insert(file, name), sites, notes), Some(name))
+            },
+            (_) => Report(style, facts, sites, None),
+        }(DebugFlow.declaration(world, name))
+    },
+    (Disabled, _, _, _, _) => Disabled,
+}
+
+// Use actual decisions made by code generation, including the physical
+// representation of recursive values, not a source-level cost model.
+classify :: usize -> Text -> Text -> Option(Note) {
+    (at, "heap array", detail) => Some(Note(at, "P101", "allocation", concat(["Array storage for ", detail, "."]))),
+    (at, "heap node", detail) => Some(Note(at, "P101", "allocation", concat(["The constructor requests heap storage for ", detail, "."]))),
+    (at, "heap receiver", detail) => Some(Note(at, "P101", "boxing", concat(["Boxed receiver of type ", detail, "."]))),
+    (at, "heap cell" | "file buffer", detail) => Some(Note(at, "P101", "allocation", detail)),
+    (at, "may allocate", detail) => Some(Note(at, "P102", "possible allocation", detail)),
+    (at, "array update", detail) => {
+        operation := Array.get(Text.split(" ", detail), 0) orelse "Array update";
+        reason := match (operation) {
+            ("Array.append" | "Array.concat" | "Encoding.appendLE" | "Encoding.appendBE" | "#graph.append") => " may copy a shared array or grow a full buffer.",
+            (_) => " can update a unique buffer in place. A shared buffer may require a copy.",
+        };
+        Some(Note(at, "P103", "conditional copy", concat([operation, reason])))
+    },
+    (at, "heap environment", _) => Some(Note(at, "P104", "closure storage",
+        "The function stores captured values in a heap environment.")),
+    (at, "indirect call", _) => Some(Note(at, "P105", "indirect call", "The callback target is resolved at runtime.")),
+    (at, "fused loop" | "fused count", detail) => Some(Note(at, "P301", "fusion", detail)),
+    (at, "reuse candidate", _) => Some(Note(at, "P303", "conditional reuse",
+        "The constructor can reuse the old node if it is unshared and large enough.")),
+    (at, "buffer reuse", detail) => Some(Note(at, "P306", "buffer reuse", detail)),
+    (at, "builder capacity", detail) => Some(Note(at, "P307", "builder capacity", detail)),
+    (at, "value store", detail) => Some(Note(at, "P106", "value store", detail)),
+    (at, "value address", detail) => Some(Note(at, "P308", "value address", detail)),
+    (at, "record fields", detail) => Some(Note(at, "P309", "record fields", detail)),
+    (at, "stack reuse", detail) => Some(Note(at, "P310", "stack reuse", detail)),
+    (at, "record update", detail) => Some(Note(at, "P311", "record update", detail)),
+    (at, "inline environment", _) => Some(Note(at, "P304", "static callback", "The callback receives its captures directly without a heap environment.")),
+    (at, "direct callback", detail) if (Text.contains("$lambdaDirect", detail)) =>
+        Some(Note(at, "P304", "static callback", "The recursive call receives its callback's captures directly.")),
+    (at, "direct callback", detail) if (Text.contains("$lambdaReuse", detail)) =>
+        Some(Note(at, "P303", "conditional reuse", "A helper can reuse the caller's uniquely owned node.")),
+    (_, _, _) => None,
+}
+
+pub record :: Trace -> Source.Buffer -> usize -> Text -> Text -> Trace {
+    (Report(style, facts, sites, Some(name)), file, at, action, detail) => {
+        next := match {
+            (Some(note)) => insert(file, name, sites, note),
+            (None) => sites,
+        }(classify(at, action, detail));
+        Report(style, facts, next, Some(name))
+    },
+    (state, _, _, _, _) => state,
+}
+
+describe :: Site -> Text {
+    (site) => concat([
+        site.path, ":", show(site.line), ":", show(site.column), " [", site.code, "] ",
+        site.owner, " (", site.action, ") ", site.detail, "\n"
+    ]),
+}
+
+entry :: Site -> Text {
+    (site) => Rpc.object([
+        ("path", jsonString(site.path)), ("line", show(site.line)), ("column", show(site.column)),
+        ("startByte", show(site.offset)), ("function", jsonString(site.owner)),
+        ("code", jsonString(site.code)), ("category", jsonString(site.action)), ("message", jsonString(site.detail))
+    ]),
+}
+
+pub finish :: Trace -> Text {
+    (Report(style, _, sites, _)) => {
+        rows := Array.sortBy(s => s.path, Array.sortBy(s => s.offset, Dict.values(sites)));
+        match (style) {
+            (Machine(diagnostics)) => concat([Rpc.object([
+                ("kind", jsonString("performance")), ("schema", "1"), ("stage", jsonString("before-llvm")),
+                ("siteCount", show(size(rows))), ("sites", Rpc.array(map(entry, rows))),
+                ("diagnostics", Rpc.array(diagnostics))
+            ]), "\n"]),
+            (_) => concat([
+                "Performance report for project code before LLVM optimization\n",
+                show(size(rows)), " static findings. Counts do not measure runtime executions.\n",
+                concat(map(describe, rows))
+            ]),
+        }
+    },
+    (Disabled) => "",
+}

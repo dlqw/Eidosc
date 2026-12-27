@@ -1,0 +1,40 @@
+// Named concrete types have one layout and one set of managed fields
+// for the duration of this plan. The table is rebuilt with the world's
+// declarations and adapter table. No type facts cross an edit or target.
+name :: Set.Set(Text) -> Ty.Type -> Set.Set(Text) {
+    (seen, Ty.Name(key)) => Set.insert(seen, key),
+    (seen, _) => seen,
+}
+
+names :: Set.Set(Text) -> NativePlan.Definition -> Set.Set(Text) {
+    (seen, NativePlan.Definition(_, _, b)) => fold(name, name(seen, Ir.result(b)), Ir.types(b)),
+}
+
+entry :: Storage.Context -> Text -> Option(Storage.Named) {
+    (ctx, key) => {
+        t := Ty.Name(key);
+        kind := Result.toOption(NativeLayout.of(ctx, 0, t))?;
+        abi := NativeLayout.render(kind);
+        paths := Result.toOption(NativeRefs.fields(ctx, 0, t))?;
+        id := match (isEmpty(paths)) {
+            (true) => "",
+            (false) => show(paths),
+        };
+        Some(Storage.Named(kind, abi, paths, id))
+    },
+}
+
+pub prepare :: Layout.Context -> NativePlan.Plan -> Storage.Context {
+    (layout, plan) => {
+        tables := NativePlan.tables(plan);
+        ctx := Storage.cold(layout, tables);
+        used := fold(names, Set.empty(), NativePlan.definitions(plan));
+        cache := fold(fn(xs, key) {
+            match (entry(ctx, key)) {
+                (Some(row)) => Dict.insert(xs, key, row),
+                (None) => xs,
+            }
+        }, Dict.empty(), Set.toArray(used));
+        Storage.Context(layout, tables, cache)
+    },
+}

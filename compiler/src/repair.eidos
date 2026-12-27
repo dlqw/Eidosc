@@ -1,0 +1,163 @@
+use Text.{byteLength, concat, slice};
+
+// All proposed fixes come from parsing the current buffer. The client may
+// filter actions but it cannot supply replacement text via a diagnostic.
+pub Fix :: union { Fix(usize, usize, Text, Text, bool) }
+
+pub first :: Source.Buffer -> Option(Tree.Fault) {
+    (src) => match {
+        (Err(Driver.Issue(_, at, _, code, msg, _, _, _))) => Some(Tree.Fault(at, code, msg)),
+        (Ok(tokens)) => match {
+            (Err(e)) => Some(e),
+            (Ok(_)) => None,
+        }(DeclSyntax.file(Tree.cursor(src, tokens))),
+        (_) => None,
+    }(Lexer.scan(src)),
+}
+
+closing :: Text -> bool {
+    (s) => s == ")" || s == "]" || s == "}",
+}
+
+previous :: Array(Tree.Word) -> usize -> Option(Tree.Word) {
+    (words, at) => Array.get(reverse(Array.takeWhile(w => LspParse.start(w) < at, words)), 0),
+}
+
+pub suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
+    (s, words, Tree.Fault(i, code, message)) => {
+        rest := slice(s, i, byteLength(s))?;
+        c := slice(rest, 0, 1) orelse "";
+        before := previous(words, i);
+        prev := Option.map(LspParse.value, before) orelse "";
+        match {
+            (_) if (code == "E304" && startsWith("unknown IO effect ", message)) => {
+                last := Source.wordEnd(Text.bytes(s), i);
+                replacement := EffectLabels.suggest(slice(s, i, last)?)?;
+                Some(Fix(i, last, replacement, concat(["Use IO.", replacement]), false))
+            },
+            (_) if (code == "E002" && c == "|") => {
+                replacement := match {
+                    (true) => "",
+                    (false) => ",",
+                }(prev == "{" || prev == ",");
+                Some(Fix(i, i + 1, replacement, "Use comma-separated branches", false))
+            },
+            (_) if (
+                endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
+            ) => Some(Fix(i, i + 1, Unicode.toUpper(c), "Capitalize declaration name", false)),
+            (_) if (startsWith("unexpected", message) && closing(c)) => Some(
+                Fix(i, i + 1, "", "Remove unexpected delimiter", false)
+            ),
+            (_) if (startsWith("expected '", message) || startsWith("missing '", message)) => {
+                want := Array.get(Text.split("'", message), 1)?;
+                pairs := [
+                    ("::", ":="),
+                    ("::", ":"),
+                    ("::", "="),
+                    ("=>", "->"),
+                    ("=>", "="),
+                    (";", ","),
+                    ("=", ":=")
+                ];
+                match {
+                    (Some((_, old))) => Some(
+                        Fix(
+                            i,
+                            i + byteLength(old),
+                            want,
+                            concat(["Replace ", old, " with ", want]),
+                            false
+                        )
+                    ),
+                    (None) if (closing(want) || contains(want, [";", ",", "=>", "::", "=", ":"])) => {
+                        start := LspParse.end(before?);
+                        auto := want == ";" || (rest == "" && closing(want));
+                        Some(Fix(start, start, want, concat(["Insert missing ", want]), auto))
+                    },
+                    (None) => None,
+                }(
+                    Array.find(
+                        match {
+                            ((a, b)) => a == want && Text.startsWith(b, rest),
+                        },
+                        pairs
+                    )
+                )
+            },
+            (_) => None,
+        }(())
+    },
+}
+
+replace :: Text -> Fix -> Text {
+    (s, Fix(a, b, value, _, _)) => concat(
+        [slice(s, 0, a) orelse "", value, slice(s, b, byteLength(s)) orelse ""]
+    ),
+}
+
+@tailrec
+attempt :: Text -> usize -> Option(Text) {
+    (s, left) => {
+        src := Source.fromText("", s);
+        match {
+            (None) => Some(s),
+            (_) if (left == 0) => None,
+            (Some(error)) => match {
+                (Some(Fix(a, b, value, title, true))) => attempt(
+                    replace(s, Fix(a, b, value, title, true)),
+                    left - 1
+                ),
+                (_) => None,
+            }(suggest(s, LspParse.words(LspParse.recover(src)), error))
+        }(first(src))
+    },
+}
+
+pub better :: Text -> usize -> usize -> Fix -> Option(Fix) {
+    (s, at, count, Fix(a, b, value, title, auto)) => {
+        fix := Fix(a, b, value, title, auto);
+        src := Source.fromText("", replace(s, fix));
+        match {
+            (true) => Some(fix),
+            (false) if (at < byteLength(s) && closing(value)) => {
+                comma := Fix(a, b, ",", "Separate list items with a comma", false);
+                match {
+                    (None) => Some(comma),
+                    (_) => None,
+                }(first(Source.fromText("", replace(s, comma))))
+            },
+            (_) => None,
+        }(first(src) == None || size(LspParse.errors(LspParse.recover(src))) < count)
+    },
+}
+
+// Apply only a complete sequence of unambiguous insertions. Parsing the
+// resulting file is required even if every individual fix looked safe.
+pub automatic :: Text -> Option(Text) {
+    (s) => {
+        result := attempt(s, byteLength(s) + 1)?;
+        match (result == s) {
+            (true) => None,
+            (false) => Some(result),
+        }
+    },
+}
+
+pub rewrite :: Source.Buffer -> Result(Text, Text) {
+    (Source.Buffer(_, s, _, _)) => Ok(automatic(s) orelse s),
+}
+
+pub offer :: Source.Buffer -> Driver.Failure -> Option(Fix) {
+    (Source.Buffer(path, s, bytes, lines), Driver.Issue(file, i, _, code, msg, _, _, _)) if (
+        path == file && contains(code, ["E001", "E002", "E003", "E004", "E304"])
+    ) => {
+        syntax := LspParse.recover(Source.Buffer(path, s, bytes, lines));
+        fix := suggest(s, LspParse.words(syntax), Tree.Fault(i, code, msg))?;
+        match (better(s, i, size(LspParse.errors(syntax)), fix)) {
+            (Some(Fix(a, b, replacement, title, true))) =>
+                Some(Fix(a, b, replacement, title, Option.isSome(automatic(s)))),
+            (other) => other,
+        }
+    },
+    (_, _) => None,
+}

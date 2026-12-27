@@ -66,7 +66,7 @@ drive :: (
                 args
             ),
             (_) if (startsWith("Memory.raw", name)) => Services.memory(site, state, name, args),
-            (_) => Ok((state, Services.call(site, name, args)?)),
+            (_) => Ok((state, Services.call(Eval.isolated(Concurrent.context(session)), site, name, args)?)),
         }(name)?;
         drive(invoke, session, streams, Machine.reply(Concurrent.context(session), k, next, v)?)
     },
@@ -130,34 +130,38 @@ checkHost :: Ir.Module -> Set.Set(Text) -> List(Text) -> Result(Eval.Error, ()) 
     },
 }
 
-runEntry :: Concurrent.Session -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
-    (session, key) => {
+runEntry :: Concurrent.Session -> Text -> Eval.Trace ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (session, key, trace) => {
         ctx := Concurrent.context(session);
         checkHost(Eval.program(ctx), Set.empty(), Cons(key, Nil))?;
         drive(
             apply(session),
             session,
             [],
-            Machine.begin(ctx, Eval.start(Eval.Runtime), key, [Value.unit()])?
+            Machine.begin(ctx, Eval.tracking(Eval.start(Eval.Runtime), trace), key, [Value.unit()])?
         )
     },
 }
 
-pub testEntry :: Ir.Module -> Text -> bool ->{IO} (
+pub testEntry :: Ir.Module -> Text -> bool -> bool -> Eval.Trace ->{IO} (
     Text,
     Result(Eval.Error, (Eval.State, Value.Data))
 ) {
-    (m, key, json) => {
-        session := Concurrent.create(Eval.Context(m, Eval.Test(json), []));
-        result := runEntry(session, key);
+    (m, key, json, isolated, trace) => {
+        session := Concurrent.create(Eval.Context(m, Eval.Test(json, isolated), []));
+        result := runEntry(session, key, trace);
         (Concurrent.output(session), result)
     },
+}
+
+pub commandEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (ctx, key) => runEntry(Concurrent.streaming(ctx), key, Eval.Off),
 }
 
 pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
     (ctx, key) => {
         session := Concurrent.create(ctx);
-        (state, v) := runEntry(session, key)?;
+        (state, v) := runEntry(session, key, Eval.Off)?;
         Ok((Eval.write(state, Concurrent.output(session)), v))
     },
 }

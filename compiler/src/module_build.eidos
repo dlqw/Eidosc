@@ -1,0 +1,447 @@
+use Result.mapError;
+use Text.concat;
+
+pub Tools :: union { Tools(Text, Text, Text, Text, Text, Array(Text), Array(Text)) }
+Context :: union { Context(Tools, Artifact.Config, Text, Text, Array(Option(Built))) }
+Job :: union { Whole, Shared(Array(Text), bool), Literals, Source(Array(Text)) }
+Built :: union { Built(Text, Artifact.Cache, Array(u8), Option(Text), bool) }
+
+write :: Text -> Text ->{IO} Result(Driver.Failure, ()) {
+    (path, data) => mapError(
+        e => Driver.Failure(1, Location.error(path, show(e))), File.writeAllText(path, data)
+    ),
+}
+
+identity :: Artifact.Config -> Text -> Text -> Option(Text) ->{IO} Result(Driver.Failure, Text) {
+    (Artifact.Bypass(_), _, _, _) => Ok(""),
+    (Artifact.Config(_, input, _), dir, extract, prior) => {
+        version := match (prior) {
+            (Some(value)) => Ok(value),
+            (None) => Artifact.capture(extract, ["--version"], concat([dir, "/version"])),
+        }?;
+        parts := fold(Digest.addText, input, ["eidos-modules-v5", extract, version]);
+        Ok(Digest.hex(Digest.hash(parts)))
+    },
+}
+
+prefix :: Text -> usize -> Text {
+    (dir, i) => concat([dir, "/m", show(i)]),
+}
+
+split :: Text -> Text -> Text -> Text -> Job ->{IO} Result(Driver.Failure, Text) {
+    (_, whole, _, _, Whole) => Ok(whole),
+    (extract, whole, response, path, job) => {
+        names := match (job) {
+            (Shared(symbols, _)) => symbols,
+            (Source(symbols)) => symbols,
+            (_) => [],
+        };
+        // Llvm.text owns these private, immutable globals.
+        // Extract definitions and remove them from the shared unit in
+        // tandem. LLVM retains the exact declarations at all use sites.
+        strings := "--rglob=^text[.]s[0-9a-f]+$\n";
+        flags := match (job) {
+            (Shared(_, true)) => concat(["--delete\n", strings]),
+            (Shared(_, false)) => "--delete\n",
+            (Literals) => strings,
+            (_) => "",
+        };
+        lines := map(name => concat(["--func=", name, "\n"]), names);
+        write(response, concat([flags, concat(lines)]))?;
+        Driver.tool(extract, [concat(["@", response]), whole, "-o", path])?;
+        Ok(path)
+    },
+}
+
+// The complete extracted LLVM module includes type layouts, declarations,
+// constants and specialization choices. Never key native code by source alone.
+compile :: Context -> Text -> Text -> Text ->{IO} Result(Driver.Failure, Built) {
+    (Context(Tools(_, _, _, opt, llc, switches, args), config, tools, _, _), input, bc, obj) => {
+        key := match (config) {
+            (Artifact.Bypass(_)) => Ok([]),
+            (_) => {
+                bytes := mapError(e => Driver.Failure(1, Location.error(input, show(e))), File.readAllBytes(input))?;
+                Ok(Digest.hash(Items.concat(Text.bytes(tools), bytes)))
+            },
+        }?;
+        cache := Artifact.entry(config, key)?;
+        hit := Artifact.restore(cache, obj, None)?;
+        match (hit) {
+            (None) => {
+                Driver.tool(opt, Items.concat(switches, [input, "-o", bc]))?;
+                Driver.tool(llc, Items.concat(args, [bc, "-o", obj]))
+            },
+            (_) => Ok(()),
+        }?;
+        Ok(Built(obj, cache, key, hit, false))
+    },
+}
+
+// Keep a successful restore with its job. A second lookup after building
+// reduced LLVM could race an eviction and extract a placeholder body.
+probe :: Artifact.Config -> Text -> (usize, Option(BuildStore.Piece)) ->{IO} Result(Driver.Failure, Option(Built)) {
+    (config, dir, (i, Some(BuildStore.Piece(key, sum)))) => {
+        obj := concat([prefix(dir, i), ".o"]);
+        cache := Artifact.entry(config, key)?;
+        hit := Artifact.restore(cache, obj, Some(sum))?;
+        Ok(Option.map(_ => Built(obj, cache, key, hit, true), hit))
+    },
+    (_, _, _) => Ok(None),
+}
+
+work :: Context -> (usize, Job) ->{IO} Result(Driver.Failure, Built) {
+    (ctx, (i, job)) => {
+        (dir, whole, extract, previous) := match (ctx) {
+            (Context(Tools(dir, _, whole, _, _, _, _), _, _, extract, prior)) => (dir, whole, extract, prior),
+        };
+        base := prefix(dir, i);
+        response := concat([base, ".rsp"]);
+        path := concat([base, ".bc"]);
+        bc := concat([base, ".opt.bc"]);
+        obj := concat([base, ".o"]);
+        match (previous.at(i) orelse None) {
+            (Some(built)) => Ok(built),
+            (None) => {
+                result := match (split(extract, whole, response, path, job)) {
+                    (Ok(input)) => compile(ctx, input, bc, obj),
+                    (Err(e)) => Err(e),
+                };
+                _ := File.remove(response);
+                _ := File.remove(path);
+                _ := File.remove(bc);
+                result
+            },
+        }
+    },
+}
+
+// Always join siblings before cleaning up the shared temporary directory.
+parallel :: Context -> usize -> Array((usize, Job)) ->{IO} Result(Driver.Failure, Array(Built)) {
+    (ctx, lanes, jobs) if (lanes <= 1 || size(jobs) < 2) => Array.tryMap(work(ctx), jobs),
+    (ctx, lanes, jobs) => {
+        // The shared runtime is often larger than all individual source
+        // files. Start it alone so it never queues unrelated units.
+        count := match (jobs.at(0)) {
+            (Some((0, Shared(_, _)))) => 1,
+            (_) if (size(jobs) < lanes) => 1,
+            (_) => size(jobs) / lanes,
+        };
+        first := Array.take(count, jobs);
+        rest := Array.drop(count, jobs);
+        pair := Async.withTask(
+            fn(_) { Array.tryMap(work(ctx), first) },
+            fn(task) {
+                right := parallel(ctx, lanes - 1, rest);
+                left := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                Ok(Items.concat(left?, right?))
+            }
+        );
+        match (pair) {
+            (Ok(result)) => result,
+            (Err(_)) => Array.tryMap(work(ctx), jobs),
+        }
+    },
+}
+
+publish :: Built ->{IO} Result(Driver.Failure, BuildStore.Piece) {
+    (Built(_, _, key, Some(sum), _)) => Ok(BuildStore.Piece(key, sum)),
+    (Built(path, cache, key, None, _)) => {
+        sum := mapError(Driver.Failure(1), Artifact.publish(cache, path))?;
+        Ok(BuildStore.Piece(key, sum))
+    },
+}
+
+report :: Dict.Map(Text, Text) -> Text -> usize -> usize -> usize -> ModuleIr.Update -> NativeMemo.Update ->{IO} () {
+    (flags, tools, total, hits, skipped, update, memo) if (flags.contains("--cache-stats")) => {
+        status := match {
+            (_) if (tools == "") => "disabled",
+            (_) if (total == hits) => "hit",
+            (_) if (hits == 0) => "miss",
+            (_) => "partial",
+        }(hits);
+        _ := Console.errorText(concat([
+            "LLVM cache ", status, " modules=", show(total), " reusedModules=", show(hits),
+            " compiledModules=", show(total - hits), ModuleIr.stats(update),
+            match (update) {
+                (ModuleIr.Skip) => "",
+                (_) => concat([" skippedExtractions=", show(skipped)]),
+            }, NativeMemo.stats(memo), "\n"
+        ]));
+        ()
+    },
+    (_, _, _, _, _, _, _) => (),
+}
+
+cleanup :: Text -> Array(usize) ->{IO} () {
+    (dir, indices) => {
+        _ := Array.tryMap(fn(i) {
+            _ := File.remove(concat([prefix(dir, i), ".o"]));
+            Ok(())
+        }, indices);
+        ()
+    },
+}
+
+// Each job has a distinct destination inside this build's scratch
+// directory. Results stay in index order, and no job can outlive cleanup.
+readBatch :: usize -> (a ->{IO} Result(Driver.Failure, b)) -> Array(a) ->{IO} Result(Driver.Failure, Array(b)) {
+    (depth, read, jobs) if (depth == 0 || size(jobs) < 32) => Array.tryMap(read, jobs),
+    (depth, read, jobs) => {
+        mid := size(jobs) / 2;
+        first := Array.take(mid, jobs);
+        last := Array.drop(mid, jobs);
+        pair := Async.withTask(
+            fn(_) { readBatch(depth - 1, read, first) },
+            fn(task) {
+                right := readBatch(depth - 1, read, last);
+                left := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                Ok(Items.concat(left?, right?))
+            }
+        );
+        match (pair) {
+            (Ok(result)) => result,
+            (Err(_)) => Array.tryMap(read, jobs),
+        }
+    },
+}
+
+restore :: Text -> Artifact.Config -> (usize, BuildStore.Piece) ->{IO} Result(Driver.Failure, Option(Text)) {
+    (dir, config, (i, BuildStore.Piece(key, sum))) => {
+        obj := concat([prefix(dir, i), ".o"]);
+        cache := Artifact.entry(config, key)?;
+        Ok(Option.map(_ => obj, Artifact.restore(cache, obj, Some(sum))?))
+    },
+}
+
+reuse :: Option(u64) -> Text -> Artifact.Config -> Array(BuildStore.Piece) -> (Array(Text) ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, bool) {
+    (before, dir, config, pieces, link) => {
+        files := readBatch(2, restore(dir, config), Items.indexed(pieces))?;
+        paths := Array.filterMap(x => x, files);
+        after := BuildTime.phase(before, "lookup");
+        match (size(paths) == size(pieces)) {
+            (true) => {
+                link(paths)?;
+                _ := BuildTime.phase(after, "link");
+                Ok(true)
+            },
+            (false) => Ok(false),
+        }
+    },
+}
+
+build :: Context -> Dict.Map(Text, Text) -> Array(Job) -> Array(Text) -> Array(SimdSource.Need) -> BuildStore.Store -> ModuleIr.Update -> NativeMemo.Update -> Array((Text, Text)) -> Text -> (Array(Text) ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (ctx, flags, jobs, keys, needs, store, update, memo, files, output, link) => {
+        (dir, tools) := match (ctx) {
+            (Context(Tools(dir, _, _, _, _, _, _), _, tools, _, _)) => (dir, tools),
+        };
+        before := BuildTime.start(flags.contains("--timings"));
+        units := parallel(ctx, 4, Items.indexed(jobs))?;
+        linking := BuildTime.phase(before, "objects");
+        paths := map(match { (Built(obj, _, _, _, _)) => obj }, units);
+        primary := Option.toResult(Driver.Failure(1, "missing module object"), paths.at(0))?;
+        SimdMachine.check(primary, dir, false, flags.contains("--scalar"), needs)?;
+        link(paths)?;
+        publishing := BuildTime.phase(linking, "link");
+        match (tools != "") {
+            (true) => {
+                pieces := Array.tryMap(publish, units)?;
+                checked := match (update) { (ModuleIr.Skip) => false, (_) => true };
+                target := BuildStore.next(store, checked, NativeMemo.changes(memo));
+                BuildStore.remember(target, tools, keys, pieces, files, output);
+                ModuleIr.publish(BuildStore.forAnalysis(target), output, update);
+                NativeMemo.publish(target, output, memo);
+                BuildStore.record(target, tools, pieces, files, output);
+                Ok(())
+            },
+            (false) => Ok(()),
+        }?;
+        _ := BuildTime.phase(publishing, "publish");
+        hits := filter(match { (Built(_, _, _, hit, _)) => hit != None }, units);
+        skipped := filter(match { (Built(_, _, _, _, reused)) => reused }, units);
+        match (flags.contains("--explain-cache")) {
+            (true) => CheckStore.explain([concat([
+                show(size(units) - size(hits)), " of ", show(size(units)),
+                " object modules require compilation"
+            ])]),
+            (false) => (),
+        };
+        report(flags, tools, size(units), size(hits), size(skipped), update, memo);
+        Ok(())
+    },
+}
+
+// Run the verifier independently of fingerprinting. Only the command
+// arguments cross the task boundary. Wait for success before any lookup.
+verify :: Text -> Text -> Text -> BuildStore.Store -> (() -> Array(Text)) ->{IO} Result(Driver.Failure, Array(Text)) {
+    (opt, ll, whole, store, fingerprints) => {
+        args := ["-passes=verify", ll, "-o", whole];
+        match (store) {
+            (BuildStore.Off) => {
+                Driver.tool(opt, args)?;
+                Ok([])
+            },
+            (_) => {
+                attempt := Async.withTask(
+                    fn(_) { Driver.tool(opt, args) },
+                    fn(task) {
+                        keys := fingerprints();
+                        result := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                        result?;
+                        Ok(keys)
+                    }
+                );
+                match (attempt) {
+                    (Ok(result)) => result,
+                    (Err(_)) => {
+                        Driver.tool(opt, args)?;
+                        Ok(fingerprints())
+                    },
+                }
+            },
+        }
+    },
+}
+
+// Object probes can leave private temporary files even if the verifier
+// fails. Keep them under the same cleanup as the compilation jobs.
+prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> LlvmParts.Plan -> Option(u64) ->
+    {IO} Result(Driver.Failure, Option((Context, Array(Text), Text))) {
+    (Context(Tools(dir, ll, whole, opt, llc, switches, args), config, tools, extract, _),
+        receipt, files, jobs, LlvmParts.Plan(groups, fingerprints, alternate, render, _), start) => {
+        (keys, previous, required) := match (BuildStore.indexed(receipt)) {
+            (true) => {
+                keys := fingerprints();
+                probing := BuildTime.phase(start, "fingerprints");
+                prior := BuildStore.prior(receipt, tools, keys, alternate(), files) orelse [];
+                usable := match (size(prior) == size(jobs)) {
+                    (true) => prior,
+                    (false) => [],
+                };
+                found := readBatch(2, probe(config, dir), Items.indexed(usable))?;
+                _ := BuildTime.phase(probing, "probe");
+                missing := map(x => x == None, found);
+                needed := match (missing.at(0)) {
+                    (Some(false)) if (!isEmpty(groups) && size(found) == size(jobs)) =>
+                        Array.drop(size(jobs) - size(groups), missing),
+                    (_) => [],
+                };
+                Ok((Some(keys), found, needed))
+            },
+            (false) => Ok((None, [], [])),
+        }?;
+        reducing := BuildTime.start(start != None);
+        setup := Tools(dir, ll, whole, opt, llc, switches, args);
+        ctx := Context(setup, config, tools, extract, previous);
+        // Omit unused string definitions only after restoring the
+        // complete literal object. Extraction must see every other string.
+        savedStrings := match (jobs.at(1), previous.at(1)) {
+            (Some(Literals), Some(Some(_))) => true,
+            (_, _) => false,
+        };
+        // The exact code and all object bytes have already been checked.
+        // There is no LLVM input to extract or verify in this case.
+        match (keys) {
+            (Some(items)) if (size(previous) == size(jobs) && Array.all(x => x != None, previous)) =>
+                Ok(Some((ctx, items, "reuse"))),
+            (_) => match (render(required, savedStrings)) {
+                (None) => Ok(None),
+                (Some(text)) => {
+                    write(ll, concat(["source_filename = \"eidos.incremental\"\n", text]))?;
+                    checking := BuildTime.phase(reducing, "render");
+                    actual := match (keys) {
+                        (Some(items)) => {
+                            Driver.tool(opt, ["-passes=verify", ll, "-o", whole])?;
+                            Ok(items)
+                        },
+                        (None) => verify(opt, ll, whole, receipt, fingerprints),
+                    }?;
+                    _ := BuildTime.phase(checking, "llvmVerify");
+                    Ok(Some((ctx, actual, "verify")))
+                },
+            },
+        }
+    },
+}
+
+// Materialize cached LLVM only after an object has actually been
+// restored. A missing or raced archive forces one new emission with
+// reads disabled. The new plan must start with a fresh set of probes.
+compilePlan :: Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Artifact.Config -> Text -> Text -> Text ->
+    (Array(Text) ->{IO} Result(Driver.Failure, ())) -> bool ->{IO} Result(Driver.Failure, ()) {
+    (_, _, Artifact.Ready(_, _), _, _, _, _, _, _) => Err(Driver.Failure(1, "missing module plan")),
+    (Tools(dir, ll, whole, opt, llc, switches, args), flags, Artifact.Pending(store, generate),
+        config, tools, extract, output, link, read) => {
+        (prefix, needs, clean, files, LlvmParts.Plan(groups, fingerprints, alternate, render, memo), update) := generate(read)?;
+        before := BuildTime.start(flags.contains("--timings"));
+        jobs := match (isEmpty(needs) && !isEmpty(groups)) {
+            (true) => {
+                strings := Text.contains("\n@text.", prefix);
+                shared := Shared(fold(Items.concat, [], groups), strings);
+                common := match (strings) {
+                    (true) => [shared, Literals],
+                    (false) => [shared],
+                };
+                Items.concat(common, map(Source, groups))
+            },
+            (false) => [Whole],
+        };
+        receipt := match (clean && isEmpty(needs)) {
+            (true) => store,
+            (false) => BuildStore.Off,
+        };
+        setup := Tools(dir, ll, whole, opt, llc, switches, args);
+        start := Context(setup, config, tools, extract, []);
+        plan := LlvmParts.Plan(groups, fingerprints, alternate, render, memo);
+        result := match (prepare(start, receipt, files, jobs, plan, before)) {
+            (Err(error)) => Err(error),
+            (Ok(None)) if (read) => {
+                cleanup(dir, Items.indices(jobs));
+                compilePlan(setup, flags, Artifact.Pending(store, generate), config, tools, extract, output, link, false)
+            },
+            (Ok(None)) => Err(Driver.Failure(1, "missing generated LLVM unit")),
+            (Ok(Some((ctx, actual, name)))) => {
+                _ := BuildTime.phase(before, name);
+                build(ctx, flags, jobs, actual, needs, receipt, update, memo, files, output, link)
+            },
+        };
+        cleanup(dir, Items.indices(jobs));
+        result
+    },
+}
+
+pub run :: Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> (Array(Text) ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (_, _, Artifact.Ready(_, _), _, _, _) => Err(Driver.Failure(1, "missing module plan")),
+    (Tools(dir, ll, whole, opt, llc, switches, args), flags, Artifact.Pending(store, generate), inputs, output, link) => {
+        timed := flags.contains("--timings");
+        start := BuildTime.start(timed);
+        extract := Targets.setting("LLVM_EXTRACT", "llvm-extract")?;
+        config := Artifact.select(flags, dir, opt, llc, Items.concat(switches, args), inputs.append(output))?;
+        tools := identity(config, dir, extract, Dict.get(flags, "@extract-version"))?;
+        hit := match (BuildStore.pieces(store, tools)) {
+            (Some(pieces)) => {
+                result := reuse(start, dir, config, pieces, link);
+                cleanup(dir, Items.indices(pieces));
+                Ok((result?, size(pieces)))
+            },
+            (None) => {
+                _ := BuildTime.phase(start, "lookup");
+                Ok((false, 0))
+            },
+        }?;
+        match (hit) {
+            ((true, count)) => {
+                match (flags.contains("--explain-cache")) {
+                    (true) => CheckStore.explain(["all module inputs and object checksums verified"]),
+                    (false) => (),
+                };
+                BuildStore.promote(store, tools, output);
+                report(flags, tools, count, count, 0, ModuleIr.Skip, NativeMemo.Skip);
+                Ok(())
+            },
+            ((false, _)) => compilePlan(
+                Tools(dir, ll, whole, opt, llc, switches, args), flags, Artifact.Pending(store, generate),
+                config, tools, extract, output, link, true
+            ),
+        }
+    },
+}

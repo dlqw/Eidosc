@@ -128,21 +128,30 @@ Derive :: module {
 
     // Each method matches the record once. Only the selected slot is
     // substituted. Neither the record nor the replacement is re-evaluated.
-    pub updates :: Syntax(Expr) -> List(FieldType) -> Replacements(Syntax(Expr)) {
-        (ctor, fields) => {
+    edits :: bool -> Syntax(Expr) -> List(FieldType) -> List((i32, Syntax(Expr))) {
+        (modify, ctor, fields) => {
             xs := slots(fields);
             pattern := Syntax.call(ctor, xs);
-            Replacements(List.mapIndexed(fn(i, _) {
+            List.mapIndexed(fn(i, _) {
                 value := Syntax.fresh();
                 args := Cons(pattern, Cons(value, Nil));
                 values := List.mapIndexed(match {
+                    (j, x) if (i == j && modify) => Syntax.call(value, Cons(x, Nil)),
                     (j, _) if (i == j) => value,
                     (_, x) => x,
                 }, xs);
                 body := Syntax.call(ctor, values);
                 (Int.wrapCast(i), Syntax.cases(Cons((args, body), Nil)))
-            }, xs))
+            }, xs)
         },
+    }
+
+    pub updates :: Syntax(Expr) -> List(FieldType) -> Replacements(Syntax(Expr)) {
+        (ctor, fields) => Replacements(edits(false, ctor, fields)),
+    }
+
+    pub modifiers :: Syntax(Expr) -> List(FieldType) -> Modifications(Syntax(Expr)) {
+        (ctor, fields) => Modifications(edits(true, ctor, fields)),
     }
 
     value :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) {
@@ -184,17 +193,19 @@ Derive :: module {
         },
     }
 
-    uses :: Text -> Syntax(Expr) -> i32 -> List(FieldType) -> bool {
-        (_, _, _, Nil) => false,
-        (p, ctor, i, Cons(t, rest)) =>
-            (contains(p, t) && Syntax.jsonSkip((ctor, i)) == false) || uses(p, ctor, i + 1, rest),
+    uses :: bool -> Text -> Syntax(Expr) -> i32 -> List(FieldType) -> bool {
+        (_, _, _, _, Nil) => false,
+        (json, p, ctor, i, Cons(t, rest)) =>
+            (contains(p, t) && (json == false || Syntax.jsonSkip((ctor, i)) == false)) ||
+            uses(json, p, ctor, i + 1, rest),
     }
 
     pub bounds :: Text -> List((Text, ParameterKind)) -> List(Variant(Syntax(Expr))) -> List((Text, FieldType)) {
         (_, Nil, _) => Nil,
         (protocolName, Cons((p, ValueKind), rest), variants) => {
             needs := bounds(protocolName, rest, variants);
-            match (List.any(match { (Constructor(_, ctor, fields)) => uses(p, ctor, 0, fields) }, variants)) {
+            json := protocolName == "Serialize" || protocolName == "Deserialize";
+            match (List.any(match { (Constructor(_, ctor, fields)) => uses(json, p, ctor, 0, fields) }, variants)) {
                 (true) => Cons((protocolName, NamedType(p)), needs),
                 (false) => needs,
             }
@@ -349,6 +360,11 @@ pub Updates :: macro Declaration(Syntax(Expr)) -> Replacements(Syntax(Expr)) {
     (_) => Replacements(Nil),
 }
 
+pub Modifiers :: macro Declaration(Syntax(Expr)) -> Modifications(Syntax(Expr)) {
+    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) => Derive.modifiers(ctor, fields),
+    (_) => Modifications(Nil),
+}
+
 pub Serialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
     (Declaration(_, params, variants)) => {
         method := Syntax.cases(Derive.serializers(variants));
@@ -360,5 +376,207 @@ pub Deserialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr
     (Declaration(_, params, variants)) => {
         method := Derive.deserializer(variants);
         Implementation("Deserialize", Derive.bounds("Deserialize", params, variants), Cons(("deserialize", method), Nil))
+    },
+}
+
+// Writers are expressions over a single output buffer. Reader bindings are
+// ordinary lets, so error propagation stays in the generated method.
+BinaryDerivation :: module {
+    put :: FieldType -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (NamedType("usize"), out, x) => quote { Binary.putIndex($out, $x) },
+        (NamedType("Text"), out, x) => quote { Binary.putText($out, $x) },
+        (NamedType("bool"), out, x) => quote { Binary.putFlag($out, $x) },
+        (AppliedType(NamedType("Array"), NamedType("u8") | AppliedType(NamedType("UInt"), NamedType("8"))), out, x) =>
+            quote { Binary.putBytes($out, $x) },
+        (_, out, x) => quote { writeBinary($out, $x) },
+    }
+
+    take :: FieldType -> Syntax(Expr) -> Syntax(Expr) {
+        (NamedType("usize"), input) => quote { Binary.readIndex($input)? },
+        (NamedType("Text"), input) => quote { Binary.readText($input)? },
+        (NamedType("bool"), input) => quote { Binary.readFlag($input)? },
+        (AppliedType(NamedType("Array"), NamedType("u8") | AppliedType(NamedType("UInt"), NamedType("8"))), input) =>
+            quote { Binary.readBytes($input)? },
+        (_, input) => quote { readBinary($input)? },
+    }
+
+    fields :: Syntax(Expr) -> List(FieldType) -> i32 -> Syntax(Expr) -> (List(Syntax(Expr)), Syntax(Expr)) {
+        (_, Nil, _, out) => (Nil, out),
+        (ctor, Cons(t, rest), i, out) => {
+            x := Syntax.fresh();
+            written := match (t) {
+                (FunctionType(_, _, _)) => Syntax.failField((ctor, i), "a function cannot be encoded as binary data"),
+                (_) => Syntax.atField((ctor, i), put(t, out, x)),
+            };
+            (xs, body) := fields(ctor, rest, i + 1, written);
+            (Cons(x, xs), body)
+        },
+    }
+    writers :: List(Variant(Syntax(Expr))) -> i32 -> List((List(Syntax(Expr)), Syntax(Expr))) {
+        (Nil, _) => Nil,
+        (Cons(Constructor(_, ctor, types), rest), i) => {
+            out := Syntax.fresh();
+            tag := Syntax.integer(i);
+            tagged := quote { Binary.putIndex($out, $tag) };
+            start := match (i, rest) { (0, Nil) => out, (_, _) => tagged, };
+            (xs, body) := fields(ctor, types, 0, start);
+            args := Cons(out, Cons(Syntax.call(ctor, xs), Nil));
+            Cons((args, body), writers(rest, i + 1))
+        },
+    }
+
+    record :: Syntax(Expr) -> List(FieldType) -> i32 -> Syntax(Expr) -> List(Syntax(Expr)) -> Syntax(Expr) {
+        (ctor, Nil, _, input, xs) => {
+            value := Syntax.call(ctor, List.reverse(xs));
+            quote { Ok((Binary.leave($input), $value)) }
+        },
+        (ctor, Cons(t, rest), i, input, xs) => {
+            next := Syntax.fresh();
+            x := Syntax.fresh();
+            pair := Syntax.tuple(Cons(next, Cons(x, Nil)));
+            read := Syntax.atField((ctor, i), take(t, input));
+            body := record(ctor, rest, i + 1, next, Cons(x, xs));
+            Syntax.letIn((pair, read), body)
+        },
+    }
+    readers :: List(Variant(Syntax(Expr))) -> i32 -> Syntax(Expr) ->
+               List((List(Syntax(Expr)), Syntax(Expr))) {
+        (Nil, _, input) => {
+            tag := Syntax.fresh();
+            err := quote { Err(Binary.unknownTag($input, $tag)) };
+            Cons((Cons(tag, Nil), err), Nil)
+        },
+        (Cons(Constructor(_, ctor, types), rest), i, input) => {
+            body := record(ctor, types, 0, input, Nil);
+            Cons((Cons(Syntax.integer(i), Nil), body), readers(rest, i + 1, input))
+        },
+    }
+    reader :: List(Variant(Syntax(Expr))) -> Syntax(Expr) {
+        (Cons(Constructor(_, ctor, types), Nil)) => {
+            source := Syntax.fresh();
+            input := Syntax.fresh();
+            body := record(ctor, types, 0, input, Nil);
+            Syntax.lambda(source, Syntax.letIn((input, quote { Binary.enter($source)? }), body))
+        },
+        (variants) => {
+            source := Syntax.fresh();
+            input := Syntax.fresh();
+            tag := Syntax.fresh();
+            pair := Syntax.tuple(Cons(input, Cons(tag, Nil)));
+            selectCase := Syntax.cases(readers(variants, 0, input));
+            read := quote { Binary.readTag($source)? };
+            Syntax.lambda(source, Syntax.letIn((pair, read), Syntax.apply(selectCase, tag)))
+        },
+    }
+
+    pub methods :: Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+        (Declaration(_, params, variants)) => {
+            writer := Syntax.cases(writers(variants, 0));
+            methods := Cons(("writeBinary", writer), Cons(("readBinary", reader(variants)), Nil));
+            Implementation("BinaryCodec", Derive.bounds("BinaryCodec", params, variants), methods)
+        },
+    }
+}
+
+pub Binary :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (d) => BinaryDerivation.methods(d),
+}
+pub BinaryCodec :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (d) => BinaryDerivation.methods(d),
+}
+
+ValidationDerivation :: module {
+    // No need to walk a collection when its elements have no validation.
+    trivial :: FieldType -> bool {
+        (NamedType("Text" | "bool" | "usize" | "isize" | "f32" | "f64" | "Decimal.Decimal" | "BigInt.BigInt")) => true,
+        (NamedType(s)) if (Text.startsWith("u", s) || Text.startsWith("i", s)) =>
+            Option.isSome(parseInt(Text.slice(s, 1, Text.byteLength(s)) orelse "")),
+        (AppliedType(NamedType("Int" | "UInt"), _)) => true,
+        (AppliedType(NamedType("List" | "Option" | "Array" | "Queue.Queue" | "Set.Set" | "HashSet.Set"), a)) =>
+            trivial(a),
+        (AppliedType(AppliedType(NamedType("Result" | "Dict.Map" | "HashMap.Map"), e), a)) =>
+            trivial(e) && trivial(a),
+        (TupleType(items)) => List.all(trivial, items),
+        (_) => false,
+    }
+
+    test :: (Syntax(Expr), i32) -> (Text, Option(Syntax(Expr))) -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (_, ("min", Some(k)), x, _) => quote { Validation.minimum($k, $x) },
+        (_, ("max", Some(k)), x, _) => quote { Validation.maximum($k, $x) },
+        (_, ("nonEmpty", None), _, n) => quote { Validation.nonEmpty($n) },
+        (_, ("minLength", Some(k)), _, n) => quote { Validation.minLength($k, $n) },
+        (_, ("maxLength", Some(k)), _, n) => quote { Validation.maxLength($k, $n) },
+        (_, ("validate", Some(predicate)), x, _) => {
+            ok := Syntax.apply(predicate, x);
+            quote { Validation.require($ok) }
+        },
+        (site, _, _, _) => Syntax.failField(site, "invalid validation rule"),
+    }
+    tests :: (Syntax(Expr), i32) -> List((Text, Option(Syntax(Expr)))) -> Syntax(Expr) -> Syntax(Expr) ->
+             Syntax(Expr) -> Syntax(Expr) {
+        (_, Nil, _, _, last) => last,
+        (site, Cons(rule, rest), x, n, last) => {
+            name := Syntax.text(Syntax.fieldName(site));
+            call := Syntax.atField(site, test(site, rule, x, n));
+            next := tests(site, rest, x, n, last);
+            quote { Validation.atField($name, $call)?; $next }
+        },
+    }
+
+    field :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (site, t, x, next) => {
+            rules := Syntax.fieldRules(site);
+            skip := trivial(t);
+            match (rules, skip) {
+                (Nil, true) => next,
+                (_, _) => {
+                    last := match (skip) {
+                        (true) => next,
+                        (false) => {
+                            name := Syntax.text(Syntax.fieldName(site));
+                            nested := Syntax.atField(site, quote { validate($x) });
+                            quote { Validation.atField($name, $nested)?; $next }
+                        },
+                    };
+                    n := Syntax.fresh();
+                    checks := tests(site, rules, x, n, last);
+                    sized := List.any(match {
+                        (("nonEmpty" | "minLength" | "maxLength", _)) => true,
+                        (_) => false,
+                    }, rules);
+                    match (sized, t) {
+                        (false, _) => checks,
+                        (true, NamedType("Text")) => Syntax.letIn(
+                            (n, Syntax.atField(site, quote { Text.scalarCount($x) })), checks
+                        ),
+                        (true, _) => Syntax.letIn(
+                            (n, Syntax.atField(site, quote { Collections.size($x) })), checks
+                        ),
+                    }
+                },
+            }
+        },
+    }
+    fields :: Syntax(Expr) -> List(FieldType) -> i32 -> (List(Syntax(Expr)), Syntax(Expr)) {
+        (_, Nil, _) => (Nil, quote { Ok(()) }),
+        (ctor, Cons(t, rest), i) => {
+            x := Syntax.fresh();
+            (xs, next) := fields(ctor, rest, i + 1);
+            (Cons(x, xs), field((ctor, i), t, x, next))
+        },
+    }
+    pub validators :: List(Variant(Syntax(Expr))) -> List((List(Syntax(Expr)), Syntax(Expr))) {
+        (Nil) => Nil,
+        (Cons(Constructor(_, ctor, types), rest)) => {
+            (xs, body) := fields(ctor, types, 0);
+            Cons((Cons(Syntax.call(ctor, xs), Nil), body), validators(rest))
+        },
+    }
+}
+
+pub Validate :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (Declaration(_, params, variants)) => {
+        method := Syntax.cases(ValidationDerivation.validators(variants));
+        Implementation("Validate", Derive.bounds("Validate", params, variants), Cons(("validate", method), Nil))
     },
 }

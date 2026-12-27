@@ -43,6 +43,7 @@ cleanup :: Files ->{IO} Result(Driver.Failure, ()) {
         _ := File.remove(obj);
         _ := File.remove(rt);
         _ := File.remove(concat([dir, "/module.a"]));
+        _ := File.remove(concat([dir, "/objects.rsp"]));
         mapError(e => Driver.Failure(1, Location.error(dir, show(e))), Directory.removeEmpty(dir))
     },
 }
@@ -64,7 +65,6 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
     ()
 ) {
     (target, output, obj, rt, links, debug) => {
-        files := Array.tryMap(absolute, links)?;
         (_, program) := linker(target)?;
         flags := match {
             (Targets.Windows) => {
@@ -103,7 +103,7 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                 ]
             },
         }(target);
-        Driver.tool(program, Items.concat(Items.concat(flags, [obj, rt]), files))
+        Driver.tool(program, Items.concat(Items.concat(flags, [obj, rt]), links))
     },
 }
 
@@ -114,14 +114,14 @@ write :: Text -> Text ->{IO} Result(Driver.Failure, ()) {
     ),
 }
 
-build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bundle) ->{IO} Result(
+build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Result(
     Driver.Failure,
     ()
 ) {
     (
         Options(target, kind, output, links, flags, inputs),
         Files(dir, ll, bc, obj, rt),
-        (source, needs),
+        unit,
         bundle
     ) => {
         debug := flags.contains("--debug") || flags.contains("-g");
@@ -176,40 +176,60 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             (true) => base.append("-relocation-model=pic"),
             (false) => base,
         }(target != Targets.Windows && (kind == RuntimeObject || flags.contains("--sanitize")));
-        cache := Artifact.select(
-            flags,
-            dir,
-            opt,
-            llc,
-            Items.concat(switches, args),
-            source,
-            inputs.append(output)
-        )?;
-        hit := Artifact.restore(cache, obj)?;
-        match {
-            (true) => Ok(()),
+        match (flags.contains("--incremental")) {
+            (true) => ModuleBuild.run(
+                ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
+                flags, unit, inputs, output,
+                fn(objects) {
+                    primary := Option.toResult(Driver.Failure(1, "missing module object"), objects.at(0))?;
+                    finish(
+                        Options(target, kind, output, links, flags, inputs),
+                        Files(dir, ll, bc, primary, rt),
+                        "", bundle, debug, Array.drop(1, objects)
+                    )
+                }
+            ),
             (false) => {
-                write(ll, source)?;
-                Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
+                (cache, restored, source, needs, update) := Artifact.prepare(
+                    flags,
+                    dir,
+                    opt,
+                    llc,
+                    Items.concat(switches, args),
+                    unit,
+                    inputs.append(output),
+                    obj
+                )?;
+                before := BuildTime.start(flags.contains("--timings"));
                 match {
-                    (true) => Remarks.write(report),
-                    (false) => Ok(()),
-                }(vector)?;
-                match {
-                    (Llvm) if (isEmpty(needs)) => Ok(()),
-                    (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
-                }(kind)
+                    (true) => Ok(()),
+                    (false) => {
+                        write(ll, source)?;
+                        Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
+                        match {
+                            (true) => Remarks.write(report),
+                            (false) => Ok(()),
+                        }(vector)?;
+                        match {
+                            (Llvm) if (isEmpty(needs)) => Ok(()),
+                            (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
+                        }(kind)
+                    },
+                }(restored != None)?;
+                linking := BuildTime.phase(before, "objects");
+                SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
+                finish(
+                    Options(target, kind, output, links, flags, inputs),
+                    Files(dir, ll, bc, obj, rt),
+                    source,
+                    bundle,
+                    debug,
+                    []
+                )?;
+                _ := BuildTime.phase(linking, "finish");
+                Artifact.finish(cache, obj, restored, stats, update, output)
             },
-        }(hit)?;
-        SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
-        finish(
-            Options(target, kind, output, links, flags, inputs),
-            Files(dir, ll, bc, obj, rt),
-            source,
-            bundle,
-            debug
-        )?;
-        Artifact.finish(cache, obj, hit, stats)
+        }
     },
 }
 
@@ -223,12 +243,31 @@ copy :: Text -> Text ->{IO} Result(Driver.Failure, ()) {
     },
 }
 
-finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Result(
+// Keep long object lists out of the process command line. Only compiler
+// generated absolute paths enter the response file, never user flags.
+objects :: Text -> Array(Text) -> Array(Text) ->{IO} Result(Driver.Failure, Array(Text)) {
+    (_, [], links) => Array.tryMap(absolute, links),
+    (dir, extra, links) => {
+        root := mapError(Driver.Failure(1), Location.current())?;
+        response := concat([dir, "/objects.rsp"]);
+        lines := map(fn(path) {
+            escaped := match (root) {
+                (Location.Root(Path.Windows, _)) => Text.replace("\\", "/", path),
+                (_) => Text.replace("\"", "\\\"", Text.replace("\\", "\\\\", path)),
+            };
+            concat(["\"", escaped, "\"\n"])
+        }, extra);
+        write(response, concat(lines))?;
+        Ok(Items.concat([concat(["@", response])], Array.tryMap(absolute, links)?))
+    },
+}
+
+finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool -> Array(Text) ->{IO} Result(
     Driver.Failure,
     ()
 ) {
-    (Options(_, Llvm, output, _, _, _), _, source, _, _) => write(output, source),
-    (Options(target, kind, output, links, flags, _), Files(dir, _, _, obj, rt), _, bundle, debug) => {
+    (Options(_, Llvm, output, _, _, _), _, source, _, _, _) => write(output, source),
+    (Options(target, kind, output, links, flags, _), Files(dir, _, _, obj, rt), _, bundle, debug, extra) => {
         match {
             (Library) => {
                 archive := Targets.setting("LLVM_AR", "llvm-ar")?;
@@ -243,6 +282,7 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
             },
             (Executable) => {
                 data := Option.toResult(Driver.Failure(1, "missing runtime manifest"), bundle)?;
+                files := objects(dir, extra, links)?;
                 bytes := Targets.object(data, target, true)?;
                 mapError(
                     e => Driver.Failure(1, Location.error(rt, show(e))),
@@ -254,13 +294,13 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
                             flags,
                             "--runtime-object"
                         )
-                    ) => link(target, output, obj, rt, links, debug),
+                    ) => link(target, output, obj, rt, files, debug),
                     (name) => Hosted.link(
                         target,
                         output,
                         obj,
                         rt,
-                        Array.tryMap(absolute, links)?,
+                        files,
                         name,
                         debug
                     ),
@@ -271,15 +311,15 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
     },
 }
 
-pub writeUnit :: Options -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bundle) ->{IO} Result(
+pub writeUnit :: Options -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Result(
     Driver.Failure,
     ()
 ) {
-    (Options(_, Llvm, path, _, flags, _), (source, needs), _) if (
+    (Options(_, Llvm, path, _, flags, _), Artifact.Ready(source, needs), _) if (
         isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
         write(path, source)?;
-        Artifact.finish(Artifact.Disabled("disabled"), "", false, flags.contains("--cache-stats"))
+        Artifact.finish(Artifact.Disabled("disabled"), "", None, flags.contains("--cache-stats"), Artifact.Skip, path)
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
         dest := absolute(path)?;
@@ -304,10 +344,10 @@ pub execute :: Text -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
     }(Process.run(path, args)),
 }
 
-pub run :: Targets.Target -> (Text, Array(SimdSource.Need)) -> Targets.Bundle -> Array(Text) -> Array(
+pub run :: Targets.Target -> Artifact.Input -> Targets.Bundle -> Array(Text) -> Array(
     Text
-) -> Dict.Map(Text, Text) -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
-    (target, source, bundle, links, args, flags, inputs) => {
+) -> Dict.Map(Text, Text) -> Array(Text) -> Option(u64) -> BuildPolicy.Trial ->{IO} Result(Driver.Failure, u8) {
+    (target, source, bundle, links, args, flags, inputs, begin, trial) => {
         cwd := mapError(Driver.Failure(1), Location.current())?;
         dir := mapError(Driver.Failure(1), AtomicFile.reserve(cwd, 8))?;
         suffix := match {
@@ -322,7 +362,11 @@ pub run :: Targets.Target -> (Text, Array(SimdSource.Need)) -> Targets.Bundle ->
         );
         result := match {
             (Err(e)) => Err(e),
-            (Ok(())) => execute(path, args),
+            (Ok(())) => {
+                BuildPolicy.observe(trial, path);
+                _ := BuildTime.phase(begin, "total");
+                execute(path, args)
+            },
         }(built);
         _ := File.remove(path);
         _ := File.remove(concat([dir, "/run.pdb"]));

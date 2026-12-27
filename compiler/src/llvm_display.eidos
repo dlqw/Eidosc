@@ -117,32 +117,32 @@ queue :: Text -> Text -> Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.
     },
 }
 
-fields :: Llvm.Code -> Text -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
-    (code, repr, base, variant, xs) => {
+fields :: Llvm.Code -> Text -> Text -> usize -> usize -> Array(Ty.Type) -> Llvm.Code {
+    (code, repr, base, variant, slot, xs) => {
         open := text(code, "(");
         close := line(open, ["call void @display.push(ptr %work, ptr null, ptr null, i64 1)"]);
         path := match {
             (0) => "",
-            (_) => concat([show(variant), ", i32 "]),
-        }(variant);
+            (_) => concat([show(slot), ", i32 "]),
+        }(slot);
         fold(queue(repr, base, path, variant), close, reverse(Items.indexed(xs)))
     },
 }
 
-branch :: Llvm.Context -> Library.Decl -> Ty.Type -> Text -> Text -> Llvm.Code -> (usize, Tree.Node) -> Llvm.Code {
+branch :: Llvm.Context -> Library.Decl -> Ty.Type -> Text -> Text -> Llvm.Code -> (usize, Tree.Node) -> Result(Ir.Error, Llvm.Code) {
     (ctx, d, t, repr, base, code, (i, v)) => {
         storage := Llvm.storage(ctx);
         start := emit(code, ["case", show(i), ":\n"]);
         name := text(start, Tree.value(v));
         ts := Storage.fields(storage, d, t, v);
-        end := match {
-            (true) => name,
-            (false) => fields(name, repr, base, i + 1, ts),
-        }(isEmpty(ts));
-        match {
-            (true) => line(end, ["ret void"]),
-            (false) => line(start, ["unreachable"]),
-        }(LlvmData.reachable(ctx, start, t, i, ts))
+        match (LlvmData.reachable(ctx, start, t, i, ts)) {
+            (false) => Ok(line(start, ["unreachable"])),
+            (true) if (isEmpty(ts)) => Ok(line(name, ["ret void"])),
+            (true) => {
+                (abi, slot) := LlvmData.caseLayout(ctx, t, repr, i)?;
+                Ok(line(fields(name, abi, base, i + 1, slot, ts), ["ret void"]))
+            },
+        }
     },
 }
 
@@ -161,12 +161,13 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                     repr,
                     "%addr",
                     0,
+                    0,
                     Storage.fields(storage, d, t, v)
                 );
                 Ok(line(printed, ["ret void"]))
             },
             (false) => {
-                (init, base, abi) := match {
+                (init, base) := match {
                     ("ptr") => {
                         load := emit(
                             code,
@@ -174,11 +175,10 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                                 "  %cell = load ptr, ptr %addr, align 1\n  %data = getelementptr %header, ptr %cell, i64 1\n"
                             ]
                         );
-                        payload := Storage.payload(storage, 0, t)?;
-                        Ok((load, "%data", ty(ctx, 0, payload)?))
+                        (load, "%data")
                     },
-                    (_) => Ok((code, "%addr", repr)),
-                }(repr)?;
+                    (_) => (code, "%addr"),
+                }(repr);
                 start := emit(
                     init,
                     [
@@ -189,7 +189,7 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                         "  ]\nbad:\n  unreachable\n"
                     ]
                 );
-                Ok(fold(branch(ctx, d, t, abi, base), start, Items.indexed(cases)))
+                Array.tryFold(branch(ctx, d, t, repr, base), start, Items.indexed(cases))
             },
         }(LlvmFlow.record(ctx, t))
     },
@@ -329,7 +329,7 @@ stepBody :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Er
         (_) => Ok(text(code, "<function>")),
     }(xs.at(0)),
     (ctx, code, _, t, _) if (Ty.root(t) == "dyn") => LlvmDynamic.display(ctx, code, t),
-    (_, code, _, Ty.Tuple(xs), repr) => Ok(fields(code, repr, "%addr", 0, xs)),
+    (_, code, _, Ty.Tuple(xs), repr) => Ok(fields(code, repr, "%addr", 0, 0, xs)),
     (ctx, code, _, t, repr) => scalar(ctx, code, t, repr),
 }
 

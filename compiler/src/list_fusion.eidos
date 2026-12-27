@@ -92,7 +92,7 @@ reduction :: Ir.Module -> Ir.Block -> usize -> bool -> Ir.Instruction -> Option(
 
 Plan :: union { Plan(Text, Ir.Body, usize, usize, usize, Option(Text), Ir.Instruction) }
 
-combine :: Ir.Module -> Text -> Ir.Block -> Dict.Map(usize, usize) -> Ir.Instruction -> Ir.Instruction -> Option(
+combine :: Ir.Module -> Text -> Ir.Block -> Fusion.Counts -> Ir.Instruction -> Ir.Instruction -> Option(
     Plan
 ) {
     (
@@ -108,7 +108,7 @@ combine :: Ir.Module -> Text -> Ir.Block -> Dict.Map(usize, usize) -> Ir.Instruc
             _
         ),
         Ir.Instruction(pos, d, op, vs, u)
-    ) if (Dict.get(counts, r) == Some(1) && Dict.get(counts, Llvm.arg(args, 0)) == Some(1)) => {
+    ) if (Fusion.reads(counts, r) == Some(1) && Fusion.reads(counts, Llvm.arg(args, 0)) == Some(1)) => {
         f := Llvm.arg(args, 0);
         (mapper, first) := closed(m, block, f, 1)?;
         call := Ir.Instruction(pos, d, op, vs, u);
@@ -171,7 +171,7 @@ combine :: Ir.Module -> Text -> Ir.Block -> Dict.Map(usize, usize) -> Ir.Instruc
     (_, _, _, _, _, _) => None,
 }
 
-pair :: Ir.Module -> Text -> Dict.Map(usize, usize) -> Ir.Block -> Array(Plan) {
+pair :: Ir.Module -> Text -> Fusion.Counts -> Ir.Block -> Array(Plan) {
     (m, key, counts, b) => {
         code := Ir.code(b);
         Array.filterMap(
@@ -230,8 +230,8 @@ function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
     Ir.Error,
     Dict.Map(Text, Ir.Body)
 ) {
-    (m, bs, (key, b)) if (Array.any(hasMap, TailCalls.code(b))) => {
-        counts := fold(Fusion.block, Dict.empty(), Ir.blocks(b));
+    (m, bs, (key, b)) if (Ir.anyInstruction(hasMap, b)) => {
+        counts := Fusion.references(b);
         plans := Array.flatMap(pair(m, key, counts), Ir.blocks(b));
         match {
             (true) => Ok(bs),
@@ -255,6 +255,7 @@ function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
 }
 
 pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (m) if (!CallbackSource.listFold(world(m)) || !CallbackSource.listMap(world(m), "Functor")) => Ok(m),
     (m) => {
         bs := bodies(m);
         Ok(Ir.Module(world(m), Array.tryFold(function(m), bs, Dict.entries(bs))?))

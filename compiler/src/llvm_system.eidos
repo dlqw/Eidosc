@@ -9,6 +9,8 @@ pub action :: Text -> Option(i32) {
     ("File.remove") => Some(5),
     ("Process.invoke") => Some(6),
     ("Process.invokeOutput") => Some(11),
+    ("Process.invokeTool") => Some(16),
+    ("Process.invokeCapture") => Some(17),
     ("File.canonicalPath") => Some(7),
     ("File.identity") => Some(8),
     ("File.sync") => Some(9),
@@ -59,8 +61,7 @@ pub system :: LlvmAbi.Function -> Llvm.Code -> i32 -> Result(Ir.Error, Llvm.Code
             ]
         );
         arg := match {
-            (6) => "i64 %code",
-            (11) => "i64 %code",
+            (6 | 11 | 16 | 17) => "i64 %code",
             (_) if (text) => "ptr %value",
             (_) => "{} zeroinitializer",
         }(n);

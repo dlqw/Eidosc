@@ -2,7 +2,7 @@ use Text.concat;
 use Terminal.{accent, paragraph, rows, section, title};
 
 pub version :: () -> Text {
-    () => "1.7.0",
+    () => "1.10.0",
 }
 
 Group :: union { Group(Text, Array((Text, Text))) }
@@ -61,6 +61,7 @@ catalog :: () => [
             ("doctor", "Check SDK paths, library sources and native runtime"),
             ("completions", "Generate shell completions"),
             ("lsp", "Start the language server over standard I/O"),
+            ("serve", "Share checked programs between check, test and build requests"),
             ("help", "Show a command guide with examples")
         ]
     )
@@ -99,8 +100,8 @@ summary :: Text -> Text {
 }
 
 pub projectFlags :: Text -> Array(Text) {
-    ("check") => ["--locked", "--offline", "--timings", "--incremental", "--json"],
-    ("ir") => ["--locked", "--offline", "--no-node-reuse", "--explain-ownership"],
+    ("check") => ["--fix", "--locked", "--offline", "--timings", "--incremental", "--json", "--cache-stats", "--explain-cache", "--no-cache", "--cache-dir"],
+    ("ir") => ["--locked", "--offline", "--no-node-reuse", "--explain-ownership", "--optimized"],
     (_) => ["--locked", "--offline"],
 }
 
@@ -114,20 +115,27 @@ spec :: Text -> Array((Text, Text)) {
     ("expand") => [
         ("--entry", "NAME"),
         ("--step", ""),
+        ("--macro", "NAME"),
+        ("--timings", ""),
         ("--json", ""),
         ("--locked", ""),
         ("--offline", "")
     ],
     ("test") => [
         ("--list", ""),
+        ("--changed", ""),
+        ("--cache-dir", "DIRECTORY"),
+        ("--cache-stats", ""),
+        ("--explain-cache", ""),
         ("--filter", "TEXT"),
         ("--exact", "NAME"),
         ("--json", ""),
         ("--fail-fast", ""),
+        ("--timings", ""),
         ("--locked", ""),
         ("--offline", "")
     ],
-    ("tokens" | "parse" | "recover" | "lsp" | "help" | "completions") => [],
+    ("tokens" | "parse" | "recover" | "lsp" | "serve" | "help" | "completions") => [],
     ("build" | "run" | "emit") => Build.spec(),
     (cmd) if (cmd == "new" || cmd == "init") => {
         common := [
@@ -146,10 +154,15 @@ spec :: Text -> Array((Text, Text)) {
     ("fmt") => [("--check", ""), ("--stdout", ""), ("--offline", "")],
     ("interpret" | "type") => [
         ("--entry", "NAME"),
+        ("--timings", ""),
         ("--locked", ""),
         ("--offline", ""),
         ("--backend", "llvm|rust")
     ],
+    ("check") => map(match {
+        ("--cache-dir") => ("--cache-dir", "DIRECTORY"),
+        (s) => (s, ""),
+    }, projectFlags("check")),
     (cmd) => map(s => (s, ""), projectFlags(cmd)),
 }
 
@@ -165,7 +178,7 @@ pub flags :: Text -> Array(Text) {
 syntax :: Text -> Text {
     ("test") => "[PROJECT] [--filter TEXT | --exact NAME] [--list | --fail-fast] [OPTIONS]",
     ("eval") => "[--type] EXPRESSION [-- ARGS...]",
-    ("expand") => "[PROJECT] [--entry NAME] [--step] [--json] [OPTIONS]",
+    ("expand") => "[PROJECT] [--entry NAME] [--macro NAME] [--step] [--json] [OPTIONS]",
     ("repl") => "",
     ("learn") => "[TOPIC | --list]",
     ("doc") => "[NAME] [--source] [--json]",
@@ -177,7 +190,7 @@ syntax :: Text -> Text {
     ("package") => "PROJECT -o DIRECTORY [--offline]",
     ("tokens" | "parse" | "recover") => "FILE",
     ("doctor") => "[--check-native]",
-    ("lsp" | "--version" | "--capabilities") => "",
+    ("lsp" | "serve" | "--version" | "--capabilities") => "",
     ("help") => "[COMMAND]",
     ("completions") => "powershell | bash | zsh | fish",
     (_) => "PROJECT [OPTIONS]",
@@ -189,10 +202,16 @@ pub usage :: Text -> Text {
 }
 
 explain :: Text -> Text -> Text {
-    ("check", "--json") => "Report errors and warnings with UTF-8 byte offsets. Use with --offline or --locked.",
+    ("check", "--json") => "Report diagnostics, suggested fixes and UTF-8 byte offsets. Excludes --timings and --incremental.",
+    ("check", "--fix") => "Write unambiguous punctuation fixes to project files that then parse, and check again.",
+    ("test", "--changed") => "Skip passing pure tests with unchanged dependencies. Rerun failed and effectful tests.",
+    ("test", "--cache-dir") => "Keep test results in a trusted directory. Requires --changed.",
+    ("test", "--cache-stats") => "Report reused and selected tests. Requires --changed.",
+    ("test", "--explain-cache") => "Explain reuse or show why up to 32 tests need to run. Requires --changed.",
     ("test", "--json") => "Write one JSON report with test results and UTF-8 byte offsets.",
     ("expand", "--json") => "Write expansions, UTF-8 source ranges and diagnostics as JSON.",
     ("expand", "--step") => "Show each macro result before nested calls are expanded.",
+    ("expand", "--macro") => "Show only steps for the named macro. Combine with --entry to narrow the scope.",
     ("expand", "--entry") => "Show only the exact qualified declaration and its expansions.",
     (_, "--exact") => "Select one fully qualified test name.",
     (_, "--check-native") => "Compile and link a temporary standalone program without running it.",
@@ -205,9 +224,19 @@ explain :: Text -> Text -> Text {
     (_, "--fail-fast") => "Stop after the first failure.",
     (_, "--locked") => "Require a matching Eidos.lock.",
     (_, "--offline") => "Use only local files and cached packages.",
-    (_, "--timings") => "Report phase timings on stderr.",
-    (_, "--incremental") => "Read a blank line per check and write one JSON reply.",
+    ("check", "--timings") => "Report phase times for a full check or total time with cache options.",
+    ("test", "--timings") => "Report discovery, each executed test and total nanoseconds on stderr.",
+    ("interpret", "--timings") => "Report preparation, execution and total nanoseconds on stderr.",
+    ("type" | "expand", "--timings") => "Report total nanoseconds on stderr.",
+    (_, "--timings") => "Report native build phases and total nanoseconds on stderr.",
+    ("check", "--cache-dir") => "Keep check results in a trusted directory.",
+    ("check", "--no-cache") => "Skip reading and writing check results on disk.",
+    ("check", "--incremental") => "Read a blank line per check and write one JSON reply.",
+    (_, "--adaptive") => "Choose a native build strategy from project timings.",
+    (_, "--no-incremental") => "Always optimize the whole program.",
+    (_, "--incremental") => "Compile native executable modules independently using llvm-extract.",
     (_, "--no-node-reuse") => "Disable reuse of uniquely owned nodes.",
+    (_, "--optimized") => "Include list fusion and native callback specialization in the IR.",
     (_, "--explain-ownership") => "Show the reasoning behind ownership operations.",
     (_, "--name") => "Use ASCII letters, digits, underscores or hyphens.",
     (_, "--bin") => "Create an application with src/main.eidos.",
@@ -238,9 +267,12 @@ explain :: Text -> Text -> Text {
     (_, "--cache-dir") => "Store reusable objects in this directory.",
     (_, "--no-cache") => "Disable the native object cache.",
     (_, "--cache-stats") => "Report cache hits and misses.",
+    (_, "--explain-cache") => "Explain cache reuse and changed declarations on stderr.",
     (_, "--vector-report") => "Report LLVM vectorization decisions.",
     (_, "--scalar") => "Disable LLVM loop and SLP vectorization.",
-    (_, "--memory-report") => "Enable runtime memory reporting.",
+    (_, "--performance-report") => "Locate allocations, conditional copies, extra passes and successful optimizations.",
+    (_, "--performance-json") => "Write static performance findings to stderr as one JSON object.",
+    (_, "--memory-report") => "Show static allocation and ownership decisions before LLVM optimization.",
     (_, "--native") => "Optimize for the current CPU.",
     (_, "-g" | "--debug") => "Include debug information and disable optimization.",
     (_, key) => key,
@@ -260,6 +292,7 @@ examples :: Text -> Array(Text) {
     ("test") => [
         "test",
         "test . --list --json",
+        "test . --changed --explain-cache",
         "test . --exact test_sum",
         "test . --filter sum --fail-fast"
     ],
@@ -277,6 +310,7 @@ examples :: Text -> Array(Text) {
         "check .",
         "check . --locked --offline",
         "check . --json",
+        "check . --fix",
         "check src/main.eidos --timings"
     ],
     ("type") => ["type . --entry main"],
@@ -291,8 +325,9 @@ examples :: Text -> Array(Text) {
     ("emit") => ["emit . -o app.ll", "emit . --emit asm -o app.s", "emit . --emit rust -o app.rs"],
     ("package") => ["package . -o registry --offline"],
     ("lsp") => ["lsp"],
+    ("serve") => ["serve"],
     ("completions") => ["completions powershell > eidosc.ps1", "completions bash > eidosc.bash"],
-    ("ir") => ["ir . --explain-ownership"],
+    ("ir") => ["ir . --explain-ownership", "ir . --optimized --explain-ownership"],
     (cmd) if (syntax(cmd) == "FILE") => [concat([cmd, " src/main.eidos"])],
     (cmd) => [concat([cmd, " . --offline"])],
 }
@@ -306,6 +341,7 @@ note :: Text -> Text {
     ("test") => "Start names with test_. Each test accepts () and returns bool. Try test_sum :: () => 1 + 2 == 3; in your entry file.",
     ("init") => "The current folder is the default. Existing main.eidos or lib.eidos files in src/ or the root can be reused.",
     ("new") => "Run eidosc new by itself in a terminal for guided setup. Missing parents are created. Use init for an existing folder.",
+    ("serve") => "Send one JSON-RPC 2.0 object per line on stdin. Use eidos/check, eidos/test, eidos/build, eidos/clear or shutdown. Example request: {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eidos/check\",\"params\":{\"path\":\".\"}}",
     ("lsp") => "An editor sends framed JSON-RPC messages on stdin. Use doctor to test your SDK in a terminal.",
     ("doctor") => "Checks local files without running project code or downloading dependencies.",
     ("completions") => "Load the generated script in the matching shell. No profile is modified.",
@@ -323,7 +359,7 @@ category :: (Text, Text) -> Text {
             _
         )
     ) => "Target and linking",
-    (("--cache-dir" | "--no-cache" | "--locked" | "--offline" | "--cache-stats", _)) => "Inputs and cache",
+    (("--cache-dir" | "--no-cache" | "--locked" | "--offline" | "--cache-stats" | "--explain-cache", _)) => "Inputs and cache",
     (("-o" | "--emit" | "--entry" | "--entry-only", _)) => "Output and entry",
     (_) => "Debugging and optimization",
 }
@@ -466,6 +502,7 @@ suggestion :: Text -> Array(Text) -> Option(Text) {
 }
 
 pub problem :: Terminal.Style -> Text -> Array(Text) -> Driver.Failure -> Driver.Failure {
+    (style, cmd, args, Driver.Batch(errors)) => Driver.Batch(map(problem(style, cmd, args), errors)),
     (style, cmd, args, Driver.Failure(2, reason)) => {
         command := match (known(cmd)) {
             (true) => cmd,

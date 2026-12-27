@@ -24,11 +24,28 @@ pub find :: Index -> Space -> Text -> Option(Symbol) {
     (Index(table, _, _), space, name) => Dict.get(table, concat([tag(space), name])),
 }
 
+pub macroName :: Text -> Text {
+    (name) if (Text.startsWith("#standard.", name)) => Text.slice(name, 10, Text.byteLength(name)) orelse name,
+    (name) => name,
+}
+
+pub macroSymbol :: Index -> Text -> Option((Text, Symbol)) -> Option((Text, Symbol)) {
+    (_, _, Some((key, Symbol(d, n, exported)))) if (form(n) == Tree.Macro) =>
+        Some((key, Symbol(d, n, exported))),
+    (index, name, _) => {
+        key := Project.qualify("#standard", name);
+        item := find(index, Value, key)?;
+        Some((key, item))
+    },
+}
+
 pub leaf :: Text -> Text {
+    (name) if (!Text.contains(".", name)) => name,
     (name) => reverse(split(".", name)).at(0) orelse name,
 }
 
 pub parent :: Text -> Text {
+    (name) if (!Text.contains(".", name)) => "",
     (name) => {
         parts := split(".", name);
         Text.join(".", take(size(parts) - 1, parts))
@@ -171,14 +188,23 @@ register :: Index -> Library.Decl -> Result(Driver.Failure, Index) {
     },
 }
 
-shadowed :: Array(Library.Decl) -> Library.Decl -> bool {
-    (user, decl) if (origin(decl) == Library.Prelude && moduleName(decl) == "") => {
-        kind := form(Library.node(decl));
-        (kind == Tree.Union || kind == Tree.Protocol) && any(
-            d => form(Library.node(d)) == kind && Library.key(d) == Library.key(decl),
-            user
-        )
+// Prelude types and protocols occupy distinct namespaces. Index user
+// declarations once rather than scanning the whole project for each one.
+replacement :: Library.Decl -> Option(Text) {
+    (d) => match (form(Library.node(d))) {
+        (Tree.Union) => Some(concat([tag(Data), Library.key(d)])),
+        (Tree.Protocol) => Some(concat([tag(Protocol), Library.key(d)])),
+        (_) => None,
     },
+}
+
+replacements :: Array(Library.Decl) -> Set.Set(Text) {
+    (user) => Items.set(Array.filterMap(replacement, user)),
+}
+
+shadowed :: Set.Set(Text) -> Library.Decl -> bool {
+    (user, decl) if (origin(decl) == Library.Prelude && moduleName(decl) == "") =>
+        Option.map(Set.contains(user), replacement(decl)) orelse false,
     (_, _) => false,
 }
 
@@ -187,7 +213,8 @@ pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     (Index, Array(Library.Decl))
 ) {
     (library, user) => {
-        defaults := filter(d => shadowed(user, d) == false, library);
+        hidden := replacements(user);
+        defaults := filter(d => !shadowed(hidden, d), library);
         declarations := Items.concat(defaults, user);
         index := tryFold(register, Index(Dict.empty(), Dict.empty(), Dict.empty()), declarations)?;
         Imports.bind(index, declarations)
@@ -200,7 +227,7 @@ pub extend :: Index -> Array(Library.Decl) -> Array(Library.Decl) -> Result(
     Driver.Failure,
     (Index, Array(Library.Decl))
 ) {
-    (_, library, user) if (any(shadowed(user), library)) => build(library, user),
+    (_, library, user) if (any(shadowed(replacements(user)), library)) => build(library, user),
     (index, library, user) => {
         (full, declarations) := Imports.bind(tryFold(register, index, user)?, user)?;
         Ok((full, Items.concat(library, declarations)))

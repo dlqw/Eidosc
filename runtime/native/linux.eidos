@@ -212,10 +212,69 @@ pub socketReceive :: usize -> usize -> usize -> usize -> usize ->{FFI} Result(i3
     (s, p, n, src, len) => status(sys(45, 207, s, p, n, 0, src, len)),
 }
 
+// An empty pipe works without a mounted /dev. Only raw system calls
+// may run in the forked child before exec. Reuse its private pipe slots.
+emptyInput :: usize ->{FFI, IO} usize {
+    (scratch) => match (sys(293, 59, scratch, 0, 0, 0, 0, 0)) {
+        (0) => {
+            _ := close(Int.wrapCast(Ram.int(scratch + 4)));
+            match (Int.wrapCast(Ram.int(scratch))) {
+                (0) => 0,
+                (fd) => {
+                    result := sys(292, 24, fd, 0, 0, 0, 0, 0);
+                    _ := close(fd);
+                    result
+                },
+            }
+        },
+        (error) => error,
+    },
+}
+
+// A caller may have closed any subset of descriptors 0, 1 and 2.
+// Keep the child's error channel outside that range before redirecting
+// a stream. F_DUPFD_CLOEXEC also preserves the exec success signal.
+errorPipe :: usize ->{FFI, IO} usize {
+    (p) => match (sys(293, 59, p, 524288, 0, 0, 0, 0)) {
+        (0) => {
+            writer: usize = Int.wrapCast(Ram.int(p + 4));
+            match (writer > 2) {
+                (true) => 0,
+                (false) => {
+                    fd := sys(72, 25, writer, 1030, 3, 0, 0, 0);
+                    _ := close(writer);
+                    match (fd > 9223372036854775807) {
+                        (true) => {
+                            _ := close(Int.wrapCast(Ram.int(p)));
+                            fd
+                        },
+                        (false) => {
+                            Ram.putInt(p + 4, Int.wrapCast(fd));
+                            0
+                        },
+                    }
+                },
+            }
+        },
+        (error) => error,
+    },
+}
+
+// Keep stdout off the protocol stream even if stderr is closed.
+toolOutput :: () ->{FFI} usize {
+    () => match (sys(292, 24, 2, 1, 0, 0, 0, 0)) {
+        (18446744073709551607) => {
+            _ := close(1);
+            0
+        },
+        (rc) => rc,
+    },
+}
+
 // The error pipe is closed by execve. An empty read means the child
 // actually ran, including when it intentionally returned status 127.
-spawn :: Command -> usize -> usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
-    (cmd, path, end, pipe, output) => match {
+spawn :: Command -> usize -> usize -> usize -> Option(usize) -> bool ->{FFI, IO} Result(u32, i64) {
+    (cmd, path, end, pipe, output, isolated) => match {
         (0) => {
             reader := Int.wrapCast(Ram.int(pipe));
             writer := Int.wrapCast(Ram.int(pipe + 4));
@@ -225,14 +284,19 @@ spawn :: Command -> usize -> usize -> usize -> Option(usize) ->{FFI, IO} Result(
                 (0) => {
                     _ := close(reader);
                     dup := match {
+                        (None) if (isolated) => toolOutput(),
                         (None) => 0,
                         (Some(1)) => sys(72, 25, 1, 2, 0, 0, 0, 0),
                         (Some(fd)) => sys(292, 24, fd, 1, 0, 0, 0, 0),
                     }(output);
+                    ready := match (isolated && dup <= 1) {
+                        (true) => emptyInput(pipe),
+                        (false) => dup,
+                    };
                     code := match {
                         (true) => exec(cmd, path, end, 18446744073709551614),
-                        (false) => dup,
-                    }(dup <= 1);
+                        (false) => ready,
+                    }(ready <= 1);
                     Ram.putWord(msg, code);
                     _ := transfer(false, writer, msg, 8);
                     stop(127);
@@ -255,11 +319,11 @@ spawn :: Command -> usize -> usize -> usize -> Option(usize) ->{FFI, IO} Result(
             }(sys(56, 220, 17, 0, 0, 0, 0, 0))
         },
         (rc) => Err(failure(rc)),
-    }(sys(293, 59, pipe, 524288, 0, 0, 0, 0)),
+    }(errorPipe(pipe)),
 }
 
-prepare :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
-    (strings, n, output) => {
+prepare :: usize -> usize -> Option(usize) -> bool ->{FFI, IO} Result(u32, i64) {
+    (strings, n, output, isolated) => {
         count := argCount(strings, strings + n, 1);
         len := Bytes.strlen(strings);
         path := searchPath(strings, len);
@@ -271,7 +335,7 @@ prepare :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
                 buf := vector + (count + 1) * 8;
                 argv(vector, strings, strings + n);
                 cmd := Command(strings, len, vector, environment(), buf);
-                result := spawn(cmd, path, path + rangeBytes, base, output);
+                result := spawn(cmd, path, path + rangeBytes, base, output, isolated);
                 Heap.release(base);
                 result
             },
@@ -279,12 +343,12 @@ prepare :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
     },
 }
 
-pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
-    (_, n, _) if (n > 2147483647) => Err(11),
-    (p, n, output) => match {
+pub run :: usize -> usize -> Option(usize) -> bool ->{FFI, IO} Result(u32, i64) {
+    (_, n, _, _) if (n > 2147483647) => Err(11),
+    (p, n, output, isolated) => match {
         (0) => Err(10),
         (strings) => {
-            result := prepare(strings, n, output);
+            result := prepare(strings, n, output, isolated);
             Heap.release(strings);
             result
         },
@@ -454,7 +518,7 @@ lookup :: usize -> usize -> usize ->{FFI, IO} usize {
         (p) => match {
             (true) => p + n + 1,
             (false) => lookup(items + 8, key, n),
-        }(Bytes.strlen(p) > n && Ram.byte(p + n) == 61 && Bytes.memcmp(p, key, n) == 0),
+        }(Bytes.strlen(p) > n && Ram.byte(p + n) == 61 && Bytes.equal(p, key, n)),
     }(Ram.word(items)),
 }
 

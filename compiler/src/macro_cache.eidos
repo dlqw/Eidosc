@@ -1,0 +1,347 @@
+// Only expanded syntax crosses the process boundary. Function bodies,
+// type information and resource access always come from the current project.
+use Text.concat;
+
+@derive(Binary)
+Entry :: union {
+    Entry((Text, usize), Array((Eval.Read, Text)), usize, usize, Array(Tree.Node))
+}
+
+Image :: alias Dict.Map(Text, Entry);
+Verified :: alias Dict.Map(Text, Text);
+pub Cache :: opaque union {
+    Disabled,
+    Cache((Text, Image, Text), Image, Verified, usize, usize, Array(Text), bool)
+}
+
+pub Workspace :: opaque union { Workspace(Ir.Module, Catalog.World) }
+
+pub Decision :: union {
+    Reuse(Cache, usize, usize, Array(Tree.Node)),
+    Expand(Cache, Text, (Text, usize))
+}
+
+pub disabled :: () -> Cache { () => Disabled }
+// A helper can run both while staging another macro and as an ordinary
+// declaration. The two worlds have distinct invocation numbers and IR.
+pub phase :: Text -> Cache -> Cache {
+    (_, Disabled) => Disabled,
+    (name, Cache((key, prior, _), out, _, hits, misses, notes, explain)) =>
+        Cache((key, prior, name), out, Dict.empty(), hits, misses, notes, explain),
+}
+
+pub pin :: Cache -> List(Cache) {
+    (Disabled) => Nil,
+    (c) => Cons(c, Nil),
+}
+
+pub start :: Cache -> Eval.Trace {
+    (Disabled) => Eval.Off,
+    (_) => Eval.Reads(Dict.empty()),
+}
+
+pub workspace :: Ir.Module -> Catalog.World -> Workspace {
+    (program, world) => Workspace(program, world),
+}
+
+// Quoted code deliberately has no reloadable IR representation. Include
+// the actual templates, lexical owner and splices in the dependency digest.
+template :: Array(u8) -> Ir.Instruction -> Array(u8) {
+    (out, Ir.Instruction(_, _, Ir.Quoted(home, n, holes), _, _)) =>
+        writeBinary(TypeCodec.syntax(IrCodec.string(out, home), n), holes),
+    (out, _) => out,
+}
+
+digest :: Array(u8) -> Text {
+    (bytes) => Digest.hex(Digest.hash(bytes)),
+}
+
+pub resource :: Ir.Module -> Text -> Text -> Option(Text) {
+    (m, owner, name) => {
+        sym := Catalog.get(Ir.world(m), owner)?;
+        files := match (Catalog.decl(sym)) {
+            (Library.Decl(_, Project.Unit(_, _, _, _, assets), _, _)) => assets,
+        };
+        (_, data) := Array.find(match { ((key, _)) => key == name }, files)?;
+        Some(data)
+    },
+}
+
+fingerprint :: Workspace -> Eval.Read -> Option(Text) {
+    (Workspace(m, _), Eval.Function(key)) => {
+        body := Dict.get(Ir.bodies(m), key)?;
+        initial := IrCodec.body([], body);
+        Some(digest(fold(fn(out, block) { fold(template, out, Ir.code(block)) }, initial, Ir.blocks(body))))
+    },
+    (Workspace(_, world), Eval.Layout(key)) => {
+        d := Catalog.data(world, key)?;
+        Some(digest(Text.bytes(concat(CheckStore.node([kind(world, key)], Library.node(d))))))
+    },
+    (Workspace(_, world), Eval.Structure(key)) => {
+        d := Catalog.data(world, key)?;
+        Some(digest(TypeCodec.syntax(Binary.encode(kind(world, key)), Library.node(d))))
+    },
+    (Workspace(m, _), Eval.Resource(owner, name)) => map(RegistryFiles.digest, resource(m, owner, name)),
+}
+
+stamp :: Workspace -> Verified -> Eval.Read -> (Verified, Option(Text)) {
+    (w, verified, item) => {
+        key := Eval.identity(item);
+        match (Dict.get(verified, key)) {
+            (Some(s)) => (verified, Some(s)),
+            (None) => match (fingerprint(w, item)) {
+                (Some(s)) => (Dict.insert(verified, key, s), Some(s)),
+                (None) => (verified, None),
+            },
+        }
+    },
+}
+
+verify :: Workspace -> (Verified, Option(Text)) -> (Eval.Read, Text) -> (Verified, Option(Text)) {
+    (_, (seen, Some(reason)), _) => (seen, Some(reason)),
+    (w, (seen, None), (item, expected)) => {
+        (next, actual) := stamp(w, seen, item);
+        match (actual == Some(expected)) {
+            (true) => (next, None),
+            (false) => (next, Some(concat([Eval.identity(item), " changed"]))),
+        }
+    },
+}
+
+record :: Workspace -> (Verified, Option(Array((Eval.Read, Text)))) -> Eval.Read -> (Verified, Option(Array((Eval.Read, Text)))) {
+    (_, (seen, None), _) => (seen, None),
+    (w, (seen, Some(items)), item) => {
+        (next, actual) := stamp(w, seen, item);
+        (next, map(v => items.append((item, v)), actual))
+    },
+}
+
+// An invocation's identity participates in fresh names. Never transplant
+// names to another invocation, even when the text of its arguments matches.
+kind :: Catalog.World -> Text -> Text {
+    (world, key) => Kind.render(Kinds.lookup(Catalog.kinds(world), key) orelse Kind.Type),
+}
+
+bounds :: (usize, usize) -> Tree.Node -> (usize, usize) {
+    ((a, b), Tree.Node(_, i, j, _, xs)) => {
+        lo := match (i < a) { (true) => i, (false) => a };
+        hi := match (j > b) { (true) => j, (false) => b };
+        fold(bounds, (lo, hi), xs)
+    },
+}
+
+input :: Workspace -> Library.Decl -> Tree.Node -> Text -> Dict.Map(Text, Ty.Type) ->
+    (Text, (Text, usize), usize) {
+    (Workspace(_, world), Library.Decl(_, Project.Unit(_, owner, _, source, _), prefix, decl), node, name, types) => {
+        header := Binary.encode([source.path, owner, prefix, Tree.value(decl), name]);
+        shape := match (Tree.form(node)) {
+            (Tree.Union) => kind(world, Project.qualify(prefix, Tree.value(decl))),
+            (_) => "",
+        };
+        (lo, hi) := bounds((Tree.start(node), Tree.end(node)), node);
+        // The high word identifies an enclosing expansion. Its source
+        // intervals need not have moved together, so retain them verbatim.
+        base := match (hi < 4294967296) { (true) => lo, (false) => 0 };
+        body := TypeCodec.relative(base, writeBinary(header, shape), node);
+        (digest(header), (digest(writeBinary(body, types)), base), hi - base)
+    },
+}
+
+// Spliced tokens retain the caller's byte offsets. Quoted templates and
+// foreign field defaults can use the same numbers in another source file.
+// Decline a move whenever provenance cannot be proved from the program.
+overlaps :: usize -> usize -> Ir.Instruction -> bool {
+    (lo, hi, Ir.Instruction(_, _, Ir.Quoted(_, n, _), _, _)) => {
+        (i, j) := bounds((Tree.start(n), Tree.end(n)), n);
+        lo <= j && i <= hi
+    },
+    (_, _, _) => false,
+}
+
+fixed :: Workspace -> usize -> usize -> (Eval.Read, Text) -> bool {
+    (_, _, _, (Eval.Structure(_), _)) => true,
+    (Workspace(m, _), lo, hi, (Eval.Function(key), _)) => match (Dict.get(Ir.bodies(m), key)) {
+        (Some(body)) => Array.any(b => Array.any(overlaps(lo, hi), Ir.code(b)), Ir.blocks(body)),
+        (None) => true,
+    },
+    (_, _, _, _) => false,
+}
+
+shift :: usize -> usize -> usize -> usize -> usize {
+    (lo, hi, base, pos) => {
+        at := pos % 4294967296;
+        match (lo <= at && at <= hi) {
+            (true) => (pos - at) + base + (at - lo),
+            (false) => pos,
+        }
+    },
+}
+
+move :: usize -> usize -> usize -> Tree.Node -> Tree.Node {
+    (lo, hi, base, Tree.Node(form, i, j, value, xs)) => Tree.Node(
+        form, shift(lo, hi, base, i), shift(lo, hi, base, j), value, map(move(lo, hi, base), xs)
+    ),
+}
+
+pub query :: Cache -> Workspace -> Library.Decl -> Tree.Node -> Text -> Dict.Map(Text, Ty.Type) ->
+    usize -> usize -> usize -> Decision {
+    (Disabled, _, _, _, _, _, _, _, _) => Expand(Disabled, "", ("", 0)),
+    (Cache(old, out, seen, hits, misses, notes, explain), world, d, node, name, types, id, count, bytes) => {
+        (prefix, source, length) := input(world, d, node, name, types);
+        (hash, base) := source;
+        (_, previous, stage) := old;
+        key := concat([stage, prefix, ".", show(id)]);
+        prior := Dict.get(previous, key);
+        (verified, reason) := match (prior) {
+            (None) => (seen, Some("new invocation")),
+            (Some(Entry((s, _), _, _, _, _))) if (s != hash) => (seen, Some("input syntax or type changed")),
+            (Some(Entry(_, _, n, b, _))) if (
+                saturatingAdd(count, n) > 200000 || saturatingAdd(bytes, b) > 25600000
+            ) => (seen, Some("syntax budget changed")),
+            (Some(Entry((_, at), proof, _, _, _))) if (
+                at != base && (at >= 4294967296 || length >= 4294967296 ||
+                    Array.any(fixed(world, at, at + length), proof))
+            ) => (seen, Some("shared source positions changed")),
+            (Some(Entry(_, proof, _, _, _))) => fold(verify(world), (seen, None), proof),
+        };
+        match (prior, reason) {
+            (Some(Entry((s, at), proof, n, b, nodes)), None) => {
+                entry := Entry((s, at), proof, n, b, nodes);
+                result := match (at == base) {
+                    (true) => nodes,
+                    (false) => map(move(at, at + length, base), nodes),
+                };
+                next := Cache(old, Dict.insert(out, key, entry), verified, hits + 1, misses, notes, explain);
+                Reuse(next, count + n, bytes + b, result)
+            },
+            (_, _) => {
+                log := match (explain && size(notes) < 32) {
+                    (true) => notes.append(concat([
+                        "macro @", Names.macroName(name), " in ", Library.key(d), " changed because ",
+                        reason orelse "no compatible entry"
+                    ])),
+                    (false) => notes,
+                };
+                Expand(Cache(old, out, verified, hits, misses + 1, log, explain), key, source)
+            },
+        }
+    },
+}
+
+// A derivation's own structure is already present in full in the input.
+pub dependencies :: Library.Decl -> Tree.Node -> Eval.Trace -> Eval.Trace {
+    (d, Tree.Node(Tree.Union, _, _, _, _), Eval.Reads(uses)) =>
+        Eval.Reads(Dict.remove(uses, Eval.identity(Eval.Structure(Library.key(d))))),
+    (_, _, trace) => trace,
+}
+
+pub remember :: Cache -> Workspace -> Text -> (Text, usize) -> Eval.Trace -> usize -> usize -> Array(Tree.Node) -> Cache {
+    (Cache(old, out, seen, hits, misses, notes, explain), w, key, source, Eval.Reads(uses), n, b, nodes) => {
+        (verified, evidence) := fold(record(w), (seen, Some([])), Dict.values(uses));
+        saved := match (evidence) {
+            (Some(proof)) => Dict.insert(out, key, Entry(source, proof, n, b, nodes)),
+            (None) => out,
+        };
+        Cache(old, saved, verified, hits, misses, notes, explain)
+    },
+    (c, _, _, _, _, _, _, _) => c,
+}
+
+// Changes to the namespace can alter a quote's free names. Changes to
+// instance selection can affect a call without editing its source.
+scope :: Array(u8) -> Library.Decl -> Array(u8) {
+    (out, d) if (Library.origin(d) != Library.User) => out,
+    (out, d) => {
+        n := Library.node(d);
+        header := IrCodec.string(out, Library.key(d));
+        tagged := writeBinary(writeBinary(header, Tree.form(n)), Library.has(Tree.Public, n));
+        match (Tree.form(n)) {
+            (Tree.Import | Tree.Alias | Tree.Protocol | Tree.Instance) =>
+                IrCodec.string(tagged, Text.concat(CheckStore.node([], n))),
+            (Tree.Union) => {
+                members := Items.concat(Tree.variants(n), Names.accessors(n, Tree.variants(n)));
+                writeBinary(writeBinary(tagged, Library.has(Tree.Opaque, n)), map(Tree.value, members))
+            },
+            (_) => tagged,
+        }
+    },
+}
+
+restore :: Text -> Text ->{IO} Option(Image) {
+    (path, key) => {
+        text := CheckStore.read(path, key, 33554432)?;
+        Result.toOption(Binary.decodeWithLimits(1024, 2097152, Text.bytes(text)))
+    },
+}
+
+// Keep only the latest expansion image. Dependency fingerprints, notes
+// and the older generation must not retain earlier project revisions.
+pub retain :: Cache -> Cache {
+    (Disabled) => Disabled,
+    (Cache((key, _, _), out, _, hits, misses, _, _)) =>
+        Cache((key, Dict.empty(), ""), out, Dict.empty(), hits, misses, [], false),
+}
+
+pub counts :: Cache -> (usize, usize) {
+    (Disabled) => (0, 0),
+    (Cache(_, _, _, hits, misses, _, _)) => (hits, misses),
+}
+
+// A resident compiler has already compared every SDK input and path.
+// Check module ownership, source bases, resource names and lexical scope.
+pub resume :: Array(Project.Unit) -> Cache -> Array(Library.Decl) -> Cache {
+    (files, prior, decls) => {
+        layout := fold(CheckStore.unit, [], files);
+        key := digest(fold(scope, layout, decls));
+        previous := match (prior) {
+            (Cache((before, _, _), image, _, _, _, _, _)) if (before == key) => image,
+            (_) => Dict.empty(),
+        };
+        Cache((key, previous, ""), Dict.empty(), Dict.empty(), 0, 0, [], false)
+    },
+}
+
+pub load :: CheckStore.Store -> bool -> Array(Library.Decl) ->{IO} Cache {
+    (CheckStore.Off, _, _) => Disabled,
+    (CheckStore.Slot(_, base, seed, _), explain, decls) => {
+        key := digest(fold(scope, Text.bytes(concat(["syntax-v2", seed])), decls));
+        previous := restore(concat([base, ".macros"]), key) orelse Dict.empty();
+        Cache((key, previous, ""), Dict.empty(), Dict.empty(), 0, 0, [], explain)
+    },
+}
+
+pub publish :: CheckStore.Store -> bool -> Cache ->{IO} () {
+    (CheckStore.Slot(root, base, _, paths), stats, Cache((key, _, _), image, _, hits, misses, notes, explain)) => {
+        match (stats) {
+            (true) => {
+                _ := Console.errorText(concat([
+                    "macro cache invocations=", show(hits + misses), " reusedExpansions=", show(hits),
+                    " executedExpansions=", show(misses), "\n"
+                ]));
+                ()
+            },
+            (false) => (),
+        };
+        match (explain && !isEmpty(notes)) {
+            (true) => CheckStore.explain(notes),
+            (false) => (),
+        };
+        match (misses > 0 && !Dict.isEmpty(image)) {
+            (true) => {
+                data := Binary.encode(image);
+                match (size(data) < 33554368) {
+                    (true) => match (Text.fromBytes(data)) {
+                        (Some(text)) => {
+                            _ := CheckStore.save(root, paths, concat([base, ".macros"]), key, text);
+                            ()
+                        },
+                        (None) => (),
+                    },
+                    (false) => (),
+                }
+            },
+            (false) => (),
+        }
+    },
+    (_, _, _) => (),
+}

@@ -30,7 +30,7 @@ plan :: Text -> Ir.Body -> usize -> Option(Plan) {
         code := TailCalls.code(body);
         tails := fold(suffix(source), Dict.empty(), code);
         calls := filter(inst => TailCalls.target(inst) == Some(key), code);
-        uses := fold(Fusion.block, Dict.empty(), Ir.blocks(body));
+        uses := Fusion.references(body);
         inputs := Array.filterMap(
             match {
                 (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, _, Ir.Ordinary)), args, _)) if (
@@ -40,7 +40,7 @@ plan :: Text -> Ir.Body -> usize -> Option(Plan) {
             },
             calls
         );
-        unique := Array.all(r => Dict.contains(tails, r) && Dict.get(uses, r) == Some(1), inputs);
+        unique := Array.all(r => Dict.contains(tails, r) && Fusion.reads(uses, r) == Some(1), inputs);
         match (
             isEmpty(inputs) == false && unique && size(inputs) == size(calls) && size(inputs) == Dict.size(
                 tails

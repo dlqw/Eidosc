@@ -1,5 +1,6 @@
-"""Capture the Rust seed once. Verification and comparison do not use Cargo."""
+"""Shared SDK inventory helpers and replay of archived bootstrap snapshots."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -13,8 +14,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SUFFIX = ".exe" if os.name == "nt" else ""
 BINARY = "bin/eidosc" + SUFFIX
-BUILD = ["cargo", "build", "--locked", "--release", "--bin", "eidosc",
-         "--message-format=json"]
 FLAGS = ["--standalone", "--no-cache", "--offline"]
 CASES = {
     "readings": ("examples/readings.eidos", "(42, [3, 7], [42, 43, 44])"),
@@ -45,24 +44,6 @@ def inventory(folder):
 def save(path, content):
     path.write_text(json.dumps(content, ensure_ascii=False, sort_keys=True,
                                indent=2) + "\n", encoding="utf-8", newline="\n")
-
-
-def inputs():
-    files = [ROOT / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
-    for folder in ("src", "stdlib", "runtime"):
-        for path in (ROOT / folder).rglob("*"):
-            rel = path.relative_to(ROOT)
-            # The older .NET workspace shares src/ with the Rust compiler.
-            if rel.parts[1].startswith("Eidos") or "target" in rel.parts:
-                continue
-            if path.is_file() and path.suffix in (".rs", ".ll", ".eidos", ".txt", ".h"):
-                files.append(path)
-    for name in ("examples/readings.eidos", "examples/standalone.eidos"):
-        files.append(ROOT / name)
-    for path in (ROOT / "examples/weather").rglob("*"):
-        if path.is_file() and "target" not in path.relative_to(ROOT).parts:
-            files.append(path)
-    return {p.relative_to(ROOT).as_posix(): digest(p) for p in sorted(files)}
 
 
 def tools():
@@ -109,7 +90,7 @@ def exercise(compiler, fixtures, work, target):
         require_equal(name, {"stdout": line + "\n", "stderr": "", "exit": 0}, result)
         observed[name] = result
 
-    error = report(run([compiler, "check", "type-error.eidos", "--no-cache", "--offline"],
+    error = report(run([compiler, "check", "type-error.eidos", "--offline"],
                        work, expected=1))
     # Replace only the known input path. Keep byte positions and caret placement.
     path = work / "type-error.eidos"
@@ -131,52 +112,57 @@ def replay(folder, compiler, target):
     return first
 
 
-def capture(folder):
+def capture(folder, sdk=None):
     if folder.exists():
         raise ValueError(f"refusing to replace {folder}")
-    before = inputs()
-    events = [json.loads(line) for line in run(BUILD, ROOT).stdout.splitlines()]
-    artifact, = [e for e in events if e.get("executable") and e["target"]["name"] == "eidosc"]
-    script, = [e for e in events if e["reason"] == "build-script-executed"
-               and e["package_id"] == artifact["package_id"]]
-    out = Path(script["out_dir"])
-    host = dict(script["env"])["EIDOS_HOST_TARGET"]
-    require_equal("source changed during build", before, inputs())
+    if sdk is None:
+        raise ValueError("capture requires --sdk with a standalone Eidos SDK")
+    manifest = json.loads((sdk / "manifest.json").read_bytes())
+    files = inventory(sdk)
+    del files["manifest.json"]
+    require_equal("SDK integrity", manifest["files"], files)
+    require_equal("SDK format", 1, manifest["format"])
+    host = manifest["host"]
+    if BINARY not in files or f"objects/{host}/standalone/eidos_format.o" not in files:
+        raise ValueError("missing native compiler or runtime")
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".seed-") as temp:
         stage = Path(temp) / "snapshot"
-        (stage / "bin").mkdir(parents=True)
-        shutil.copy2(artifact["executable"], stage / BINARY)
-        image = (stage / BINARY).read_bytes()
-        for index in ("runtime_index.rs", "standalone_index.rs"):
-            lines = (out / index).read_text(encoding="utf-8")
-            objects = re.findall(r'include_bytes!\("([^"]+)"\)', lines)
-            if not objects:
-                raise ValueError(f"missing runtime objects in {index}")
-            for obj in objects:
-                data = (out / obj).read_bytes()
-                if not data or data not in image:
-                    raise ValueError(f"compiler does not embed {obj}")
-                dest = stage / "objects" / obj
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-        for name, sha in before.items():
-            dest = stage / ("fixtures" if name.startswith("examples/") else "source") / name
+        shutil.copytree(sdk, stage)
+        fixtures = stage / "fixtures"
+        for name, (path, _) in CASES.items():
+            if name == "integer":
+                continue
+            source = ROOT / path
+            dest = fixtures / path
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, dest)
-            if digest(dest) != sha:
-                raise ValueError(f"source changed: {name}")
-        (stage / "fixtures/integer.eidos").write_bytes(b"main :: () => 17;\n")
-        (stage / "fixtures/type-error.eidos").write_bytes(INVALID.encode())
-        baseline = replay(stage, stage / BINARY, host)
-        save(stage / "results.json", baseline)
-        save(stage / "manifest.json", {
-            "format": 1, "host": host, "build": BUILD, "flags": FLAGS,
-            "rustc": run([os.environ.get("RUSTC", "rustc"), "-vV"], ROOT).stdout.decode(),
-            "cargo": run(["cargo", "--version"], ROOT).stdout.decode().strip(),
-            "tools": tools(), "files": inventory(stage),
-        })
+            if source.is_dir():
+                shutil.copytree(source, dest, ignore=shutil.ignore_patterns("target"))
+            else:
+                shutil.copyfile(source, dest)
+        (fixtures / "integer.eidos").write_bytes(b"main :: () => 17;\n")
+        (fixtures / "type-error.eidos").write_bytes(INVALID.encode())
+        with sdk_root(stage):
+            save(stage / "results.json", replay(stage, stage / BINARY, host))
+        (stage / "manifest.json").unlink()
+        save(stage / "manifest.json", dict(format=1, host=host, flags=FLAGS,
+                                           tools=tools(), files=inventory(stage)))
         stage.rename(folder)
+
+
+@contextmanager
+def sdk_root(folder):
+    previous = {k: os.environ.get(k) for k in ("EIDOS_SYSROOT", "EIDOS_RUNTIME_ROOT")}
+    try:
+        if (folder / "src/prelude.eidos").is_file():
+            os.environ.update({k: str(folder) for k in previous})
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def verify(folder, compiler=None):
@@ -188,7 +174,8 @@ def verify(folder, compiler=None):
     require_equal("seed integrity", manifest["files"], files)
     require_equal("toolchain", manifest["tools"], tools())
     expected = json.loads((folder / "results.json").read_bytes())
-    observed = replay(folder, compiler or folder / BINARY, manifest["host"])
+    with sdk_root(folder):
+        observed = replay(folder, compiler or folder / BINARY, manifest["host"])
     require_equal("compiler results", expected, observed)
 
 
@@ -197,12 +184,15 @@ def main():
     cli.add_argument("action", choices=["capture", "verify", "compare"])
     cli.add_argument("seed", type=Path)
     cli.add_argument("--compiler", type=Path)
+    cli.add_argument("--sdk", type=Path)
     args = cli.parse_args()
+    if bool(args.sdk) != (args.action == "capture"):
+        cli.error("only capture requires --sdk")
     if bool(args.compiler) != (args.action == "compare"):
         cli.error("only compare requires --compiler")
     folder = args.seed.resolve()
     if args.action == "capture":
-        capture(folder)
+        capture(folder, args.sdk.resolve(strict=True))
     else:
         verify(folder, args.compiler.resolve() if args.compiler else None)
     print(f"{args.action}: {folder} | {len(CASES) + 1} cases x 2 clean builds | "

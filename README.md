@@ -13,18 +13,21 @@
 
 **Write less code to express the rules of your program.** The compiler infers types when the evidence is sufficient and checks that every case is covered. The standard library handles traversal and data conversion. You decide which inputs are valid and how to handle failures.
 
-In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [Eidos 1.7.0 language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
+In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [Eidos 1.10.0 language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
 
 This repository contains the [self-hosted Eidos compiler](compiler), [native runtime](runtime/native), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
 
-Once you have a standalone Eidos compiler, you can [rebuild the runtime and compiler](docs/en/compiler.md#rebuild-with-eidos) with LLVM and LLD. The rebuild needs neither a Rust toolchain nor a C runtime for Eidos.
+[Download the Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. [Activate the SDK](docs/en/compiler.md#use-the-standalone-sdk) to use the interpreter. You can also [rebuild the runtime and compiler](docs/en/compiler.md#rebuild-with-eidos) with LLVM and LLD.
 
-**The [Rust seed compiler](src/main.rs) is deprecated.** It remains available for historical builds and compatibility checks. New language work belongs in [compiler/src](compiler/src). The optional [Rust source backend](compiler/src/rust_driver.eidos) remains available.
+After an edit, run `eidosc check .` again. The [checker](docs/en/compiler.md#measuring-checks-and-memory-use) can reuse a successful check across processes. Add `--cache-stats` to see what it reused. To see where the compiler eliminated a temporary array, run `eidosc build examples/inventory --offline --performance-report`. The [report](docs/en/compiler.md#locate-costs-in-source-code) points to the fold over the input lines.
+
+Use `eidosc test . --changed` to [rerun affected tests](docs/en/compiler.md#rerun-affected-tests). The [compiler service](docs/en/compiler.md#share-a-compiler-process) lets the editor share checked code with tests and builds.
 
 ## Language features
 
 - **[Types and effects](docs/en/language.md#effects-and-encapsulation)** A function’s type tells you which effects it can perform. For example, the compiler rejects a call to `println` inside a pure function.
 - **[Compile-time evaluation](docs/en/macros.md#calling-ordinary-functions)** Use `@eval` to run a pure function at compile time and embed the result in your program.
+- **[Records and validation](docs/en/records.md)** Use `@derive(Binary, Json, Validate)` on a record. Encode a value with `Binary.encode(item)` and check its rules with `validate(item)`.
 - **[Integer types](docs/en/arithmetic.md#choosing-a-width)** Signed and unsigned integers can be 1 to 65,535 bits wide. Use `BigInt` for values that grow at runtime.
 - **[Allocation and SIMD](docs/en/compiler.md#allocation-and-simd)** The compiler checks that `@noalloc` functions avoid heap allocations and that `@requireSimd` functions compile to vector instructions.
 - **[Bare-metal programming](docs/en/compiler.md#bare-metal-programming)** Drivers can access device registers and control interrupts. The [AArch64 example](examples/freestanding/virt/main.eidos) boots in QEMU and writes to the serial port without libc.
@@ -71,4 +74,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.7.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.10.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

@@ -26,66 +26,39 @@ mix :: u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) {
     },
 }
 
-getWord :: Array(u32) -> usize -> u32 {
-    (xs, i) => xs.at(i) orelse 0,
-}
+Chaining :: alias (u32, u32, u32, u32, u32, u32, u32, u32);
+Block :: alias (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
 
-round :: Array(u32) -> Array(u32) -> Array(u32) {
-    (s, m) => {
-        (a, e, i, n) := mix(
-            getWord(s, 0),
-            getWord(s, 4),
-            getWord(s, 8),
-            getWord(s, 12),
-            getWord(m, 0),
-            getWord(m, 1)
-        );
-        (b, f, j, o) := mix(
-            getWord(s, 1),
-            getWord(s, 5),
-            getWord(s, 9),
-            getWord(s, 13),
-            getWord(m, 2),
-            getWord(m, 3)
-        );
-        (c, g, k, p) := mix(
-            getWord(s, 2),
-            getWord(s, 6),
-            getWord(s, 10),
-            getWord(s, 14),
-            getWord(m, 4),
-            getWord(m, 5)
-        );
-        (d, h, l, q) := mix(
-            getWord(s, 3),
-            getWord(s, 7),
-            getWord(s, 11),
-            getWord(s, 15),
-            getWord(m, 6),
-            getWord(m, 7)
-        );
-        (a0, b1, c2, d3) := mix(a, f, k, q, getWord(m, 8), getWord(m, 9));
-        (a1, b2, c3, d0) := mix(b, g, l, n, getWord(m, 10), getWord(m, 11));
-        (a2, b3, c0, d1) := mix(c, h, i, o, getWord(m, 12), getWord(m, 13));
-        (a3, b0, c1, d2) := mix(d, e, j, p, getWord(m, 14), getWord(m, 15));
-        [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3]
-    },
-}
-
+// Keep the fixed-size state and message in registers through all seven
+// rounds. Array maps here used to allocate for every 64-byte block.
 @tailrec
-rounds :: Array(u32) -> Array(u32) -> usize -> Array(u32) {
-    (s, m, 1) => {
-        xs := round(s, m);
-        map(i => Int.bitXor(getWord(xs, i), getWord(xs, i + 8)), [0, 1, 2, 3, 4, 5, 6, 7])
-    },
-    (s, m, n) => {
-        shuffled := map(getWord(m), [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]);
-        rounds(round(s, m), shuffled, n - 1)
+rounds :: Block -> Block -> usize -> Chaining {
+    ((s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15),
+     (m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15), remaining) => {
+        (a, e, i, n) := mix(s0, s4, s8, s12, m0, m1);
+        (b, f, j, o) := mix(s1, s5, s9, s13, m2, m3);
+        (c, g, k, p) := mix(s2, s6, s10, s14, m4, m5);
+        (d, h, l, q) := mix(s3, s7, s11, s15, m6, m7);
+        (a0, b1, c2, d3) := mix(a, f, k, q, m8, m9);
+        (a1, b2, c3, d0) := mix(b, g, l, n, m10, m11);
+        (a2, b3, c0, d1) := mix(c, h, i, o, m12, m13);
+        (a3, b0, c1, d2) := mix(d, e, j, p, m14, m15);
+        match (remaining) {
+            (1) => (
+                Int.bitXor(a0, c0), Int.bitXor(a1, c1), Int.bitXor(a2, c2), Int.bitXor(a3, c3),
+                Int.bitXor(b0, d0), Int.bitXor(b1, d1), Int.bitXor(b2, d2), Int.bitXor(b3, d3)
+            ),
+            (_) => rounds(
+                (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3),
+                (m2, m6, m3, m10, m7, m0, m4, m13, m1, m11, m12, m5, m9, m14, m15, m8),
+                remaining - 1
+            ),
+        }
     },
 }
 
-iv :: () -> Array(u32) {
-    () => [
+iv :: () -> Chaining {
+    () => (
         1779033703,
         3144134277,
         1013904242,
@@ -94,22 +67,16 @@ iv :: () -> Array(u32) {
         2600822924,
         528734635,
         1541459225
-    ],
+    ),
 }
 
-compress :: Array(u32) -> Array(u32) -> usize -> usize -> u32 -> Array(u32) {
-    (cv, block, counter, size, flags) => {
-        tail := [
-            1779033703,
-            3144134277,
-            1013904242,
-            2773480762,
-            Int.wrapCast(counter),
-            Int.wrapCast(Int.shiftRight(counter, 32)),
-            Int.wrapCast(size),
-            flags
-        ];
-        rounds(Items.concat(cv, tail), block, 7)
+compress :: Chaining -> Block -> usize -> usize -> u32 -> Chaining {
+    ((a, b, c, d, e, f, g, h), block, counter, size, flags) => {
+        state := (
+            a, b, c, d, e, f, g, h, 1779033703, 3144134277, 1013904242, 2773480762,
+            Int.wrapCast(counter), Int.wrapCast(Int.shiftRight(counter, 32)), Int.wrapCast(size), flags
+        );
+        rounds(state, block, 7)
     },
 }
 
@@ -128,9 +95,14 @@ load :: Array(u8) -> usize -> usize -> u32 {
 }
 
 @tailrec
-chunk :: Array(u8) -> usize -> usize -> Array(u32) -> u32 -> Array(u32) {
+chunk :: Array(u8) -> usize -> usize -> Chaining -> u32 -> Chaining {
     (xs, pos, size, cv, root) => {
-        block := map(load(xs, pos), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        block := (
+            load(xs, pos, 0), load(xs, pos, 1), load(xs, pos, 2), load(xs, pos, 3),
+            load(xs, pos, 4), load(xs, pos, 5), load(xs, pos, 6), load(xs, pos, 7),
+            load(xs, pos, 8), load(xs, pos, 9), load(xs, pos, 10), load(xs, pos, 11),
+            load(xs, pos, 12), load(xs, pos, 13), load(xs, pos, 14), load(xs, pos, 15)
+        );
         first := match {
             (0) => 1,
             (_) => 0,
@@ -154,18 +126,21 @@ split :: usize -> usize -> usize {
     (_, n) => n,
 }
 
-subtree :: Array(u8) -> usize -> usize -> u32 -> Array(u32) {
+subtree :: Array(u8) -> usize -> usize -> u32 -> Chaining {
     (xs, pos, size, root) if (size <= 1024) => chunk(xs, pos, size, iv(), root),
     (xs, pos, size, root) => {
         n := split(size, 1024);
-        left := subtree(xs, pos, n, 0);
-        right := subtree(xs, pos + n, size - n, 0);
-        compress(iv(), Items.concat(left, right), 0, 64, 4 + root)
+        (a, b, c, d, e, f, g, h) := subtree(xs, pos, n, 0);
+        (i, j, k, l, m, o, p, q) := subtree(xs, pos + n, size - n, 0);
+        compress(iv(), (a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q), 0, 64, 4 + root)
     },
 }
 
 pub hash :: Array(u8) -> Array(u8) {
-    (xs) => Array.flatMap(Int.toBytesLE, subtree(xs, 0, Array.size(xs), 8)),
+    (xs) => {
+        (a, b, c, d, e, f, g, h) := subtree(xs, 0, Array.size(xs), 8);
+        Array.flatMap(Int.toBytesLE, [a, b, c, d, e, f, g, h])
+    },
 }
 
 pub hex :: Array(u8) -> Text {

@@ -2,7 +2,25 @@ use Ir.signature;
 
 // No value is read through an unchecked address. Verified register
 // numbers address the current activation only, never another frame.
-pub Slots :: union { Slots(Dict.Map(usize, Value.Data)) }
+// Small bodies use a lazily grown register array. For a large body
+// the live range can be tiny relative to its largest register number.
+// Keep only live bindings for those frames.
+pub Slots :: union {
+    Dense(Array(Option(Value.Data))),
+    Sparse(Dict.Map(usize, Value.Data))
+}
+
+empty :: Ir.Body -> Slots {
+    (b) if (size(Ir.types(b)) <= 128) => Dense([]),
+    (_) => Sparse(Dict.empty()),
+}
+
+@tailrec
+assign :: Array(Option(Value.Data)) -> usize -> Value.Data -> Slots {
+    (xs, i, v) if (i < size(xs)) => Dense(Array.replace(xs, i, Some(v)) orelse []),
+    (xs, i, v) if (i == size(xs)) => Dense(xs.append(Some(v))),
+    (xs, i, v) => assign(xs.append(None), i, v),
+}
 
 pub Code :: union { Code(Text, Ir.Body, Dict.Map(usize, Ty.Type)) }
 
@@ -26,7 +44,8 @@ pub ty :: Code -> usize -> Ty.Type {
 }
 
 pub put :: Slots -> usize -> Value.Data -> Slots {
-    (Slots(m), i, v) => Slots(Dict.insert(m, i, v)),
+    (Dense(xs), i, v) => assign(xs, i, v),
+    (Sparse(m), i, v) => Sparse(Dict.insert(m, i, v)),
 }
 
 pub write :: Cursor -> usize -> bool -> Value.Data -> Cursor {
@@ -34,14 +53,24 @@ pub write :: Cursor -> usize -> bool -> Value.Data -> Cursor {
     (Cursor(c, id, idx, s), r, false, v) => Cursor(c, id, idx, put(s, r, v)),
 }
 
+clear :: Slots -> usize -> Slots {
+    (Dense(xs), i) if (i < size(xs)) => Dense(Array.replace(xs, i, None) orelse []),
+    (Dense(xs), _) => Dense(xs),
+    (Sparse(m), i) => Sparse(Dict.remove(m, i)),
+}
+
+get :: Slots -> usize -> Option(Value.Data) {
+    (Dense(xs), i) => xs.at(i) orelse None,
+    (Sparse(m), i) => Dict.get(m, i),
+}
+
 pub read :: Eval.Site -> Slots -> Ir.Operand -> Result(Eval.Error, (Slots, Value.Data)) {
-    (site, Slots(m), operand) => {
-        r := Ir.reg(operand);
-        v := Option.toResult(Eval.fail(site, "E610", "empty register"), Dict.get(m, r))?;
-        match {
-            (Ir.Take(_)) => Ok((Slots(Dict.remove(m, r)), v)),
-            (Ir.Dup(_)) => Ok((Slots(m), v)),
-        }(operand)
+    (site, slots, operand) => match (get(slots, Ir.reg(operand))) {
+        (None) => Err(Eval.fail(site, "E610", "empty register")),
+        (Some(v)) => match (operand) {
+            (Ir.Take(i)) => Ok((clear(slots, i), v)),
+            (Ir.Dup(_)) => Ok((slots, v)),
+        },
     },
 }
 
@@ -49,6 +78,16 @@ pub take :: Eval.Site -> Slots -> Array(Ir.Operand) -> Result(
     Eval.Error,
     (Slots, Array(Value.Data))
 ) {
+    (_, s, []) => Ok((s, [])),
+    (site, s, [a]) => {
+        (next, x) := read(site, s, a)?;
+        Ok((next, [x]))
+    },
+    (site, s, [a, b]) => {
+        (next, x) := read(site, s, a)?;
+        (last, y) := read(site, next, b)?;
+        Ok((last, [x, y]))
+    },
     (site, s, args) => Array.tryFold(
         match {
             ((prev, xs), v) => {
@@ -62,22 +101,35 @@ pub take :: Eval.Site -> Slots -> Array(Ir.Operand) -> Result(
 }
 
 release :: Slots -> Array(usize) -> Slots {
-    (Slots(m), ids) => Slots(fold(Dict.remove, m, ids)),
+    (s, []) => s,
+    (s, ids) => fold(clear, s, ids),
+}
+
+@tailrec
+bind :: Slots -> Array(usize) -> Array(Value.Data) -> usize -> Slots {
+    (s, params, values, i) => match (params.at(i), values.at(i)) {
+        (Some(r), Some(v)) => bind(put(s, r, v), params, values, i + 1),
+        (_, _) => s,
+    },
 }
 
 enter :: Code -> usize -> Slots -> Array(Value.Data) -> Cursor {
     (c, id, s, values) => match {
         (Ir.Block(params, drops, _, _)) => {
-            assigned := fold(
-                match {
-                    (prev, (r, x)) => put(prev, r, x),
-                },
-                s,
-                Array.zip(params, values)
-            );
+            assigned := bind(s, params, values, 0);
             Cursor(c, id, 0, release(assigned, drops))
         },
     }(Ir.block(body(c), id)),
+}
+
+// Self tail calls enter a fresh activation. Recycle storage only if
+// every value from the old activation was moved or dropped.
+pub restart :: Code -> Slots -> Array(Value.Data) -> Cursor {
+    (code, Dense(xs), args) if (Array.all(match {
+        (None) => true,
+        (_) => false,
+    }, xs)) => enter(code, 0, Dense(xs), args),
+    (code, _, args) => enter(code, 0, empty(body(code)), args),
 }
 
 pub jump :: Eval.Site -> Code -> Slots -> Ir.Edge -> Result(Eval.Error, Cursor) {
@@ -99,7 +151,7 @@ pub start :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Array(
                 Bindings.matchBody(b, sig, types)
             ),
         }(signature(b) == sig && isEmpty(types))?;
-        Ok(enter(Code(key, b, env), 0, Slots(Dict.empty()), args))
+        Ok(enter(Code(key, b, env), 0, empty(b), args))
     },
 }
 

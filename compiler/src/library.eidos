@@ -54,6 +54,11 @@ collect :: Origin -> Project.Unit -> Text -> Array(Decl) -> Tree.Node -> Array(D
     (kind, unit, prefix, items, node) => {
         decl := Decl(kind, unit, prefix, node);
         match {
+            // A new built-in macro must not reserve an ordinary function
+            // or constructor name in existing source files.
+            (Tree.Macro) if (kind == Meta && prefix == "") => items.append(
+                Decl(kind, unit, "#standard", node)
+            ),
             (Tree.Module) => fold(
                 collect(kind, unit, key(decl)),
                 items.append(decl),
@@ -85,6 +90,8 @@ pub fromTree :: Origin -> Array(Decl) -> Project.Unit -> Tree.Node -> Array(Decl
         fold(collect(kind, unit, name), start, Tree.parts(file))
     },
 }
+
+preludes :: () => ["collections", "binary", "validation"];
 
 paths :: () => [
     "array",
@@ -137,6 +144,8 @@ privateBuiltin :: Text -> bool {
             "Directory.readNames",
             "Process.invoke",
             "Process.invokeOutput",
+            "Process.invokeTool",
+            "Process.invokeCapture",
             "TimeZone.resolve",
             "TimeZone.namedOffset",
             "Locale.resolve",
@@ -300,24 +309,33 @@ table :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) -> Location.Root ->
 
 // Compare the complete bytes of each source, including empty files.
 // Synthetic declarations never stand in for filesystem inputs.
-pub inputs :: () ->{IO} Result(Driver.Failure, Array((Text, Text))) {
+pub files :: () ->{IO} Result(Driver.Failure, Array(Text)) {
     () => {
         cwd := mapError(Driver.Failure(1), Location.current())?;
         configured := mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
         path := mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
         root := match (cwd) { (Location.Root(style, _)) => Location.Root(style, path) };
-        names := Items.concat(paths(), ["collections", "reflection", "derive", "syntax", "callback", "graph"]);
+        names := Items.concat(Items.concat(preludes(), paths()), ["reflection", "derive", "syntax", "callback", "graph"]);
         files := Items.concat(["src/builtins.txt", "src/prelude.eidos"], map(
             s => Text.concat(["stdlib/", s, ".eidos"]),
             names
         ));
-        Array.tryMap(
-            fn(file) {
-                full := mapError(Driver.Failure(1), Location.join(root, file))?;
-                Ok((full, mapError(Driver.Failure(1), Location.read(full))?))
-            },
-            files
-        )
+        Array.tryMap(file => mapError(Driver.Failure(1), Location.join(root, file)), files)
+    },
+}
+
+pub inputs :: () ->{IO} Result(Driver.Failure, Array((Text, Text))) {
+    () => Array.tryMap(
+        path => Ok((path, mapError(Driver.Failure(1), Location.read(path))?)),
+        files()?
+    ),
+}
+
+
+pub snapshot :: Array((Text, Text)) -> Text ->{IO} Result(Driver.Failure, Source.Buffer) {
+    (sources, path) => match (Array.find(match { ((file, _)) => file == path }, sources)) {
+        (Some((_, text))) => Ok(Source.fromText(path, text)),
+        (None) => Err(Driver.Failure(1, Text.concat(["missing SDK source ", path]))),
     },
 }
 
@@ -337,7 +355,11 @@ pub loadWith :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) ->{IO} Resul
             (Location.Root(style, _)) => Location.Root(style, path),
         }(cwd);
         core := loadFile(read, root, Prelude, [], "src/prelude.eidos")?;
-        prelude := loadFile(read, root, Prelude, core, "stdlib/collections.eidos")?;
+        prelude := Array.tryFold(
+            loadFile(read, root, Prelude),
+            core,
+            map(s => Text.concat(["stdlib/", s, ".eidos"]), preludes())
+        )?;
         library := Array.tryFold(
             loadFile(read, root, Standard),
             prelude,

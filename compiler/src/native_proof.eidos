@@ -1,0 +1,632 @@
+// Preserve the plan only when its discovery order, representation and
+// ownership summaries are reproducible. Never deserialize executable IR
+// here. Rebuild changed specializations from this build's verified module.
+use IrCodec.{number, string, array, readArray, readNumber, readString, ty, readTy};
+use Text.concat;
+
+Record :: union {
+    Record(Text, NativePlan.Instance, SharedCode.Profile, Array(Text), Array(usize), bool, Text)
+}
+
+Image :: union { Image(Text, Text, Array((Text, Text)), Array(Record)) }
+
+pub Update :: opaque union { Skip, Save(Text, usize, Image) }
+
+pub stats :: Update -> Text {
+    (Skip) => "",
+    (Save(_, hits, Image(_, _, _, items))) => concat([
+        " plannedInstances=", show(size(items)), " reusedInstances=", show(hits)
+    ]),
+}
+
+record :: Array(u8) -> Record -> Array(u8) {
+    (out, Record(symbol, NativePlan.Instance(name, sig, env), SharedCode.Profile(wide, tails), calls, args, shared, digest)) => {
+        head := array(ty, ty(string(string(out, symbol), name), sig), env);
+        profile := array(string, number(head, match (wide) { (true) => 1, (false) => 0 }), tails);
+        uses := array(number, array(string, profile, calls), args);
+        string(uses.append(match (shared) { (true) => 1, (false) => 0 }), digest)
+    },
+}
+
+readRecord :: IrCodec.Input -> Option((IrCodec.Input, Record)) {
+    (input) => {
+        (a, symbol) := readString(input)?;
+        (b, name) := readString(a)?;
+        (c, sig) := readTy(b)?;
+        (d, env) := readArray(readTy, c)?;
+        (raw, wide) := readNumber(d)?;
+        (e, tails) := readArray(readString, raw)?;
+        (f, calls) := readArray(readString, e)?;
+        (g, args) := readArray(readNumber, f)?;
+        (h, shared) := readNumber(g)?;
+        (i, digest) := readString(h)?;
+        match (wide < 2 && shared < 2) {
+            (true) => Some((i, Record(symbol, NativePlan.Instance(name, sig, env),
+                SharedCode.Profile(wide == 1, tails), calls, args, shared == 1, digest))),
+            (false) => None,
+        }
+    },
+}
+
+encode :: Image -> Text {
+    (Image(key, shape, inputs, entries)) => {
+        raw := array(IrCodec.section, string(string(number([], 2), key), shape), inputs);
+        Text.fromBytes(array(record, raw, entries)) orelse ""
+    },
+}
+
+decode :: Text -> Option(Image) {
+    (data) => {
+        (header, version) := readNumber(IrCodec.start(data))?;
+        mode := match (version) { (2) => Some(header), (_) => None }?;
+        (a, key) := readString(mode)?;
+        (b, shape) := readString(a)?;
+        (c, inputs) := readArray(IrCodec.readSection, b)?;
+        (d, entries) := readArray(readRecord, c)?;
+        match (IrCodec.done(d) && !isEmpty(entries)) {
+            (true) => Some(Image(key, shape, inputs, entries)),
+            (false) => None,
+        }
+    },
+}
+
+pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
+    (BuildStore.Slot(root, path, _, inputs, _), output, Save(scope, hits, image)) => {
+        _ := CheckStore.save(root, inputs.append(output), concat([path, ".llvm.plan"]), scope, encode(image));
+        ()
+    },
+    (_, _, _) => (),
+}
+
+identity :: Record -> (Text, Text) {
+    (Record(symbol, _, _, _, _, _, digest)) => (symbol, digest),
+}
+
+pub hash :: Ir.Body -> Text {
+    (b) => Digest.hex(Digest.hash(IrCodec.behavior([], b))),
+}
+
+// The signed plan preserves the exact signature stream. An ordinary
+// edit compares the bytes directly. Only when a local function appears
+// or disappears do we decode and compare the common declarations.
+shape :: Dict.Map(Text, Ir.Body) -> Text {
+    (bodies) => Text.fromBytes(Dict.foldLeft(
+        NativeMemo.signature, number([], Dict.size(bodies)), bodies
+    )) orelse "",
+}
+
+declaration :: IrCodec.Input -> Option((IrCodec.Input, (Text, (usize, Ty.Type)))) {
+    (input) => {
+        (a, name) := readString(input)?;
+        (b, arity) := readNumber(a)?;
+        (c, sig) := readTy(b)?;
+        Some((c, (name, (arity, sig))))
+    },
+}
+
+declarations :: Text -> Option(Dict.Map(Text, (usize, Ty.Type))) {
+    (data) => {
+        (end, rows) := readArray(declaration, IrCodec.start(data))?;
+        table := fold(match {
+            (m, (key, value)) => Dict.insert(m, key, value),
+        }, Dict.empty(), rows);
+        match (IrCodec.done(end) && size(table) == size(rows)) {
+            (true) => Some(table),
+            (false) => None,
+        }
+    },
+}
+
+// Inference allocates fresh variable numbers. Preserve their relative
+// order, their repeated uses, and every constructor of the signature.
+equivalent :: (usize, Ty.Type) -> (usize, Ty.Type) -> bool {
+    (old, current) if (old == current) => true,
+    ((a, left), (b, right)) if (a == b) => {
+        before := Ty.variables(left);
+        after := Ty.variables(right);
+        rename := fold(match {
+            (out, (i, j)) => Dict.insert(out, i, Ty.Var(j)),
+        }, Dict.empty(), Array.zip(before, after));
+        size(before) == size(after) && Ty.rename(rename, left) == right
+    },
+    (_, _) => false,
+}
+
+compatible :: Dict.Map(Text, (usize, Ty.Type)) -> (Text, (usize, Ty.Type)) -> bool {
+    (other, (key, sig)) => match (Dict.get(other, key)) {
+        (None) => Text.contains("$lambda", key),
+        (Some(old)) => equivalent(old, sig),
+    },
+}
+
+sameInterface :: Text -> Text -> bool {
+    ("", _) => false,
+    (_, "") => false,
+    (a, b) if (a == b) => true,
+    (a, b) => match (declarations(a), declarations(b)) {
+        (Some(left), Some(right)) =>
+            Array.all(compatible(left), Dict.entries(right)) && Array.all(compatible(right), Dict.entries(left)),
+        (_, _) => false,
+    },
+}
+
+// A non-public user function can change independently. The store
+// already binds visibility, export attributes and foreign declarations.
+// Keep protocol methods and library replacements on the full path.
+local :: Catalog.World -> Text -> bool {
+    (_, key) if (Text.startsWith("#", key)) => false,
+    (w, key) => match (Catalog.get(w, key)) {
+        (None) => true,
+        (Some(Catalog.Symbol(d, n, _))) =>
+            Library.origin(d) == Library.User && Tree.form(n) == Tree.Function &&
+            !Library.has(Tree.Public, n) && !Library.has(Tree.Attribute, n),
+    },
+}
+
+different :: Dict.Map(Text, (usize, Ty.Type)) -> (Text, (usize, Ty.Type)) -> Option(Text) {
+    (m, (key, sig)) => match (compatible(m, (key, sig))) {
+        (true) => None,
+        (false) => Some(key),
+    },
+}
+
+privateChanges :: Catalog.World -> Text -> Text -> Option(Set.Set(Text)) {
+    (_, "", _) => None,
+    (_, _, "") => None,
+    (_, a, b) if (a == b) => Some(Set.empty()),
+    (w, a, b) => {
+        before := declarations(a)?;
+        after := declarations(b)?;
+        keys := Items.concat(Array.filterMap(different(before), Dict.entries(after)),
+            Array.filterMap(different(after), Dict.entries(before)));
+        match (Array.all(local(w), keys)) {
+            (true) => Some(Items.set(keys)),
+            (false) => None,
+        }
+    },
+}
+
+// The caller may retain its original type and IR even when a callee
+// changes arity. Revisit every old concrete edge to a changed declaration,
+// including partial applications and dictionary methods. New edges come
+// from walking the freshly specialized bodies.
+callersOf :: Set.Set(Text) -> Array(Record) -> Array(Text) {
+    (edits, _) if (Set.isEmpty(edits)) => [],
+    (edits, records) => {
+        symbols := Items.set(Array.filterMap(match {
+            (Record(name, NativePlan.Instance(k, _, _), _, _, _, _, _)) if (Set.contains(edits, k)) => Some(name),
+            (_) => None,
+        }, records));
+        callers := Array.filterMap(match {
+            (Record(_, NativePlan.Instance(k, _, _), _, uses, _, _, _)) if (Array.any(Set.contains(symbols), uses)) =>
+                Some(k),
+            (_) => None,
+        }, records);
+        Items.concat(Set.toArray(edits), callers)
+    },
+}
+
+raw :: Dict.Map(Text, Ir.Body) -> Array((Text, Text)) {
+    (bodies) => map(match { ((key, b)) => (key, hash(b)) }, Dict.entries(bodies)),
+}
+
+captureOne :: NativePlan.Plan -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Set.Set(usize)) -> Set.Set(Text) ->
+    Dict.Map(Text, Text) -> (Text, NativeLoans.Info) -> Result((), Record) {
+    (plan, original, known, shared, digests, (name, NativeLoans.Info(NativePlan.Definition(_, inst, b), sites, order, mode))) => {
+        info := NativeLoans.Info(NativePlan.Definition(name, inst, b), sites, order, mode);
+        body := Option.toResult((), Dict.get(original, name))?;
+        args := Set.toArray(Dict.get(known, name) orelse Set.empty());
+        digest := Option.toResult((), Dict.get(digests, name))?;
+        uses := NativeGraph.links(plan, body)?;
+        profile := SharedCode.profile(info);
+        Ok(Record(name, inst, profile, uses, args, Set.contains(shared, name), digest))
+    },
+}
+
+pub capture :: NativeMemo.Store -> NativeMemo.Plan -> Ir.Module -> NativePlan.Plan ->
+    NativeLoans.Table -> Set.Set(Text) -> Update {
+    (NativeMemo.Store(_, scope, _, _), NativeMemo.Plan(_, key, rows), m,
+        NativePlan.Plan(program, symbols, defs, adapters, true), NativeLoans.Table(entries, known), shared) if (
+            size(rows) >= 256 && size(symbols) == size(defs) && size(entries) == size(defs) &&
+            isEmpty(Adapters.entries(adapters)) && size(Ir.bodies(program)) == size(Ir.bodies(m))
+    ) => {
+        original := fold(match {
+            (table, NativePlan.Definition(name, _, b)) => Dict.insert(table, name, b),
+        }, Dict.empty(), defs);
+        digests := fold(match { (table, (k, v)) => Dict.insert(table, k, v) }, Dict.empty(), rows);
+        plan := NativePlan.Plan(program, symbols, defs, adapters, true);
+        match (Array.tryMap(captureOne(plan, original, known, shared, digests), Dict.entries(entries))) {
+            (Ok(items)) => Save(scope, 0, Image(key, shape(Ir.bodies(m)), raw(Ir.bodies(m)), items)),
+            (_) => Skip,
+        }
+    },
+    (_, _, _, _, _, _) => Skip,
+}
+
+// Specialization can inspect nested bodies. A changed closure invalidates
+// its parent, including a nested closure introduced by an earlier pass.
+child :: Ir.Instruction -> Option(Text) {
+    (Ir.Instruction(_, _, Ir.Closure(name), _, _)) => Some(name),
+    (Ir.Instruction(_, _, Ir.Invoke(name, _), _, _)) => Some(name),
+    (_) => None,
+}
+
+affected :: Dict.Map(Text, Ir.Body) -> Array((Text, Text)) -> Array((Text, Text)) -> Dict.Map(Text, bool) {
+    (bodies, previous, current) => {
+        edits := Array.filterMap(match {
+            (((name, before), (key, after))) if (name != key || before != after) => Some(key),
+            (_) => None,
+        }, Array.zip(previous, current));
+        links := Dict.mapValues(fn(_, b) { Array.filterMap(child, TailCalls.code(b)) }, bodies);
+        Components.dependents(links, edits)
+    },
+}
+
+Tables :: union {
+    Tables(Dict.Map(Text, Text), Dict.Map(Text, Array(Text)), Dict.Map(Text, Set.Set(usize)), Set.Set(Text))
+}
+
+tables :: Tables -> Record -> Tables {
+    (Tables(names, graph, known, shared), Record(symbol, inst, _, calls, args, useWorker, _)) => {
+        chosen := match (useWorker) {
+            (true) => Set.insert(shared, symbol),
+            (false) => shared,
+        };
+        Tables(Dict.insert(names, NativePlan.id(inst), symbol), Dict.insert(graph, symbol, calls),
+            Dict.insert(known, symbol, Items.set(args)), chosen)
+    },
+}
+
+active :: Dict.Map(Text, bool) -> Record -> bool {
+    (changed, Record(_, NativePlan.Instance(key, _, _), _, _, _, _, _)) => Dict.contains(changed, key),
+}
+
+rebuild :: Ir.Module -> Record -> Result((), NativePlan.Definition) {
+    (m, Record(symbol, inst, _, _, _, _, _)) => NativeGraph.rebuild(m, symbol, inst),
+}
+
+// The old solution must still be a fixed point. It also has to be the
+// least one. Remove the summaries of every possibly affected caller and
+// require the same result at that lower bound. A self-sustaining cycle
+// that lost its only consuming edge cannot pass this second check.
+valid :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(Text, Set.Set(usize)) -> (Text, NativeLoans.Info) -> bool {
+    (known, lower, (name, info)) => {
+        expected := Dict.get(known, name) orelse Set.empty();
+        NativeLoans.summary(known, info) == expected && (Dict.get(lower, name) orelse Set.empty()) == expected
+    },
+}
+
+replace :: NativePlan.Plan -> Dict.Map(Text, NativeLoans.Info) -> Dict.Map(Text, Ir.Body) -> Record -> Result((), Record) {
+    (plan, changed, bodies, Record(symbol, inst, before, calls, args, shared, digest)) => match (Dict.get(changed, symbol)) {
+        (None) => Ok(Record(symbol, inst, before, calls, args, shared, digest)),
+        (Some(info)) => {
+            original := Option.toResult((), Dict.get(bodies, symbol))?;
+            uses := NativeGraph.links(plan, original)?;
+            match (uses == calls && SharedCode.profile(info) == before, info) {
+                (true, NativeLoans.Info(NativePlan.Definition(_, _, b), sites, _, _)) =>
+                    Ok(Record(symbol, inst, before, calls, args, shared, hash(b))),
+                (_, _) => Err(()),
+            }
+        },
+    },
+}
+
+pub Prepared :: union {
+    Prepared(NativePlan.Plan, Storage.Context, NativeLoans.Table, Set.Set(Text), NativeMemo.Plan, Update,
+        Option((Text, NativePlan.Order, Set.Set(Text))))
+}
+
+restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Prepared) {
+    (path, scope, m, reuse, Image(key, stamp, inputs, records)) if (
+        stamp != "" && size(inputs) == size(Ir.bodies(m)) && shape(Ir.bodies(m)) == stamp
+    ) => {
+        current := raw(Ir.bodies(m));
+        changed := affected(Ir.bodies(m), inputs, current);
+        work := filter(active(changed), records);
+        definitions := Result.toOption(Array.tryMap(rebuild(m), work))?;
+        start := Tables(Dict.empty(), Dict.empty(), Dict.empty(), Set.empty());
+        (symbols, graph, known, shared) := match (fold(tables, start, records)) {
+            (Tables(names, calls, all, chosen)) => (names, calls, all, chosen),
+        };
+        plan := NativePlan.Plan(m, symbols, definitions, Adapters.empty(), true);
+        storage := Storage.cold(Layout.prepare(Ir.world(m)), Adapters.empty());
+        entries := Result.toOption(Array.tryFold(
+            NativeLoans.index(reuse, storage, plan), Dict.empty(), definitions
+        ))?;
+        callers := Components.dependents(graph, Dict.keys(entries));
+        floor := Dict.filter(fn(k, _) { !Dict.contains(callers, k) }, known);
+        // Changed functions may still justify each other's summaries.
+        // Propagate from the lower bound, never from their old answers.
+        lower := match (NativeLoans.propagate(entries, floor)) {
+            (NativeLoans.Table(_, result)) => result,
+        };
+        match (size(symbols) == size(records) && Array.all(valid(known, lower), Dict.entries(entries))) {
+            (true) => {
+                originals := fold(match {
+                    (map, NativePlan.Definition(name, _, b)) => Dict.insert(map, name, b),
+                }, Dict.empty(), definitions);
+                updated := Result.toOption(Array.tryMap(replace(plan, entries, originals), records))?;
+                memo := NativeMemo.Plan(path, key, map(identity, updated));
+                update := Save(scope, size(records) - size(work), Image(key, stamp, current, updated));
+                Some(Prepared(plan, storage, NativeLoans.Table(entries, known), shared, memo, update, None))
+            },
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _) => None,
+}
+
+// Read a previous plan alongside independent work. Only paths and keys
+// cross the task boundary. A resident hint belongs to the last successful
+// build, so validate the current store before consuming the result.
+pub Hint :: opaque union { Hint(NativeMemo.Paths, Text) }
+pub Input :: opaque union { Later, Missing, Loaded(NativeMemo.Paths, Text, Image, Option(NativeMemo.Snapshot)) }
+
+load :: NativeMemo.Paths -> Text ->{IO} Input {
+    (path, scope) => {
+        content := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864);
+        match (Option.andThen(decode, content)) {
+            (Some(Image(key, stamp, rows, records))) => Loaded(
+                path, scope, Image(key, stamp, rows, records), NativeMemo.load(path.image, key)
+            ),
+            (None) => Missing,
+        }
+    },
+}
+
+pub hint :: NativeMemo.Store -> Option(Hint) {
+    (NativeMemo.Store(path, scope, true, _)) => Some(Hint(path, scope)),
+    (_) => None,
+}
+
+pub later :: () -> Input { () => Later }
+
+pub alongside :: Option(u64) -> NativeMemo.Store -> Input -> (() ->{IO} a) ->{IO} (a, Input) {
+    (_, NativeMemo.Store(path, scope, true, _), Loaded(from, key, image, memo), lower)
+        if (path == from && scope == key) => (lower(), Loaded(from, key, image, memo)),
+    (start, store, _, lower) => prefetch(start, hint(store), lower),
+}
+
+pub prefetch :: Option(u64) -> Option(Hint) -> (() ->{IO} a) ->{IO} (a, Input) {
+    (start, Some(Hint(path, scope)), lower) => {
+        match (File.metadata(concat([path.plan, ".plan"]))) {
+            (Ok(File.Metadata(n, _, true, _, false))) if (n >= 131072 && n <= 67108864) => {
+                attempt := Async.withTask(
+                    fn(_) {
+                        loading := BuildTime.start(Option.isSome(start));
+                        result := load(path, scope);
+                        _ := BuildTime.phase(loading, "nativeRead");
+                        result
+                    },
+                    fn(task) {
+                        result := lower();
+                        wait := BuildTime.start(Option.isSome(start));
+                        cached := Result.unwrapOr(Later, Async.await(task, Async.Forever));
+                        _ := BuildTime.phase(wait, "nativeReadWait");
+                        (result, cached)
+                    }
+                );
+                match (attempt) {
+                    (Ok(pair)) => pair,
+                    (Err(_)) => (lower(), Later),
+                }
+            },
+            (_) => (lower(), Later),
+        }
+    },
+    (_, _, lower) => (lower(), Later),
+}
+
+// An edit may introduce or remove instances even though every exported
+// signature stays fixed. Reproduce the original traversal with current
+// roots, follow checked outgoing edges, and specialize only new or
+// invalidated nodes. This path has the same cache key as a full plan.
+editSet :: Dict.Map(Text, Ir.Body) -> Array((Text, Text)) -> Array((Text, Text)) -> Array(Text) -> Dict.Map(Text, bool) {
+    (bodies, previous, current, extra) => {
+        old := fold(match { (out, (k, h)) => Dict.insert(out, k, h) }, Dict.empty(), previous);
+        edits := Array.filterMap(match {
+            ((key, after)) if (Dict.get(old, key) != Some(after)) => Some(key),
+            (_) => None,
+        }, current);
+        links := Dict.mapValues(fn(_, b) { Array.filterMap(child, TailCalls.code(b)) }, bodies);
+        Components.dependents(links, Items.concat(edits, extra))
+    },
+}
+
+entry :: Record -> NativeGraph.Entry {
+    (Record(name, inst, _, uses, _, _, _)) => NativeGraph.Entry(name, inst, uses),
+}
+
+index :: Dict.Map(Text, Record) -> Record -> Dict.Map(Text, Record) {
+    (table, item) => {
+        (key, _) := identity(item);
+        Dict.insert(table, key, item)
+    },
+}
+
+profile :: Dict.Map(Text, Record) -> (Text, NativePlan.Instance) -> Result((), (Text, Text, SharedCode.Profile)) {
+    (table, (name, NativePlan.Instance(key, sig, env))) => match (Dict.get(table, name)) {
+        (Some(Record(_, inst, policy, _, _, _, _))) if (inst == NativePlan.Instance(key, sig, env)) =>
+            Ok((name, key, policy)),
+        (_) => Err(()),
+    },
+}
+
+revised :: Dict.Map(Text, Set.Set(usize)) -> Set.Set(Text) ->
+    (Text, Record) -> Record {
+    (known, chosen, (name, Record(_, inst, policy, calls, _, _, hash))) => {
+        args := Set.toArray(Dict.get(known, name) orelse Set.empty());
+        Record(name, inst, policy, calls, args, Set.contains(chosen, name), hash)
+    },
+}
+
+// An ownership change may cross an otherwise unchanged call. First try
+// the old summaries for callers. When they no longer prove a fixed point,
+// solve the reverse closure from scratch using the unaffected floor.
+ownership :: NativePlan.Plan -> Storage.Context -> bool -> Dict.Map(Text, Record) ->
+    Dict.Map(Text, NativeLoans.Info) -> Dict.Map(Text, Set.Set(usize)) -> Option(NativeLoans.Table) {
+    (plan, storage, reuse, table, entries, known) => {
+        graph := Dict.mapValues(match { (_, Record(_, _, _, calls, _, _, _)) => calls }, table);
+        callers := Components.dependents(graph, Dict.keys(entries));
+        floor := Dict.filter(fn(k, _) { !Dict.contains(callers, k) }, known);
+        lower := match (NativeLoans.propagate(entries, floor)) {
+            (NativeLoans.Table(_, result)) => result,
+        };
+        match (Array.all(valid(known, lower), Dict.entries(entries))) {
+            (true) => Some(NativeLoans.Table(entries, known)),
+            (false) => {
+                more := Array.filterMap(match {
+                    ((name, item)) if (!Dict.contains(entries, name)) => Dict.get(table, name),
+                    (_) => None,
+                }, Dict.entries(callers));
+                work := Result.toOption(Array.tryMap(rebuild(NativePlan.program(plan)), more))?;
+                full := Result.toOption(Array.tryFold(
+                    NativeLoans.index(reuse, storage, plan), entries, work
+                ))?;
+                Some(NativeLoans.propagate(full, floor))
+            },
+        }
+    },
+}
+
+// A call's borrow mask is computed by its caller. Even an identical body
+// must be emitted again when a direct callee changes its convention.
+conventions :: Dict.Map(Text, Record) -> Array(Record) -> Set.Set(Text) {
+    (prior, current) => {
+        changed := Items.set(Array.filterMap(match {
+            (Record(name, _, _, _, args, _, _)) => match (Dict.get(prior, name)) {
+                (Some(Record(_, _, _, _, before, _, _))) if (args != before) => Some(name),
+                (_) => None,
+            },
+        }, current));
+        match (Set.isEmpty(changed)) {
+            (true) => changed,
+            (false) => fold(match {
+                (out, Record(name, _, _, calls, _, _, _)) if (Array.any(Set.contains(changed), calls)) =>
+                    Set.insert(out, name),
+                (out, _) => out,
+            }, changed, current),
+        }
+    },
+}
+
+replan :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Image -> Option(Prepared) {
+    (path, scope, m, reuse, Some((main, entryOnly, budget)), Image(old, stamp, inputs, records)) => {
+        bodies := Ir.bodies(m);
+        signature := shape(bodies);
+        interfaces := privateChanges(Ir.world(m), stamp, signature)?;
+        current := raw(bodies);
+        changed := editSet(bodies, inputs, current, callersOf(interfaces, records));
+        revision := NativeGraph.revise(m, main, entryOnly, map(entry, records), changed)?;
+        (plan, order) := match (revision) { (NativeGraph.Revision(p, schedule)) => (p, schedule) };
+        definitions := NativePlan.definitions(plan);
+        storage := Storage.cold(Layout.prepare(Ir.world(m)), Adapters.empty());
+        entries := Result.toOption(Array.tryFold(
+            NativeLoans.index(reuse, storage, plan), Dict.empty(), definitions
+        ))?;
+        originals := fold(match {
+            (map, NativePlan.Definition(name, _, b)) => Dict.insert(map, name, b),
+        }, Dict.empty(), definitions);
+        digests := Dict.mapValues(match {
+            (_, NativeLoans.Info(NativePlan.Definition(_, _, b), _, _, _)) => hash(b),
+        }, entries);
+        fresh := Result.toOption(Array.tryMap(
+            captureOne(plan, originals, Dict.empty(), Set.empty(), digests), Dict.entries(entries)
+        ))?;
+        previous := fold(index, Dict.empty(), records);
+        live := Items.set(map(match { ((name, _)) => name }, order));
+        table := fold(index, Dict.filter(fn(k, _) { Set.contains(live, k) }, previous), fresh);
+        profiles := Result.toOption(Array.tryMap(profile(table), order))?;
+        chosen := SharedCode.decide(m, budget, profiles);
+        known := fold(match {
+            (all, Record(k, _, _, _, args, _, _)) if (Set.contains(live, k) && !isEmpty(args)) =>
+                Dict.insert(all, k, Items.set(args)),
+            (all, _) => all,
+        }, Dict.empty(), records);
+        loans := ownership(plan, storage, reuse, table, entries, known)?;
+        (analyzed, complete) := match (loans) {
+            (NativeLoans.Table(checked, all)) => (checked, all),
+        };
+        updated := map(revised(complete, chosen), Dict.entries(table));
+        match (size(table) == size(order) && size(table) >= 256 &&
+            workers(records) == workers(updated) && Array.all(same(previous), updated)) {
+            (true) => {
+                key := NativeMemo.identity(scope, order, Adapters.empty(), bodies, complete, chosen);
+                memo := NativeMemo.Plan(path, key, map(identity, updated));
+                update := Save(scope, size(order) - size(analyzed), Image(key, signature, current, updated));
+                explicit := Dict.mapValues(fn(k, _) { Dict.get(complete, k) orelse Set.empty() }, table);
+                changedCalls := conventions(previous, updated);
+                // Force fresh emission for the checked edges even if their IR is identical.
+                force := match (Set.isEmpty(interfaces)) {
+                    (true) => changedCalls,
+                    (false) => Set.unite(changedCalls, Items.set(Dict.keys(entries))),
+                };
+                route := Some((old, order, force));
+                Some(Prepared(plan, storage, NativeLoans.Table(analyzed, explicit), chosen, memo, update, route))
+            },
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+choose :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Image -> Option(Prepared) {
+    (path, scope, m, reuse, roots, image) => match (restore(path, scope, m, reuse, image)) {
+        (Some(done)) => Some(done),
+        (None) => replan(path, scope, m, reuse, roots, image),
+    },
+}
+
+pub select :: NativeMemo.Store -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Input ->{IO} Option((Prepared, Option(NativeMemo.Snapshot))) {
+    (NativeMemo.Store(path, scope, true, _), m, reuse, roots, loaded) => match (loaded) {
+        (Loaded(source, previous, image, snapshot)) if (source == path && scope == previous) =>
+            Some((choose(path, scope, m, reuse, roots, image)?, snapshot)),
+        (Missing) => None,
+        (_) => {
+            data := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864)?;
+            Some((choose(path, scope, m, reuse, roots, decode(data)?)?, None))
+        },
+    },
+    (_, _, _, _, _) => None,
+}
+
+// On an instance-set change the full planner and ownership analysis have
+// already run. A common symbol must still denote exactly the same typed
+// instance and sharing decision. Re-emit affected callers when borrowing
+// changes. A layout or signature change is outside the scope of this comparison.
+same :: Dict.Map(Text, Record) -> Record -> bool {
+    (prior, Record(name, inst, _, calls, args, shared, digest)) => match (Dict.get(prior, name)) {
+        (None) => !shared && Text.startsWith("native.", name),
+        (Some(Record(_, old, _, uses, before, chosen, hash))) =>
+            inst == old && shared == chosen && (digest != hash || calls == uses),
+    },
+}
+
+workers :: Array(Record) -> Array(Text) {
+    (entries) => Array.filterMap(match {
+        (Record(symbol, _, _, _, _, true, _)) => Some(symbol),
+        (_) => None,
+    }, entries),
+}
+
+pub previous :: NativeMemo.Paths -> Update ->{IO} Option((Text, Set.Set(Text))) {
+    (path, Save(scope, 0, Image(key, stamp, _, records))) => {
+        data := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864)?;
+        match (decode(data)?) {
+            (Image(old, shape, _, prior)) if (
+                sameInterface(shape, stamp) && workers(prior) == workers(records)
+            ) => {
+                table := fold(fn(m, row) {
+                    (name, _) := identity(row);
+                    Dict.insert(m, name, row)
+                }, Dict.empty(), prior);
+                match (Array.all(same(table), records)) {
+                    (true) => Some((old, conventions(table, records))),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+    (_, _) => None,
+}

@@ -6,6 +6,7 @@ import { generators, Snapshot } from './generate'
 import { Inspector } from './inspector'
 import { browse } from './library'
 import { projectTests } from './projectTests'
+import * as service from './compilerService'
 import { MacroPreview } from './macroPreview'
 import { navigationServer, resolveToolchain, Selection, Toolchain, validate } from './toolchain'
 import { compilerPath, describe, pickToolchain, quickSetup, remember, selectionKey } from './selectToolchain'
@@ -39,12 +40,27 @@ async function saveProject(target: string, action: string) {
     return true
 }
 
-async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
+async function task(
+    channel: vs.OutputChannel,
+    tool: Toolchain,
+    doc: vs.TextDocument,
+    action: string,
+    changed = false,
+) {
+    const server = client
+    const shared =
+        tool.command === tool.server &&
+        service.available(server) &&
+        ['check', 'build', 'test'].includes(action)
+    if (changed && !shared)
+        throw Error('Run Changed Tests requires a compiler service from Eidos 1.10 or later.')
     const target = project(doc.fileName)
     const cwd = path.dirname(target)
-    if (!(await saveProject(target, action))) return
+    if (!(shared && action === 'check') && !(await saveProject(target, action))) return
     const { command, env } = tool
     const args = [action, target]
+    if (changed) args.push('--changed')
+    let destination: string | undefined
     if (action === 'build') {
         const output = await vs.window.showSaveDialog({
             defaultUri: vs.Uri.file(
@@ -56,8 +72,22 @@ async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
         })
         if (!output) return
         if (env) args.push('--standalone')
-        args.push('-o', output.fsPath)
+        destination = output.fsPath
     }
+    if (server !== client) throw Error('The selected Eidos toolchain changed. Start the command again.')
+    if (shared && server) {
+        const selected = args.slice(2)
+        if (action === 'build') selected.push('--adaptive')
+        const reply = await vs.window.withProgress(
+            { location: vs.ProgressLocation.Window, title: 'Eidos · ' + action },
+            () => service.request(server, action, target, selected, destination),
+        )
+        if (reply) {
+            service.show(channel, action, target, reply)
+            return
+        }
+    }
+    if (destination) args.push('-o', destination)
     // Empty windows only allow the default terminal directory. The compiler
     // target and native output are absolute paths in both modes.
     const options = { cwd: vs.workspace.workspaceFolders?.length ? cwd : '${userHome}', env }
@@ -70,6 +100,7 @@ async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
 
 export async function activate(context: vs.ExtensionContext) {
     const output = vs.window.createOutputChannel('Eidos')
+    const commands = vs.window.createOutputChannel('Eidos Tasks')
     const status = vs.languages.createLanguageStatusItem('eidos.server', {
         language: 'eidos',
         scheme: 'file',
@@ -89,7 +120,7 @@ export async function activate(context: vs.ExtensionContext) {
     }
     const inspector = new Inspector(context.extensionUri, inspect)
     const preview = new MacroPreview()
-    context.subscriptions.push(watcher, status, output, inspector, preview)
+    context.subscriptions.push(watcher, status, output, commands, inspector, preview)
 
     const bundled = context.asAbsolutePath('dist/sdk')
     const selector = vs.window.createStatusBarItem('eidos.toolchain', vs.StatusBarAlignment.Right, 80)
@@ -131,6 +162,7 @@ export async function activate(context: vs.ExtensionContext) {
             { command: tool.server, args: ['lsp'], options: { env: { ...process.env, ...tool.env } } },
             {
                 documentSelector: [{ language: 'eidos', scheme: 'file' }],
+                initializationOptions: { compilerService: vs.workspace.isTrusted },
                 outputChannel: output,
                 synchronize: { fileEvents: watcher },
                 middleware: {
@@ -175,7 +207,7 @@ export async function activate(context: vs.ExtensionContext) {
         }
         active = tool
         if (server.initializeResult?.capabilities.experimental?.eidosTestReport) {
-            tests = projectTests(tool, project, (file) => saveProject(file, 'test'), watcher)
+            tests = projectTests(tool, project, (file) => saveProject(file, 'test'), watcher, server)
         }
         status.detail = tool.label
         selector.text = '$(package) Eidos · ' + tool.label
@@ -279,7 +311,8 @@ export async function activate(context: vs.ExtensionContext) {
             throw Error('Run Eidos: Use Bundled SDK to enable the interactive tools.')
         return { ...active, command: active.server }
     }
-    register('test', async () => task(await interpreter(), editor().document, 'test'))
+    register('test', async () => task(commands, await interpreter(), editor().document, 'test'))
+    register('testChanged', async () => task(commands, await interpreter(), editor().document, 'test', true))
     register('trace', async () => {
         const source = editor()
         const target = project(source.document.fileName)
@@ -330,7 +363,7 @@ export async function activate(context: vs.ExtensionContext) {
             const doc = editor().document
             await queue
             if (!active) throw Error('Select an Eidos toolchain first.')
-            await task(active, doc, id)
+            await task(commands, active, doc, id)
         })
     await restart()
 }

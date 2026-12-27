@@ -19,21 +19,40 @@ pub Step :: union {
     )
 }
 
-pub Budget :: union { Budget(usize, usize, usize, List(Step)) }
+// The optional cache is shared by all stamps from one invocation.
+pub Budget :: union { Budget(usize, usize, usize, List(Step), List(MacroCache.Cache)) }
 
 pub empty :: () -> Budget {
-    () => Budget(0, 0, 0, Nil),
+    () => Budget(0, 0, 0, Nil, Nil),
+}
+
+pub begin :: MacroCache.Cache -> Budget {
+    (cache) => Budget(0, 0, 0, Nil, MacroCache.pin(cache)),
+}
+
+pub fromBudget :: Budget -> MacroCache.Cache {
+    (Budget(_, _, _, _, Cons(c, _))) => c,
+    (_) => MacroCache.disabled(),
+}
+
+pub cache :: Pass -> MacroCache.Cache {
+    (Active(_, budget, _)) => fromBudget(budget),
+    (_) => MacroCache.disabled(),
 }
 
 pub Log :: union { NoLog, Log(Catalog.World, List(Step)) }
 
 pub log :: Pass -> Log {
-    (Active(Engine(_, _, world), Budget(_, _, _, history), _)) => Log(world, history),
+    (Active(Engine(_, _, world), Budget(_, _, _, history, _), _)) => Log(world, history),
     (_) => NoLog,
 }
 
 pub recorded :: Pass -> Result(Driver.Failure, Text) -> Log {
     (_, Err(Driver.Issue(_, _, _, _, _, _, _, (_, Log(w, xs))))) => Log(w, xs),
+    (pass, Err(Driver.Batch(errors))) => match (errors.at(0)) {
+        (Some(e)) => recorded(pass, Err(e)),
+        (None) => log(pass),
+    },
     (pass, _) => log(pass),
 }
 
@@ -48,7 +67,7 @@ definition :: Names.Index -> Text -> Tree.Node -> Option(Driver.Related) {
             x => start(x) == start(output) && end(x) == end(output) && form(x) == form(output),
             templates([], n)
         );
-        Some(EffectTrace.related(d, quoteSite orelse n, Text.concat(["expanded @", name])))
+        Some(EffectTrace.related(d, quoteSite orelse n, Text.concat(["expanded @", Names.macroName(name)])))
     },
 }
 
@@ -58,20 +77,21 @@ templates :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
 }
 
 pub record :: Names.Index -> Library.Decl -> Tree.Node -> Text -> Tree.Node -> Budget -> Budget {
-    (index, d, n, name, output, Budget(id, count, bytes, history)) if (
+    (index, d, n, name, output, Budget(id, count, bytes, history, cache)) if (
         Library.origin(d) == Library.User
     ) => {
-        call := EffectTrace.related(d, n, Text.concat(["invoked @", name]));
+        label := Names.macroName(name);
+        call := EffectTrace.related(d, n, Text.concat(["invoked @", label]));
         frame := Step(
             d,
-            name,
+            label,
             call,
             definition(index, name, output),
             output,
             count,
             start(n) / 4294967296
         );
-        Budget(id, count, bytes, Cons(frame, history))
+        Budget(id, count, bytes, Cons(frame, history), cache)
     },
     (_, _, _, _, _, budget) => budget,
 }
@@ -93,8 +113,9 @@ ancestry :: usize -> List(Step) -> Array(Driver.Related) -> Array(Driver.Related
 }
 
 pub annotate :: Pass -> Driver.Failure -> Driver.Failure {
+    (pass, Driver.Batch(errors)) => Driver.Batch(map(annotate(pass), errors)),
     (
-        Active(Engine(_, _, world), Budget(_, _, _, history), _),
+        Active(Engine(_, _, world), Budget(_, _, _, history, _), _),
         Driver.Issue(path, first, last, code, msg, rendered, existing, (id, NoLog))
     ) => {
         error := Driver.Issue(
@@ -147,7 +168,7 @@ pub diagnostic :: Library.Decl -> Tree.Node -> Text -> Eval.Error -> Driver.Fail
             (true) => Tree.Node(Tree.MacroCall, at, at, name, []),
             (false) => node,
         }(key == "#field" || key == "");
-        fault(d, position, error, Text.concat([msg, " while expanding @", name]))
+        fault(d, position, error, Text.concat([msg, " while expanding @", Names.macroName(name)]))
     },
 }
 
@@ -165,26 +186,47 @@ anchors :: Dict.Map(usize, (usize, Text)) -> Tree.Node -> Dict.Map(usize, (usize
     }(form(node)),
 }
 
+// Reserve one identity beyond the syntax budget for the explicit source
+// span from Syntax.atField. Stamping consumes it before type inference.
+fieldMark :: () -> usize {
+    () => 4294967296 * 200001,
+}
+
+pub atField :: Tree.Node -> Tree.Node -> Tree.Node {
+    (site, Tree.Node(kind, _, _, text, children)) => Tree.Node(
+        kind,
+        fieldMark() + start(site) % 4294967296,
+        fieldMark() + end(site) % 4294967296,
+        text,
+        children
+    ),
+}
+
 // A generated node needs a distinct identity even when the same argument
 // was spliced twice. The low word still names the caller's source offset.
 stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget, Array(Tree.Node)) -> Tree.Node -> Result(
     Driver.Failure,
     (Budget, Array(Tree.Node))
 ) {
-    (positions, d, call, (Budget(id, count, bytes, history), out), n) => {
+    (positions, d, call, (Budget(id, count, bytes, history, cache), out), n) => {
         total := saturatingAdd(bytes, Text.byteLength(value(n)));
         match {
             (_) if (count >= 200000 || total > 25600000) => Err(
                 fault(d, call, "E503", "macro expansion exceeded syntax budget")
             ),
             (_) => {
+                focus := match {
+                    (true) => n,
+                    (false) => call,
+                }(start(n) >= fieldMark());
                 (after, items) := Array.tryFold(
-                    stamp(positions, d, call),
-                    (Budget(id, count + 1, total, history), []),
+                    stamp(positions, d, focus),
+                    (Budget(id, count + 1, total, history, cache), []),
                     Tree.parts(n)
                 )?;
                 loc := 4294967296 * (1 + count);
                 origin := match {
+                    (_) if (start(focus) >= fieldMark()) => focus,
                     (Tree.FieldRead) if (
                         Option.isSome(Dict.get(positions, start(n))) && Dict.get(
                             positions,
@@ -218,28 +260,56 @@ pub generated :: Library.Decl -> Tree.Node -> Budget -> Tree.Node -> Result(
     },
 }
 
+// Save only the syntax accepted by the caller's result decoder. A cache
+// hit is stamped, name-resolved and type-checked like fresh syntax.
+pub obtain :: Engine -> Library.Decl -> Tree.Node -> Budget -> Text -> (() -> Array(Value.Data)) ->
+    Dict.Map(Text, Ty.Type) -> (Value.Data -> Result(Driver.Failure, Array(Tree.Node))) ->
+    Result(Driver.Failure, (Budget, Array(Tree.Node))) {
+    (Engine(index, m, world), d, node, Budget(id, count, bytes, history, prior), name, arguments, types, decode) => {
+        env := MacroCache.workspace(m, world);
+        cache := match (prior) {
+            (Cons(c, _)) => c,
+            (Nil) => MacroCache.disabled(),
+        };
+        match (MacroCache.query(cache, env, d, node, name, types, id, count, bytes)) {
+            (MacroCache.Reuse(next, used, spelling, nodes)) =>
+                Ok((Budget(id + 1, used, spelling, history, MacroCache.pin(next)), nodes)),
+            (MacroCache.Expand(current, key, hash)) => {
+                invocation := Eval.Invocation(index, d, node, id, types, world);
+                mode := Eval.Macro(invocation);
+                ctx := Eval.Context(m, mode, []);
+                initial := Eval.tracking(Eval.withSyntax(Eval.start(mode), (count, bytes)), MacroCache.start(current));
+                (state, v) := Result.mapError(
+                    fn(error) {
+                        notes := Array.filterMap(x => x, [definition(index, name, node)]);
+                        EffectTrace.attach(notes, diagnostic(d, node, name, error))
+                    },
+                    Machine.invoke(ctx, initial, name, arguments())
+                )?;
+                nodes := decode(v)?;
+                (used, spelling) := Eval.syntax(state);
+                next := MacroCache.remember(
+                    current, env, key, hash, MacroCache.dependencies(d, node, Eval.reads(state)),
+                    used - count, spelling - bytes, nodes
+                );
+                Ok((Budget(id + 1, used, spelling, history, MacroCache.pin(next)), nodes))
+            },
+        }
+    },
+}
+
 pub invoke :: Engine -> Library.Decl -> Tree.Node -> Budget -> Text -> Array(Value.Data) -> Dict.Map(
     Text,
     Ty.Type
 ) -> Result(Driver.Failure, (Budget, Value.Data)) {
-    (Engine(index, m, world), d, node, Budget(id, count, bytes, history), name, args, types) => {
-        invocation := Eval.Invocation(index, d, node, id, types, world);
-        mode := Eval.Macro(invocation);
-        ctx := Eval.Context(m, mode, []);
-        (state, v) := Result.mapError(
-            fn(error) {
-                notes := Array.filterMap(x => x, [definition(index, name, node)]);
-                EffectTrace.attach(notes, diagnostic(d, node, name, error))
-            },
-            Machine.invoke(ctx, Eval.withSyntax(Eval.start(mode), (count, bytes)), name, args)
-        )?;
-        (used, spelling) := Eval.syntax(state);
-        budget := Budget(id + 1, used, spelling, history);
-        next := match (v) {
-            (Value.Syntax(x)) => record(index, d, node, name, x, budget),
-            (_) => budget,
-        };
-        Ok((next, v))
+    (Engine(index, m, world), d, node, budget, name, args, types) => {
+        bad := fn() { fault(d, node, "E502", "macro must return expression syntax") };
+        (after, nodes) := obtain(Engine(index, m, world), d, node, budget, name, fn() { args }, types, match {
+            (Value.Syntax(x)) => Ok([x]),
+            (_) => Err(bad()),
+        })?;
+        x := Option.toResultElse(bad, nodes.at(0))?;
+        Ok((record(index, d, node, name, x, after), Value.Syntax(x)))
     },
 }
 
@@ -267,7 +337,7 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
         form(n) == Tree.MacroCall && ordinary(value(n)) == false
     ) => {
         name := key(value(n));
-        found := Imports.lookup(index, Names.Value, d, name);
+        found := Imports.macroSymbol(index, d, name);
         (target, symbol) := Option.toResultElse(
             fn() { fault(d, n, "E502", Text.concat(["unknown macro ", name])) },
             found

@@ -3,8 +3,8 @@
 [系统信息示例](../examples/system_info.eidos)会先读取当前工作目录，再统计目录中的直接子项。随后，程序会检查环境变量 `EIDOS_PROFILE` 是否存在，并且会检查宿主能否提供当前时间和随机种子。程序不会输出环境变量的值。
 
 ```powershell
-.\target\release\eidosc.exe interpret examples/system_info.eidos
-.\target\release\eidosc.exe run examples/system_info.eidos
+eidosc interpret examples/system_info.eidos
+eidosc run examples/system_info.eidos
 ```
 
 不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会根据[具体接口](api.md)记录 `IO.Environment` 或 `IO.FileRead` 等效应，并且会拒绝在 `@eval` 中执行这些操作。
@@ -38,7 +38,7 @@
 | `File.publish(src, dest)` | 运行时会将文件或目录原子地移动到尚未使用的目标路径。目标已经存在时，运行时会保留源和目标，并且会报告冲突。Windows 版本会调用 `MoveFileExW`，Linux 版本会使用 [renameat2](https://man7.org/linux/man-pages/man2/rename.2.html) 的 `RENAME_NOREPLACE` 选项。 |
 | `File.withExclusive(path, action)` | 运行时会在打开或者创建锁文件后取得排他锁，随后会调用 `action()`。回调返回后，运行时会关闭文件并且释放锁。回调无法取得原生句柄。Windows 版本会使用 [LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex)，Linux 版本会使用 [flock](https://man7.org/linux/man-pages/man2/flock.2.html)。因为 Linux 上的锁需要进程之间相互配合，所以写入同一索引的程序都需要先锁定同一个文件。 |
 
-[替换测试](../tests/fixtures/file_replace.eidos)已经验证了失败时的内容保护。替换成功后，原有硬链接仍然会指向先前的文件。
+替换成功后，原有的硬链接仍然会指向先前的文件。
 
 [宿主实现](../runtime/system.rs)会在 Windows 上通过 [FindFirstFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilew) 开始枚举，并且会把 [WIN32_FIND_DATAW](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-win32_find_dataw) 中的宽字符名称转换为 UTF-8。Linux 的 64 位实现会通过 [readdir](https://man7.org/linux/man-pages/man3/readdir.3.html) 读取目录项。程序如果只需要合并或拆分路径，就可以使用[路径模块](files.md)提供的纯函数。
 
@@ -58,13 +58,13 @@ main :: () {
 
 ## 独立程序怎样调用操作系统
 
-当程序使用 `--freestanding` 时，[LLVM 后端](../src/llvm/process.rs)会直接为 `Process.id` 和 `Thread.sleepMillis` 生成平台调用。Windows 版本会从 Kernel32 导入所需的函数。Linux 版本会使用 [x86_64 的系统调用表](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)或 [AArch64 采用的通用系统调用表](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。如果信号中断了休眠，Linux 版本会按剩余时间继续等待。
+当程序使用 `--freestanding` 时，[LLVM 后端](../compiler/src/llvm_system.eidos)会直接为 `Process.id` 和 `Thread.sleepMillis` 生成平台调用。Windows 版本会从 Kernel32 导入所需的函数。Linux 版本会使用 [x86_64 的系统调用表](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)或 [AArch64 采用的通用系统调用表](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。如果信号中断了休眠，Linux 版本会按剩余时间继续等待。
 
 [Linux 示例](../examples/freestanding/linux/process.eidos)会休眠一毫秒，然后返回进程编号。[入口汇编](../examples/freestanding/linux/start.S)会将正数转换为成功退出的状态码。我们接下来会在安装了 LLVM 工具的环境中生成独立程序，并且会检查动态依赖。我们可以将目标换成 `aarch64-unknown-linux-gnu` 来构建另一个版本。
 
 ```powershell
 $target = "x86_64-unknown-linux-gnu"
-& .\target\release\eidosc.exe emit examples/freestanding/linux/process.eidos --freestanding --target $target --emit obj -o target/process.o
+& eidosc emit examples/freestanding/linux/process.eidos --freestanding --target $target --emit obj -o target/process.o
 clang --target=$target -c examples/freestanding/linux/start.S -o target/start.o
 ld.lld -static --no-undefined target/start.o target/process.o -o target/process
 llvm-readobj --needed-libs target/process
@@ -80,7 +80,7 @@ llvm-readobj --needed-libs target/process
 | --- | --- |
 | 程序需要读写文件和目录。 | `Path` 会处理路径文本。[文件模块](../runtime/standalone/file.rs)会为 `File` 和 `Directory` 提供系统操作。`File.withCreate` 会独占创建文件。如果文件已经存在，程序就会跳过回调。 |
 | 程序需要读取标准输入并且分别输出数据和诊断信息。 | `Console.readBytes` 会读取指定数量的字节，遇到输入结束时会提前返回。`Console.writeBytes` 和 `Console.errorBytes` 会分别向标准输出和标准错误写入原始字节。文本接口会使用 UTF-8 编码。 |
-| 程序需要识别运行环境并且启动子进程。 | `Env.lookup` 会区分空值和缺失的变量。`Process.run` 会接收程序名和参数数组，并且会等待子进程退出。[进程测试](../tests/standalone.rs)已经验证了空参数、中文参数和包含空格的参数。 |
+| 程序需要识别运行环境并且启动子进程。 | `Env.lookup` 会区分空值和缺失的变量。`Process.run` 会接收程序名和参数数组，并且会等待子进程退出。调用方可以把空字符串、中文文本和含有空格的文本分别作为一个参数传入。 |
 | 程序需要读取时间和随机种子。 | `Clock` 会提供系统时间和单调时钟。`Random.systemSeed` 会在 Windows 上使用 `BCryptGenRandom`，在 Linux 上使用 `getrandom`。 |
 | 程序需要并发收发网络数据。 | [网络模块](../runtime/net.rs)会使用非阻塞套接字，并且会通过 Windows 的 `WSAPoll` 或 Linux 的 `ppoll` 等待就绪。[异步示例](../examples/async_datagram.eidos)会在 `Async.withTask` 的工作线程上执行网络操作。 |
 
@@ -103,7 +103,11 @@ llvm-readobj --needed-libs target/process
 
 `Process.run(program, arguments)` 会先启动指定的程序，再等待子进程结束。调用者会把程序路径和各个参数分开传入。程序不会自行对参数做变量展开、重定向或通配符替换。空参数会被保留。因为操作系统会用空字符标记字符串的结尾，所以程序名或参数含有空字符时，接口会返回 `Err(InvalidArgument)`。
 
-`Process.runToFile(program, arguments, path)` 会将子进程的标准输出写入新文件，并且会保留标准输入、标准错误和退出状态。如果目标文件已经存在，运行时就会返回 `Err(System.AlreadyExists)`，并且不会启动子进程。因为运行时可能在启动失败之前已经创建了文件，所以调用者需要自行清理这次运行产生的临时文件。[进程测试](../tests/fixtures/process_output.eidos)已经覆盖了中文文件名、空参数和非零退出码。
+`Process.runToFile(program, arguments, path)` 会将子进程的标准输出写入新文件，并且会保留标准输入、标准错误和退出状态。如果目标文件已经存在，运行时就会返回 `Err(System.AlreadyExists)`，并且不会启动子进程。因为运行时可能在启动失败之前已经创建了文件，所以调用者需要自行清理这次运行产生的临时文件。
+
+如果父进程正在用标准输入和标准输出与其他程序通信，我们可以调用 `Process.runTool(program, arguments)`。子进程会读到输入结束，并且它的标准输出和标准错误都会写入父进程的标准错误流。因此，子进程不会读走下一条请求，也不会把日志混入响应。
+
+如果程序需要单独处理工具的输出，我们可以调用 `Process.captureToFile(program, arguments, path)`。子进程的标准输入同样会立即结束，但是它的标准输出会写入新文件，标准错误仍然会写入父进程的标准错误流。目标文件已经存在时，这个函数会返回 `Err(System.AlreadyExists)`。我们需要在收到退出状态后判断文件内容是否可用，因为启动或执行失败时，文件也可能已经被创建了。
 
 | 运行结果 | 调用者将收到的值 |
 | --- | --- |
@@ -113,4 +117,4 @@ llvm-readobj --needed-libs target/process
 
 Windows 实现会根据 [C 运行库的参数规则](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments) 处理引号和反斜杠，并调用 [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)。自行解析命令行的程序可能采用其他规则。Linux 上的文件作用域已经使用了 [fopen](https://man7.org/linux/man-pages/man3/fopen.3.html) 的 `e` 标记，因此新程序不会继承这些文件流。Linux 实现会通过 [posix_spawnp](https://man7.org/linux/man-pages/man3/posix_spawn.3.html) 传递参数数组，再用 [waitpid](https://man7.org/linux/man-pages/man2/waitpid.2.html) 等待指定的子进程。
 
-[宿主测试](../tests/files.rs)已经用独立的子程序核对了空参数、中文、空格、引号、反斜杠和非零退出码。当前接口会同步等待子进程结束，暂时还没有提供输出捕获或取消操作。
+这些接口都会同步等待子进程结束。当前接口还不支持取消正在运行的子进程。

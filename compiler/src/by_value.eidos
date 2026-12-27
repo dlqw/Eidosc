@@ -39,9 +39,9 @@ bind :: usize -> (Bindings, Tree.Node, Ty.Type) -> Result(Driver.Failure, Bindin
 pub latest :: Expand.Budget -> Typing.State -> Expand.Budget {
     (initial, Typing.State(_, _, _, _, facts, _)) => fold(
         match {
-            (Expand.Budget(a, _, _, _), Typing.Expansion(_, _, Expand.Budget(b, u, v, history))) if (
+            (Expand.Budget(a, _, _, _, _), Typing.Expansion(_, _, Expand.Budget(b, u, v, history, cache))) if (
                 b > a
-            ) => Expand.Budget(b, u, v, history),
+            ) => Expand.Budget(b, u, v, history, cache),
             (b, _) => b,
         },
         initial,
@@ -100,6 +100,26 @@ run :: Expand.Engine -> Tree.Node -> usize -> Ty.Type -> Expand.Budget -> Bindin
     },
 }
 
+// Numeric literals in an earlier let are still pending when a typed
+// macro sees their value. Apply the same defaults as for inline literals
+// only to variables shared with the resolved macro signature. Other
+// locals can still acquire a narrower type from a later use.
+argumentNumbers :: Typing.Scope -> Typing.State -> Ty.Type -> Result(Driver.Failure, Typing.State) {
+    (_, state, signature) if (!Ty.hasVariables(signature)) => Ok(state),
+    (scope, state, signature) => {
+        wanted := Items.set(Ty.variables(signature));
+        (_, literals, _, _) := data(state);
+        selected := filter(match {
+            (Numbers.Literal(_, t)) => match (resolve(state, t)) {
+                (Ty.Var(v)) => Set.contains(wanted, v),
+                (_) => false,
+            },
+        }, literals);
+        solved := Array.tryFold(Numbers.finish(decl(scope)), Typing.solver(state), selected)?;
+        Ok(Typing.replace(state, solved))
+    },
+}
+
 pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
@@ -115,16 +135,17 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
         (bs, nums, _, _) := data(state);
         args := Tree.parts(n);
         (next, ty) := Infer.call(scope, Typing.replace(state, solver), n, t, args, size(bs))?;
-        checked := Typing.numbers(scope, size(nums), next)?;
+        local := Typing.numbers(scope, size(nums), next)?;
+        checked := argumentNumbers(scope, local, resolve(local, t))?;
         (inputs, _, _) := Ty.split(resolve(checked, t), size(args));
         out := resolve(checked, ty);
         match {
-            (Expand.Budget(_, _, _, _)) if (isEmpty(Ty.variables(out)) == false) => Err(
+            (Expand.Budget(_, _, _, _, _)) if (isEmpty(Ty.variables(out)) == false) => Err(
                 fail(scope, n, "E502", "undetermined result type of typed macro")
             ),
-            (Expand.Budget(id, count, bytes, history)) => {
+            (Expand.Budget(id, count, bytes, history, cache)) => {
                 cost := 3 * size(args);
-                budget := Expand.Budget(id, count + cost, bytes, history);
+                budget := Expand.Budget(id, count + cost, bytes, history, cache);
                 bindings := Array.tryFold2(
                     bind(id),
                     Bindings(scope, checked, [], [], Dict.empty()),

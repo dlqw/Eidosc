@@ -3,14 +3,14 @@ use Llvm.{context, emit, line, physical, reg};
 // The second pointer in a closure or dynamic dictionary owns its
 // environment. A union has zeroed inactive fields, so following all
 // pointer paths in an inline product is safe for every constructor.
-paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(Text)) {
+paths :: Storage.Context -> usize -> Array(usize) -> Ty.Type -> Result(Ir.Error, Array(Array(usize))) {
     (ctx, at, prefix, t) if (root(t) == "Graph" || root(t) == "NodeId") => paths(
         ctx,
         at,
         prefix,
         Storage.graph(ctx, at, t)?
     ),
-    (_, _, prefix, t) if (isArrow(t) || root(t) == "dyn") => Ok([Text.concat([prefix, ", 1"])]),
+    (_, _, prefix, t) if (isArrow(t) || root(t) == "dyn") => Ok([prefix.append(1)]),
     (ctx, _, prefix, t) if (Layout.managed(Storage.of(ctx), t)) => Ok([prefix]),
     (ctx, at, prefix, Ty.Forall(names, ty)) => paths(
         ctx,
@@ -24,14 +24,14 @@ paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(T
         indexed := Items.indexed(xs);
         values := Array.tryMap(
             match {
-                ((i, x)) => paths(ctx, at, Text.concat([prefix, ", ", show(i)]), x),
+                ((i, x)) => paths(ctx, at, prefix.append(i), x),
             },
             indexed
         )?;
         Ok(Array.flatMap(x => x, values))
     },
     (ctx, at, prefix, t) => match {
-        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+        (Some(d)) if (Layout.record(Storage.of(ctx), t)) => {
             v := Array.get(Layout.variants(d), 0) orelse Library.node(d);
             paths(ctx, at, prefix, Ty.Tuple(Storage.fields(ctx, d, t, v)))
         },
@@ -40,12 +40,26 @@ paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(T
     }(Catalog.data(Storage.world(ctx), root(t))),
 }
 
+pub fields :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Array(Array(usize))) {
+    (ctx, at, t) => match (Storage.named(ctx, t)) {
+        (Some(item)) => Ok(item.references),
+        (None) => paths(ctx, at, [], t),
+    },
+}
+
+identity :: Storage.Context -> Ty.Type -> Array(Array(usize)) -> Text {
+    (ctx, t, paths) => match (Storage.named(ctx, t)) {
+        (Some(item)) => item.identity,
+        (None) => show(paths),
+    },
+}
+
 pub reference :: Llvm.Context -> usize -> bool -> Ty.Type -> Text -> Llvm.Code -> Result(
     Ir.Error,
     Llvm.Code
 ) {
     (ctx, at, duplicate, t, v, code) => {
-        items := paths(Llvm.storage(ctx), at, "", t)?;
+        items := fields(Llvm.storage(ctx), at, t)?;
         match {
             (true) => Ok(code),
             (false) => {
@@ -56,7 +70,7 @@ pub reference :: Llvm.Context -> usize -> bool -> Ty.Type -> Text -> Llvm.Code -
                 repr := Llvm.ty(ctx, at, t)?;
                 // The helper visits exactly these physical pointer paths.
                 // Each node stores its own destructor in the object header.
-                key := Text.join("\0", ["reference", show(duplicate), repr, show(items)]);
+                key := Text.join("\0", ["reference", show(duplicate), repr, identity(Llvm.storage(ctx), t, items)]);
                 (next, name) := Llvm.requireAs(code, kind, key);
                 Ok(line(next, ["call void @", name, "(", repr, " ", v, ")"]))
             },
@@ -64,37 +78,89 @@ pub reference :: Llvm.Context -> usize -> bool -> Ty.Type -> Text -> Llvm.Code -
     },
 }
 
+// A consuming projection can transfer several fields. Omit their entire
+// subtrees when visiting the remaining pointers, without constructing a
+// modified aggregate. A tagged payload has one extra path component.
+pub remaining :: Storage.Context -> usize -> Ty.Type -> usize -> Array(usize) ->
+    Result(Ir.Error, Array(Array(usize))) {
+    (ctx, at, t, slot, moved) => {
+        all := fields(ctx, at, t)?;
+        match (isEmpty(moved)) {
+            (true) => Ok(all),
+            (false) => {
+                omitted := Items.set(moved);
+                Ok(filter(fn(path) {
+                    match (Array.get(path, 0), Array.get(path, 1)) {
+                        (Some(i), _) if (slot == 0) => !omitted.contains(i),
+                        (Some(k), Some(i)) if (k == slot) => !omitted.contains(i),
+                        (_, _) => true,
+                    }
+                }, all))
+            },
+        }
+    },
+}
+
+pub slot :: Llvm.Frame -> usize -> Llvm.Code -> usize -> bool -> usize -> Array(usize) ->
+    Result(Ir.Error, Llvm.Code) {
+    (f, _, code, r, _, _, _) if (!Text.contains("ptr", Llvm.repr(f, r))) => Ok(code),
+    (f, at, code, r, copy, tag, moved) => {
+        t := physical(f, r);
+        kept := remaining(Llvm.storage(context(f)), at, t, tag, moved)?;
+        match (isEmpty(kept)) {
+            (true) => Ok(code),
+            (false) => {
+                id := match (isEmpty(moved)) {
+                    (true) => identity(Llvm.storage(context(f)), t, kept),
+                    (false) => show(kept),
+                };
+                key := Text.join("\0", ["slot reference", show(copy), Llvm.repr(f, r), id]);
+                (next, name) := Llvm.requireAs(code, Llvm.SlotRefs(t, copy, tag, moved), key);
+                address := ValueAbi.address(Llvm.values(f), r);
+                Ok(line(next, ["call void @", name, "(ptr ", address, ")"]))
+            },
+        }
+    },
+}
+
+register :: Llvm.Frame -> usize -> Llvm.Code -> usize -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, _, code, r, _) if (!Text.contains("ptr", Llvm.repr(f, r))) => Ok(code),
+    (f, at, code, r, copy) => {
+        noted := MemoryReport.reference(f, code, r, copy);
+        match (Llvm.values(f).addresses.contains(r)) {
+            (true) => slot(f, at, noted, r, copy, 0, []),
+            (false) => reference(context(f), at, copy, physical(f, r), reg(r), noted),
+        }
+    },
+}
+
 pub release :: Llvm.Frame -> usize -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
     (f, _, code, r) if (Llvm.borrowed(f, r)) => Ok(code),
-    (f, at, code, r) => reference(
-        context(f),
-        at,
-        false,
-        physical(f, r),
-        reg(r),
-        MemoryReport.reference(f, code, r, false)
-    ),
+    (f, at, code, r) => register(f, at, code, r, false),
 }
 
 pub retain :: Llvm.Frame -> usize -> Llvm.Code -> Ir.Operand -> Result(Ir.Error, Llvm.Code) {
-    (f, at, code, Ir.Dup(r)) => reference(
-        context(f),
-        at,
-        true,
-        physical(f, r),
-        reg(r),
-        MemoryReport.reference(f, code, r, true)
-    ),
+    (f, at, code, Ir.Dup(r)) => register(f, at, code, r, true),
     (_, _, code, _) => Ok(code),
 }
 
-visit :: Text -> Text -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text) {
-    (repr, visitor, (code, work), (i, path)) => {
+visit :: Text -> Text -> bool -> (Llvm.Code, Text) -> (usize, Array(usize)) -> (Llvm.Code, Text) {
+    (repr, visitor, indirect, (code, work), (i, path)) => {
         edge := Text.concat(["%edge", show(i)]);
-        (next, p) := match {
-            ("") => (code, "%value"),
-            (_) => (line(code, [edge, " = extractvalue ", repr, " %value", path]), edge),
-        }(path);
+        indices := map(fn(n) { show(n) }, path);
+        (next, p) := match (indirect, path) {
+            (true, _) => {
+                addr := Text.concat([edge, ".field"]);
+                gep := line(code, [
+                    addr, " = getelementptr ", repr, ", ptr %slot, i32 0, i32 ", Text.join(", i32 ", indices)
+                ]);
+                (line(gep, [edge, " = load ptr, ptr ", addr, ", align 1"]), edge)
+            },
+            (_, []) => (code, "%value"),
+            (_, _) => (line(code, [
+                edge, " = extractvalue ", repr, " %value, ", Text.join(", ", indices)
+            ]), edge),
+        };
         match {
             ("@rc.dup") => (line(next, ["call void @rc.dup(ptr ", p, ")"]), work),
             (_) => {
@@ -110,20 +176,31 @@ pub trace :: Llvm.Context -> Text -> Text -> Text -> Llvm.Code -> Ty.Type -> Res
     (Llvm.Code, Text)
 ) {
     (ctx, repr, visitor, work, code, t) => {
-        fields := paths(Llvm.storage(ctx), 0, "", t)?;
-        Ok(fold(visit(repr, visitor), (code, work), Items.indexed(fields)))
+        edges := fields(Llvm.storage(ctx), 0, t)?;
+        Ok(fold(visit(repr, visitor, false), (code, work), Items.indexed(edges)))
     },
 }
 
-pub helper :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> bool -> Result(Ir.Error, Llvm.Code) {
-    (ctx, code, key, t, copy) => {
+pub helper :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> bool -> Option((usize, Array(usize))) ->
+    Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t, copy, mask) => {
         repr := Llvm.ty(ctx, 0, t)?;
-        first := emit(code, ["define internal void @", key, "(", repr, " %value) {\n"]);
+        signature := match (mask) {
+            (None) => Text.concat([repr, " %value"]),
+            (Some(_)) => "ptr nocapture readonly %slot",
+        };
+        first := emit(code, ["define internal void @", key, "(", signature, ") {\n"]);
         visitor := match {
             (true) => "@rc.dup",
             (false) => "@rc.release",
         }(copy);
-        (next, work) := trace(ctx, repr, visitor, "null", first, t)?;
+        (next, work) := match (mask) {
+            (None) => trace(ctx, repr, visitor, "null", first, t),
+            (Some((tag, moved))) => {
+                fields := remaining(Llvm.storage(ctx), 0, t, tag, moved)?;
+                Ok(fold(visit(repr, visitor, true), (first, "null"), Items.indexed(fields)))
+            },
+        }?;
         done := match {
             (true) => next,
             (false) => line(next, ["call void @rc.drain(ptr ", work, ")"]),

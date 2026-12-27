@@ -1,0 +1,599 @@
+use Ir.{block, blocks, code, params, reg, ty};
+use Text.concat;
+
+// Specialize a closed group of direct calls, never the public interface.
+// A record field copied back into its own position is not a read unless
+// another operation in the group observes it. Keep every non-scalar so
+// the original ownership schedule can still account for all references.
+Record :: union { Record(t: Ty.Type, tag: Text, fields: Array(Ty.Type)) }
+Group :: union { Group(members: Dict.Map(Text, Ir.Body), needed: Set.Set(usize), rebuild: bool) }
+Plan :: union {
+    Plan(item: Record, slots: Array(usize), indices: Dict.Map(usize, usize), view: Ty.Type,
+        suffix: Text, arities: Dict.Map(Text, usize))
+}
+
+scalar :: Ty.Type -> bool {
+    (t) => t == Ty.Name("bool") || Constraints.integer(t) || Constraints.floating(t),
+}
+
+record :: Layout.Context -> Ty.Type -> Option(Record) {
+    (layout, t) if (Layout.record(layout, t)) => {
+        d := Catalog.data(Layout.world(layout), Ty.root(t))?;
+        v := Layout.variants(d).at(0)?;
+        match (size(Tree.parts(v)) > 6 && isEmpty(Ty.variables(t)) && isEmpty(Ty.parameters(t))) {
+            (true) => Some(Record(t, Project.qualify(Library.moduleName(d), Tree.value(v)),
+                Constraints.fields(d, t, v))),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+field :: Record -> Ir.Body -> Dict.Map(usize, usize) -> Ir.Instruction -> Dict.Map(usize, usize) {
+    (item, b, found, Ir.Instruction(_, d, Ir.Project(_, i), [v], _)) if (ty(b, reg(v)) == item.t) =>
+        Dict.insert(found, d, i),
+    (_, _, found, _) => found,
+}
+
+incoming :: Ir.Edge -> Array(Ir.Operand) {
+    (Ir.Edge(_, xs, _)) => xs,
+}
+
+// A join may select an address without reading the aggregate. Track
+// the operands passed to block parameters separately from the test.
+pub transfers :: Ir.End -> Array(Ir.Operand) {
+    (Ir.Jump(e)) => incoming(e),
+    (Ir.Branch(_, _, a, b)) => Items.concat(incoming(a), incoming(b)),
+    (Ir.Return(_)) => [],
+    (Ir.Unset) => [],
+    (Ir.Fail) => [],
+}
+
+uses :: Ir.End -> Array(Ir.Operand) {
+    (Ir.Return(x)) => [x],
+    (e) => match (e) {
+        (Ir.Branch(_, x, _, _)) => transfers(e).append(x),
+        (_) => transfers(e),
+    },
+}
+
+observe :: Dict.Map(usize, usize) -> Set.Set(usize) -> Ir.Operand -> Set.Set(usize) {
+    (fields, seen, v) => match (Dict.get(fields, reg(v))) {
+        (Some(i)) => Set.insert(seen, i),
+        (None) => seen,
+    },
+}
+
+needs :: Record -> Ir.Body -> Dict.Map(usize, usize) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (item, b, fields, seen, Ir.Instruction(_, d, Ir.Construct(_, None), vs, _)) if (ty(b, d) == item.t) =>
+        fold(match {
+            (s, (i, v)) if (Dict.get(fields, reg(v)) == Some(i)) => s,
+            (s, (_, v)) => observe(fields, s, v),
+        }, seen, Items.indexed(vs)),
+    (_, _, fields, seen, Ir.Instruction(_, _, _, vs, _)) => fold(observe(fields), seen, vs),
+}
+
+touches :: Ty.Type -> Ir.Body -> usize -> Array(Ir.Operand) -> bool {
+    (t, b, d, vs) => ty(b, d) == t || Array.any(v => ty(b, reg(v)) == t, vs),
+}
+
+// Reject escapes, opaque operations, polymorphic dispatch and partial
+// application. In particular an equality test can inspect every field.
+walk :: Record -> Ir.Body -> List((Text, Ty.Type)) -> Ir.Instruction ->
+    Result((), List((Text, Ty.Type))) {
+    (item, b, rest, Ir.Instruction(_, d, _, vs, _)) if (!touches(item.t, b, d, vs)) => Ok(rest),
+    (item, b, rest, Ir.Instruction(_, d, Ir.Project(Some(k), _), [v], _)) if (
+        k == item.tag && ty(b, reg(v)) == item.t && ty(b, d) != item.t
+    ) => Ok(rest),
+    (item, b, rest, Ir.Instruction(_, d, Ir.Construct(k, None), _, _)) if (
+        k == item.tag && ty(b, d) == item.t
+    ) => Ok(rest),
+    (_, _, rest, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)) |
+        Ir.Invoke(key, sig), _, _)) => Ok(Cons((key, sig), rest)),
+    (_, _, _, _) => Err(()),
+}
+
+safe :: Record -> Ir.Body -> Ir.Block -> bool {
+    (item, b, Ir.Block(_, _, _, Ir.Branch(test, v, _, bad))) if (ty(b, reg(v)) == item.t) =>
+        test == Ir.Tag(item.tag) && match (block(b, Ir.dest(bad))) {
+            (Ir.Block([], _, [], Ir.Fail)) => true,
+            (_) => false,
+        },
+    (_, _, _) => true,
+}
+
+@tailrec
+collect :: Ir.Module -> Record -> List((Text, Ty.Type)) -> Group -> Option(Group) {
+    (_, _, Nil, group) => Some(group),
+    (m, item, Cons((key, sig), rest), group) => {
+        b := Dict.get(Ir.bodies(m), key)?;
+        match {
+            (_) if (Ir.signature(b) != sig) => None,
+            (true) => collect(m, item, rest, group),
+            (false) if (Ir.arity(b) <= size(params(block(b, 0))) && Set.isEmpty(Ir.schemes(b)) &&
+                Array.all(fn(r) {
+                    t := ty(b, r);
+                    isEmpty(Ty.variables(t)) && isEmpty(Ty.parameters(t))
+                }, params(block(b, 0))) &&
+                isEmpty(Ty.variables(sig)) && isEmpty(Ty.parameters(sig)) &&
+                Dispatch.implementation(Ir.world(m), key, sig) == key &&
+                Array.all(safe(item, b), blocks(b))) => {
+                ops := TailCalls.code(b);
+                more := Result.toOption(Array.tryFold(walk(item, b), rest, ops))?;
+                fields := fold(field(item, b), Dict.empty(), ops);
+                live := fold(needs(item, b, fields), group.needed, ops);
+                seen := fold(observe(fields), live, Array.flatMap(part => uses(Ir.end(part)), blocks(b)));
+                built := group.rebuild || Array.any(match {
+                    (Ir.Instruction(_, d, Ir.Construct(_, None), _, _)) => ty(b, d) == item.t,
+                    (_) => false,
+                }, ops);
+                collect(m, item, more, Group(Dict.insert(group.members, key, b), seen, built))
+            },
+            (_) => None,
+        }(Dict.contains(group.members, key))
+    },
+}
+
+pick :: Array(usize) -> Array(a) -> Array(a) {
+    (indices, xs) => Array.filterMap(i => xs.at(i), indices),
+}
+
+plan :: Record -> Array(usize) -> Text -> Dict.Map(Text, usize) -> Plan {
+    (item, slots, suffix, arities) => {
+        indices := fold(match { (xs, (i, j)) => Dict.insert(xs, j, i) },
+            Dict.empty(), Items.indexed(slots));
+        Plan(item, slots, indices, Ty.Tuple(pick(slots, item.fields)), suffix, arities)
+    },
+}
+
+narrow :: Plan -> Ty.Type -> Ty.Type {
+    (p, t) if (t == p.item.t) => p.view,
+    (_, t) => t,
+}
+
+signature :: Plan -> usize -> Ty.Type -> Ty.Type {
+    (p, n, Ty.Arrow(a, e, z)) if (n > 0) => Ty.Arrow(narrow(p, a), e, signature(p, n - 1, z)),
+    (p, _, t) => narrow(p, t),
+}
+
+instruction :: Plan -> Ir.Body -> Ir.Instruction -> Option(Ir.Instruction) {
+    (p, b, Ir.Instruction(at, d, Ir.Project(_, i), [v], unused)) if (ty(b, reg(v)) == p.item.t) =>
+        Some(Ir.Instruction(at, d, Ir.Project(None, Dict.get(p.indices, i)?), [v], unused)),
+    (p, b, Ir.Instruction(at, d, Ir.Construct(_, None), vs, unused)) if (ty(b, d) == p.item.t) =>
+        Some(Ir.Instruction(at, d, Ir.Tuple, pick(p.slots, vs), unused)),
+    // Specialized callbacks have leading captures in their entry block.
+    // Those are not arguments of the source function's arrow type.
+    (p, b, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)) |
+        Ir.Invoke(key, sig), vs, u)) if (touches(p.item.t, b, d, vs)) => {
+        arity := Dict.get(p.arities, key) orelse size(vs);
+        call := Ir.Invoke(concat([key, p.suffix]), signature(p, arity, sig));
+        Some(Ir.Instruction(at, d, call, vs, u))
+    },
+    (_, _, op) => Some(op),
+}
+
+rewrite :: Plan -> Ir.Body -> Ir.Block -> Ir.Block {
+    (p, b, Ir.Block(ps, _, ops, end)) => {
+        exit := match (end) {
+            (Ir.Branch(Ir.Tag(_), v, yes, _)) if (ty(b, reg(v)) == p.item.t) => Ir.Jump(yes),
+            (_) => end,
+        };
+        Ir.Block(ps, [], Array.filterMap(instruction(p, b), ops), exit)
+    },
+}
+
+worker :: Plan -> Ir.Body -> Ir.Body {
+    (p, Ir.Body(at, sig, n, out, ts, parts, schemes, tails, bindings)) => {
+        b := Ir.Body(at, sig, n, out, ts, parts, schemes, tails, bindings);
+        Ir.Body(at, signature(p, n, sig), n, narrow(p, out), map(narrow(p), ts),
+            map(rewrite(p, b), parts), schemes, tails, [])
+    },
+}
+
+// Removing tag checks can leave a sequence of unconditional jumps. Only
+// flatten a path with no join arguments. In a split build LLVM otherwise
+// has to pass a temporary result between two separately compiled files.
+@tailrec
+linear :: Ir.Module -> Ir.Body -> usize -> Array(Ir.Instruction) -> Option(Ir.Body) {
+    (m, b, id, before) => {
+        part := block(b, id);
+        ops := Items.concat(before, code(part));
+        match (Ir.end(part)) {
+            (_) if (size(ops) > 32) => None,
+            (Ir.Jump(Ir.Edge(next, [], _))) if (isEmpty(params(block(b, next)))) =>
+                linear(m, b, next, ops),
+            (Ir.Return(v)) if (!isEmpty(ops) && Array.all(Callbacks.total(m, b, ops), ops)) =>
+                match (ops.at(size(ops) - 1)) {
+                    (Some(Ir.Instruction(_, d, Ir.Tuple, _, _))) if (reg(v) == d) =>
+                        Some(Ir.replace(b, [Ir.Block(params(block(b, 0)), [], ops, Ir.Return(v))])),
+                    (_) => None,
+                },
+            (_) => None,
+        }
+    },
+}
+
+update :: Ir.Module -> Plan -> Text -> Ir.Body -> Option(Ir.Body) {
+    (m, p, key, b) if (Ir.result(b) == p.view && Ir.arity(b) == size(params(block(b, 0)))) => {
+        node := Catalog.node(Catalog.get(Ir.world(m), key)?);
+        match (Catalog.has(node, "tailrec") || Catalog.has(node, "requireSimd") || Catalog.has(node, "host")) {
+            (true) => None,
+            (false) => linear(m, b, 0, []),
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+// The narrowed body preserves the numbering of the source instructions.
+// Use the original direct call for its file position and the already
+// evaluated registers. Never bring a capture or an effect across a call.
+// Limit expansion per caller, including eliminated projection registers.
+expand :: Dict.Map(Text, Ir.Body) -> Ir.Body -> Ir.Body -> Ir.Body {
+    (helpers, _, b) if (Dict.isEmpty(helpers)) => b,
+    (helpers, src, b) => {
+        limit := size(Ir.types(b)) + 256;
+        fold(match {
+            (body, (i, part)) => fold(fn(current, call) {
+                match (call) {
+                    (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(key, _, Ir.Ordinary)), _, _)) if (
+                        size(Ir.types(current)) < limit && !Ir.tails(src).contains(d)
+                    ) => match (Dict.get(helpers, key)) {
+                        (Some(child)) if (ty(current, d) == Ir.result(child)) =>
+                            Inline.linear(false, current, i, call, child) orelse current,
+                        (_) => current,
+                    },
+                    (_) => current,
+                }
+            }, body, code(part)),
+        }, b, Items.indexed(blocks(src)))
+    },
+}
+
+workers :: Ir.Module -> Plan -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) {
+    (m, p, members) => {
+        lowered := Dict.foldLeft(fn(xs, key, src) {
+            Dict.insert(xs, key, worker(p, src))
+        }, Dict.empty(), members);
+        helpers := Dict.foldLeft(fn(xs, key, b) {
+            match (update(m, p, key, b)) {
+                (Some(child)) => Dict.insert(xs, key, child),
+                (None) => xs,
+            }
+        }, Dict.empty(), lowered);
+        Dict.foldLeft(fn(xs, key, b) {
+            src := Dict.get(members, key) orelse b;
+            Dict.insert(xs, concat([key, p.suffix]), expand(helpers, src, b))
+        }, Dict.empty(), lowered)
+    },
+}
+
+Entry :: union { Entry(Array(Ty.Type), Array(Ir.Instruction), Array(Ir.Operand)) }
+
+argument :: Plan -> usize -> Entry -> (usize, Ty.Type) -> Entry {
+    (p, at, Entry(ts, ops, args), (r, t)) if (p.item.t == t) => {
+        n := size(ts);
+        fields := Array.mapIndexed(fn(j, i) {
+            Ir.Instruction(at, n + j, Ir.Project(Some(p.item.tag), i), [Ir.Take(r)], false)
+        }, p.slots);
+        vs := Array.mapIndexed(fn(j, _) { Ir.Take(n + j) }, p.slots);
+        extended := Items.concat(ts, pick(p.slots, p.item.fields));
+        pack := Ir.Instruction(at, size(extended), Ir.Tuple, vs, false);
+        Entry(extended.append(p.view), Items.concat(ops, fields).append(pack),
+            args.append(Ir.Take(size(extended))))
+    },
+    (_, _, Entry(ts, ops, args), (r, _)) => Entry(ts, ops, args.append(Ir.Take(r))),
+}
+
+// Project once at the original entry. Inside the group even a recursive
+// call or an update from another module carries just the demanded tuple.
+wrapper :: Plan -> Text -> Ir.Body -> bool -> Ir.Body {
+    (p, key, b, capture) => {
+        ts := map(ty(b), params(block(b, 0)));
+        at := Ir.start(b);
+        regs := Items.indices(ts);
+        records := filter(r => Array.get(ts, r) == Some(p.item.t), regs);
+        tests := Array.mapIndexed(fn(i, r) {
+            args := match (i) { (0) => regs, (_) => [] };
+            Ir.Block(args, [], [], Ir.Branch(Ir.Tag(p.item.tag), Ir.Take(r),
+                Ir.edge(i + 1, []), Ir.edge(size(records) + 1, [])))
+        }, records);
+        match (fold(argument(p, at), Entry(ts, [], []), Items.indexed(ts))) {
+            (Entry(types, ops, inputs)) => {
+                name := concat([key, p.suffix]);
+                sig := signature(p, Ir.arity(b), Ir.signature(b));
+                args := match (capture, records) {
+                    (true, [r]) => Items.concat([Ir.Take(r)], inputs),
+                    (_, _) => inputs,
+                };
+                call := Ir.Instruction(at, size(types), Ir.Invoke(name, sig), args, false);
+                done := Ir.Block([], [], ops.append(call), Ir.Return(Ir.Take(size(types))));
+                parts := tests.append(done).append(Ir.Block([], [], [], Ir.Fail));
+                Ir.Body(at, Ir.signature(b), Ir.arity(b), Ir.result(b), types.append(Ir.result(b)),
+                    parts, Set.empty(), Set.empty(), [])
+            },
+        }
+    },
+}
+
+// A recursive update can reuse the original record for fields carried
+// unchanged through every reconstruction. There must be exactly one
+// incoming record and no other source of the narrowed tuple. A join of
+// such tuples preserves the same invariant for every incoming edge.
+Carry :: union {
+    Carry(previous: Plan, current: Plan, dynamic: Array(usize),
+        parent: usize, name: Text, sig: Ty.Type)
+}
+
+closed :: Ty.Type -> Text -> Ir.Body -> Ir.Instruction -> bool {
+    (t, _, b, Ir.Instruction(_, d, _, vs, _)) if (!touches(t, b, d, vs)) => true,
+    (t, _, b, Ir.Instruction(_, d, Ir.Project(None, _), [v], _)) =>
+        ty(b, reg(v)) == t && ty(b, d) != t,
+    (t, _, b, Ir.Instruction(_, d, Ir.Tuple, _, _)) => ty(b, d) == t,
+    (t, name, b, Ir.Instruction(_, d, Ir.Invoke(k, _), _, _)) => name == k && ty(b, d) != t,
+    (_, _, _, _) => false,
+}
+
+varying :: Ty.Type -> Ir.Body -> Dict.Map(usize, usize) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (t, b, origins, changed, Ir.Instruction(_, d, Ir.Tuple, args, _)) if (ty(b, d) == t) =>
+        fold(match {
+            (xs, (i, v)) if (Dict.get(origins, reg(v)) == Some(i)) => xs,
+            (xs, (i, _)) => Set.insert(xs, i),
+        }, changed, Items.indexed(args)),
+    (_, _, _, changed, _) => changed,
+}
+
+carry :: Carry -> Ir.Body -> Ir.Instruction -> Ir.Instruction {
+    (c, b, Ir.Instruction(at, d, Ir.Project(None, i), [v], _)) if (
+        ty(b, reg(v)) == c.previous.view
+    ) => {
+        index := Array.get(c.previous.slots, i) orelse i;
+        match (Dict.get(c.current.indices, index)) {
+            (Some(j)) => Ir.Instruction(at, d, Ir.Project(None, j), [v], false),
+            (None) => Ir.Instruction(at, d, Ir.Project(Some(c.previous.item.tag), index),
+                [Ir.Take(c.parent)], false),
+        }
+    },
+    (c, b, Ir.Instruction(at, d, Ir.Tuple, vs, _)) if (ty(b, d) == c.previous.view) =>
+        Ir.Instruction(at, d, Ir.Tuple, pick(c.dynamic, vs), false),
+    (c, _, Ir.Instruction(at, d, Ir.Invoke(name, _), vs, _)) if (name == c.name) =>
+        Ir.Instruction(at, d, Ir.Invoke(concat([name, ".base"]), c.sig),
+            Items.concat([Ir.Take(c.parent)], vs), false),
+    (_, _, instr) => instr,
+}
+
+separate :: Plan -> Text -> Ir.Body -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) ->
+    Option((Plan, Ir.Body)) {
+    (p, _, _, _, _) if (size(p.slots) < 4) => None,
+    (p, name, src, members, fresh) => {
+        b := Dict.get(fresh, name)?;
+        ops := TailCalls.code(b);
+        inputs := filter(r => ty(b, r) == p.view, params(block(b, 0)));
+        // A generated tuple may coincide with a tuple in the user's
+        // program. Only rewrite the type when every register of that
+        // type came from record narrowing.
+        recursive := match {
+            (Ir.Instruction(_, _, Ir.Invoke(k, _), _, _)) => k == name,
+            (_) => false,
+        };
+        match {
+            ([_]) if (
+                Set.isEmpty(Ir.tails(b)) && Array.any(recursive, ops) &&
+                !Array.any(f => contains(p.view, Ir.types(f)), Dict.values(members)) &&
+                !Array.any(fn(pair) {
+                    (key, other) := pair;
+                    key != name && Ir.anyInstruction(recursive, other)
+                }, Dict.entries(fresh)) &&
+                Array.all(closed(p.view, name, b), ops)
+            ) => {
+                origins := fold(match {
+                    (xs, Ir.Instruction(_, d, Ir.Project(None, i), [v], _)) if (
+                        ty(b, reg(v)) == p.view
+                    ) => Dict.insert(xs, d, i),
+                    (xs, _) => xs,
+                }, Dict.empty(), ops);
+                dynamic := Set.toArray(fold(varying(p.view, b, origins), Set.empty(), ops));
+                slots := pick(dynamic, p.slots);
+                fields := pick(slots, p.item.fields);
+                // Replacing at least three arguments with one pointer saves
+                // two or more lanes. Keep reference transfers in the original plan
+                // whenever an update changes a managed field.
+                match (!isEmpty(slots) && size(slots) + 3 <= size(p.slots) && Array.all(scalar, fields)) {
+                    (false) => None,
+                    (true) => {
+                        next := plan(p.item, slots, concat([p.suffix, ".base"]), p.arities);
+                        n := Ir.arity(b);
+                        sig := signature(next, n, Ir.signature(src));
+                        parent := size(Ir.types(b));
+                        c := Carry(p, next, dynamic, parent, name, sig);
+                        parts := Array.mapIndexed(match {
+                            (i, Ir.Block(ps, _, code, end)) => {
+                                args := match (i) { (0) => Items.concat([parent], ps), (_) => ps };
+                                Ir.Block(args, [], map(carry(c, b), code), end)
+                            },
+                        }, blocks(b));
+                        ts := map(match { (t) if (t == p.view) => next.view, (t) => t }, Ir.types(b));
+                        // Record projections require a dominating constructor test.
+                        // Preserve existing block numbers and append the old entry.
+                        first := Array.get(parts, 0)?;
+                        test := Ir.Block(params(first), [], [], Ir.Branch(Ir.Tag(p.item.tag), Ir.Take(parent),
+                            Ir.edge(size(parts), []), Ir.edge(size(parts) + 1, [])));
+                        start := Ir.Block([], [], code(first), Ir.end(first));
+                        checked := Array.replace(parts, 0, test)?;
+                        body := checked.append(start).append(Ir.Block([], [], [], Ir.Fail));
+                        Some((next, Ir.Body(Ir.start(b), sig, n, Ir.result(b), ts.append(p.item.t),
+                            body, Ir.schemes(b), Ir.tails(b), [])))
+                    },
+                }
+            },
+            (_) => None,
+        }(inputs)
+    },
+}
+
+// A saved snapshot needs the whole record, so the field-demand pass
+// cannot narrow it. Expose a small scalar update at its original call
+// site instead. Only redundant tests of the one constructor may vanish.
+@tailrec
+straight :: Record -> Ir.Body -> usize -> usize -> usize -> Array(Ir.Instruction) -> Option(Array(Ir.Instruction)) {
+    (_, _, _, _, 0, _) => None,
+    (item, b, r, i, left, ops) => {
+        part := block(b, i);
+        next := Items.concat(ops, code(part));
+        match (Ir.end(part)) {
+            (Ir.Branch(Ir.Tag(tag), x, Ir.Edge(k, [], _), bad)) if (
+                tag == item.tag && reg(x) == r && isEmpty(params(block(b, k))) &&
+                Ir.end(block(b, Ir.dest(bad))) == Ir.Fail && isEmpty(code(block(b, Ir.dest(bad))))
+            ) => straight(item, b, r, k, left - 1, next),
+            (Ir.Return(x)) if (!isEmpty(next)) => match (next.at(size(next) - 1)?) {
+                (Ir.Instruction(_, d, Ir.Construct(tag, None), _, false)) if (d == reg(x) && tag == item.tag) =>
+                    Some(next),
+                (_) => None,
+            },
+            (_) => None,
+        }
+    },
+}
+
+patch :: Ir.Module -> Record -> Ir.Body -> usize -> usize -> Ir.Instruction -> Option(Ir.Body) {
+    (m, item, b, index, base, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, Ir.Ordinary)), vs, false)) if (
+        Ir.ty(b, d) == item.t && isEmpty(Ty.variables(sig)) && isEmpty(Ty.parameters(sig)) &&
+        Dispatch.implementation(Ir.world(m), k, sig) == k
+    ) => {
+        child := Dict.get(Ir.bodies(m), k)?;
+        node := Catalog.node(Catalog.get(Ir.world(m), k)?);
+        ps := params(block(child, 0));
+        arg := Array.find(match { ((r, _)) => ty(child, r) == item.t }, Array.zip(ps, vs))?;
+        (source, actual) := arg;
+        match (reg(actual) == base && Ir.signature(child) == sig &&
+            size(Ir.types(child)) <= size(item.fields) + 32 &&
+            !Catalog.has(node, "tailrec") && !Catalog.has(node, "requireSimd") && !Catalog.has(node, "host") &&
+            Array.all(r => source == r || scalar(ty(child, r)), ps)
+        ) {
+            (false) => None,
+            (true) => {
+                ops := straight(item, child, source, 0, size(blocks(child)), [])?;
+                (result, fields) := match (Array.get(ops, size(ops) - 1)?) {
+                    (Ir.Instruction(_, r, _, values, _)) => (r, values),
+                };
+                valid := Array.all(match {
+                    (Ir.Instruction(_, _, Ir.Project(Some(tag), _), [v], _)) =>
+                        tag == item.tag && reg(v) == source,
+                    (Ir.Instruction(_, id, _, _, _)) if (id == result) => true,
+                    (op) => Callbacks.total(m, child, ops, op),
+                }, ops);
+                origins := fold(field(item, child), Dict.empty(), ops);
+                kept := filter(match { ((i, v)) => Dict.get(origins, reg(v)) == Some(i) }, Items.indexed(fields));
+                match (valid && size(kept) * 2 > size(fields)) {
+                    (true) => {
+                        simple := Ir.replace(child, [Ir.Block(ps, [], ops, Ir.Return(Ir.Take(result)))]);
+                        call := Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, Ir.Ordinary)), vs, false);
+                        Inline.linear(false, b, index, call, simple)
+                    },
+                    (false) => None,
+                }
+            },
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+exposePatch :: Ir.Module -> Record -> Text -> Ir.Body -> Option(Ir.Body) {
+    (m, item, key, b) if (Set.size(Ir.tails(b)) == 1 && Array.all(scalar, item.fields)) => {
+        args := params(block(b, 0));
+        source := Array.find(r => ty(b, r) == item.t, args)?;
+        (i, part) := Array.find(match {
+            ((_, Ir.Block(_, _, _, Ir.Return(Ir.Take(d))))) => Ir.tails(b).contains(d),
+            (_) => false,
+        }, Items.indexed(blocks(b)))?;
+        ops := code(part);
+        match (ops.at(size(ops) - 1)?) {
+            (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), xs, _)) if (key == k) => {
+                (_, value) := Array.find(match { ((r, _)) => r == source }, Array.zip(args, xs))?;
+                result := reg(value);
+                _ := match (size(filter(x => reg(x) == result, xs)) == 1 &&
+                    Array.all(match {
+                        (Ir.Instruction(_, r, _, vs, _)) =>
+                            Ir.tails(b).contains(r) || !Array.any(x => reg(x) == result, vs),
+                    }, ops)
+                ) {
+                    (true) => Some(()),
+                    (false) => None,
+                }?;
+                call := Array.find(match { (Ir.Instruction(_, d, _, _, _)) => d == result }, ops)?;
+                body := patch(m, item, b, i, source, call)?;
+                parts := blocks(body);
+                first := block(body, 0);
+                test := Ir.Block(args, [], [], Ir.Branch(Ir.Tag(item.tag), Ir.Take(source),
+                    Ir.edge(size(parts), []), Ir.edge(size(parts) + 1, [])));
+                start := Ir.Block([], [], code(first), Ir.end(first));
+                checked := Array.replace(parts, 0, test)?;
+                Some(Ir.replace(body, checked.append(start).append(Ir.Block([], [], [], Ir.Fail))))
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+install :: Ir.Module -> Record -> Text -> Ir.Body -> Dict.Map(Text, Ir.Body) ->
+    Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (m, item, key, b, bodies) => {
+        required := Items.set(filter(i => !scalar(item.fields.at(i) orelse Ty.Hole),
+            Items.indices(item.fields)));
+        initial := Group(Dict.empty(), required, false);
+        match (collect(m, item, Cons((key, Ir.signature(b)), Nil), initial)) {
+            (Some(Group(members, needed, true))) if (Set.size(needed) * 2 <= size(item.fields)) => {
+                slots := Set.toArray(needed);
+                suffix := concat(["$lambdaFields.", RegistryFiles.digest(key)]);
+                arities := Dict.foldLeft(fn(xs, name, src) {
+                    Dict.insert(xs, name, Ir.arity(src))
+                }, Dict.empty(), members);
+                p := plan(item, slots, suffix, arities);
+                fresh := workers(m, p, members);
+                name := concat([key, suffix]);
+                raw := match (separate(p, name, b, members, fresh)) {
+                    (Some((inner, body))) => {
+                        target := concat([key, inner.suffix]);
+                        specialized := Dict.insert(Dict.remove(fresh, name), target, body);
+                        Dict.insert(specialized, key, wrapper(inner, key, b, true))
+                    },
+                    (None) => Dict.insert(fresh, key, wrapper(p, key, b, false)),
+                };
+                world := Ir.world(m);
+                all := Ir.Module(world, Dict.foldLeft(Dict.insert, bodies, raw));
+                Array.tryFold(match {
+                    (xs, (name, body)) => Ok(Dict.insert(xs, name, Verify.schedule(all, body)?)),
+                }, bodies, Dict.entries(raw))
+            },
+            (_) => match (exposePatch(m, item, key, b)) {
+                (None) => Ok(bodies),
+                (Some(updated)) => Ok(Dict.insert(bodies, key, Verify.schedule(m, updated)?)),
+            },
+        }
+    },
+}
+
+root :: Ir.Module -> Layout.Context -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) ->
+    Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (m, layout, bs, (key, b)) if (size(params(block(b, 0))) >= Ir.arity(b)) => {
+        records := Array.filterMap(fn(r) { record(layout, ty(b, r)) }, params(block(b, 0)));
+        match (Array.find(fn(item) {
+            Ir.result(b) != item.t && Ir.anyInstruction(match {
+                (Ir.Instruction(_, d, Ir.Construct(_, _) | Ir.Direct(_), _, _)) => ty(b, d) == item.t,
+                (_) => false,
+            }, b)
+        }, records)) {
+            (Some(item)) => install(m, item, key, b, bs),
+            (None) => Ok(bs),
+        }
+    },
+    (_, _, bs, _) => Ok(bs),
+}
+
+pub optimize :: Layout.Context -> Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (layout, m) => {
+        bodies := Ir.bodies(m);
+        next := Array.tryFold(root(m, layout), bodies, Dict.entries(bodies))?;
+        Ok(Ir.Module(Ir.world(m), next))
+    },
+}

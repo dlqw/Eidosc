@@ -1,0 +1,363 @@
+// Certificates for the exact LLVM input of a successful extraction.
+// The common digest covers all shared IR and every source function's
+// signature in emission order. The local digest adds the full body.
+// Only remove code inside a function emitted by our own backend. Retain
+// unfamiliar chunks verbatim so the conservative result is a cache miss.
+use Text.concat;
+use RegistryFiles.digest;
+
+pub Group :: union { Group(Array(Text), Array(usize)) }
+
+pub Plan :: union {
+    Plan(Array(Array(Text)), () -> Array(Text), () -> Array(Text), Array(bool) -> bool ->{IO} Option(Text), NativeMemo.Update)
+}
+
+pub symbols :: Text -> Array(Text) {
+    (chunk) => {
+        headers := Text.split("\ndefine ", concat(["\n", chunk]));
+        Array.filterMap(fn(header) {
+            part := Text.split("@", Text.split("\n", header).at(0)?).at(1)?;
+            Text.split("(", part).at(0)
+        }, Array.drop(1, headers))
+    },
+}
+
+helper :: Set.Set(usize) -> (usize, Text) -> Option((usize, Array(Text))) {
+    (owned, (i, text)) if (!Set.contains(owned, i) && Text.startsWith("define ", text) &&
+        Text.endsWith("}\n", text)) => {
+        names := symbols(text);
+        first := names.at(0)?;
+        match (Text.startsWith("gen.", first) || Text.startsWith("native.", first) ||
+            Text.startsWith("worker.", first)) {
+            (true) => Some((i, names)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+bucket :: (usize, Array(Text)) -> u8 {
+    ((_, names)) => {
+        key := names.at(0) orelse "";
+        (Digest.hash(Text.bytes(key)).at(0) orelse 0) % 32
+    },
+}
+
+// Keep entry wrappers, globals and the runtime in the common unit.
+// Large programs can have many thousands of generated helpers. Partition
+// complete definitions by stable name, independent of discovery order.
+pub partition :: Array(Group) -> Llvm.Code -> Array(Group) {
+    (source, Llvm.Code(_, chunks)) if (!isEmpty(source) && size(chunks) >= 2048) => {
+        owned := Items.set(Array.flatMap(indices, source));
+        helpers := Array.filterMap(helper(owned), Items.indexed(chunks));
+        match (size(helpers) >= 1024) {
+            (true) => {
+                extra := map(match {
+                    ((_, items)) => {
+                        (ids, labels) := Array.unzip(items);
+                        Group(fold(Items.concat, [], labels), ids)
+                    },
+                }, Array.groupBy(bucket, helpers));
+                Items.concat(source, extra)
+            },
+            (false) => source,
+        }
+    },
+    (source, _) => source,
+}
+
+pub names :: Group -> Array(Text) {
+    (Group(symbols, _)) => symbols,
+}
+
+frame :: Text -> Array(Text) {
+    (s) => [show(Text.byteLength(s)), "/", s],
+}
+
+hash :: Array(Text) -> Text {
+    (parts) => digest(concat(Array.flatMap(frame, parts))),
+}
+
+pub header :: Text -> Text -> Text {
+    (bodyText, chunk) => {
+        sections := Text.split("\ndefine ", concat(["\n", chunk]));
+        pieces := map(fn(section) {
+            // Wrappers, attributes outside the body and suffixes still
+            // participate in the key whenever emitted alongside a body.
+            match (Text.split("\n}", section)) {
+                ([body, rest]) => match (Text.split(" {\n", body)) {
+                    ([signature, _]) => concat([signature, " {\n", bodyText, "}", rest]),
+                    (_) => section,
+                },
+                (_) => section,
+            }
+        }, Array.drop(1, sections));
+        Text.join("\ndefine ", Items.concat([sections.at(0) orelse ""], pieces))
+    },
+}
+
+// A modular text symbol is a digest of the exact bytes that determine
+// its type and value. Every use includes that symbol in its own code
+// digest. Only the separate literal object needs the entire table.
+literal :: Text -> bool {
+    (line) => Text.startsWith("@text.s", line),
+}
+
+pub indices :: Group -> Array(usize) {
+    (Group(_, offsets)) => offsets,
+}
+
+// A digest and an LLVM stub belong to the same exact chunk. Restoring
+// them avoids repeatedly splitting and hashing all unchanged functions.
+pub index :: Text -> (Text, Text) {
+    (chunk) => match (Text.contains("define ", chunk)) {
+        (true) => (digest(chunk), header("  unreachable\n", chunk)),
+        (false) => (digest(chunk), chunk),
+    },
+}
+
+// A direct worker is emitted next to its original entry. A reference
+// to either symbol keeps the entire pair. Only a self-contained,
+// single-slot dictionary has no dependencies outside its own chunk.
+entry :: Text -> Option(Text) {
+    (tail) => match (Text.split("(", tail).at(0)?) {
+        (name) if ((Text.startsWith("native.", name) || Text.startsWith("ed_", name) ||
+            Text.startsWith("gen.", name)) && endName(Text.bytes(name), 0) == Text.byteLength(name)) =>
+            Some(name),
+        (_) => None,
+    },
+}
+
+definition :: Text -> Option(Text) {
+    (stub) if (Text.startsWith("\ndefine ", stub) && Text.endsWith(" {\n  unreachable\n}\n", stub)) =>
+        match (Text.split("@", stub)) {
+            ([_, tail]) if (Text.lineCount(stub) == 4) => entry(tail),
+            (["\ndefine internal void ", worker, table, link, tail]) if (Text.lineCount(stub) == 8) => {
+                name := entry(tail)?;
+                match (Text.startsWith(concat(["worker.", name, "(ptr %dictionary, ptr %output, "]), worker) &&
+                    Text.endsWith(" {\n  unreachable\n}\n", worker) &&
+                    table == concat(["dict.", name, " = private constant [1 x ptr] [ptr "]) &&
+                    Text.startsWith(concat(["worker.", name, "]\ndefine "]), link)) {
+                    (true) => Some(name),
+                    (false) => None,
+                }
+            },
+            ([_, first, second]) if (Text.lineCount(stub) == 7 &&
+                Text.contains(" {\n  unreachable\n}\ndefine internal fastcc ", first)) => {
+                name := entry(first)?;
+                match (Text.startsWith(concat(["value.", name, "("]), second)) {
+                    (true) => Some(name),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        },
+    (_) => None,
+}
+
+// header adds one separator even for a chunk starting with a newline.
+leaf :: Text -> Option(Text) {
+    (stub) if (Text.startsWith("\n\ndefine ", stub)) => definition(Text.slice(stub, 1, Text.byteLength(stub))?),
+    (stub) => definition(stub),
+}
+
+@tailrec
+endName :: Array(u8) -> usize -> usize {
+    (bytes, i) => match (bytes.at(i)) {
+        (Some(c)) if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
+            (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 45 || c == 36) =>
+            endName(bytes, i + 1),
+        (_) => i,
+    },
+}
+
+reference :: Set.Set(Text) -> Text -> Set.Set(Text) {
+    (used, tail) => match (endName(Text.bytes(tail), 0)) {
+        (0) => used,
+        (n) => Set.insert(used, Text.slice(tail, 0, n) orelse ""),
+    },
+}
+
+// Native startup code includes assembly for stack probes and system
+// calls. These fixed snippets do not reference generated functions.
+// Retain all stubs for any ambiguous or escaped assembly reference.
+assembly :: bool -> Text -> bool {
+    (true, _) => true,
+    (_, line) if (Text.contains(" asm ", line)) =>
+        !Text.contains("\"", line) || Text.contains("\\", line) ||
+        Text.contains("ed_", line) || Text.contains("gen.", line) || Text.contains("native.", line) ||
+        Text.contains("value.", line) || Text.contains("text.s", line) ||
+        Text.contains("worker.", line) || Text.contains("dict.", line),
+    (_, _) => false,
+}
+
+// Llvm.text encodes every payload byte as a hexadecimal escape.
+// Only its private one-line constants have no outgoing references.
+textName :: Text -> Option(Text) {
+    (line) if (literal(line) && Text.endsWith("\"}, align 8", line)) => {
+        start := Text.byteLength("@text.s");
+        end := start + 64;
+        rest := Text.slice(line, end, Text.byteLength(line))?;
+        match (Text.startsWith(" = private unnamed_addr constant {%header, i64, [", rest) &&
+            !Text.contains("@", rest) && RegistryFiles.validDigest(Text.slice(line, start, end) orelse "")) {
+            (true) => Text.slice(line, 1, end),
+            (false) => None,
+        }
+    },
+    (_) => None,
+}
+
+// llvm-extract preserves the relative order of imported declarations.
+// Discovery order can change even if a unit and every symbol it uses
+// are unchanged. Give complete definitions a stable order before LLVM
+// sees them. Keep each entry with its worker and leave all fragments
+// of the startup function together, in their original order.
+definitions :: Array(Text) -> Text {
+    (parts) => {
+        (functions, fixed) := Array.partition(fn(text) {
+            Text.endsWith("}\n", text) && (Text.startsWith("define ", text) ||
+                Text.startsWith("\ndefine ", text) || Text.startsWith("\n\ndefine ", text))
+        }, parts);
+        // A stub and its original must sort at the same position. Their
+        // first lines agree up to the separator inserted by header.
+        normalized := map(match {
+            (text) if (Text.startsWith("\n\ndefine ", text)) => Text.slice(text, 2, Text.byteLength(text)) orelse text,
+            (text) if (Text.startsWith("\ndefine ", text)) => Text.slice(text, 1, Text.byteLength(text)) orelse text,
+            (text) => text,
+        }, functions);
+        concat([concat(fixed), "\n", concat(Array.sort(normalized))])
+    },
+}
+
+// Read references only from complete bodies, globals and retained
+// declarations. Counts in comments or strings may keep an extra stub.
+// Quoted identifiers need escaping rules, so keep the complete input.
+pruned :: Text -> Text -> Set.Set(usize) -> Array(Text) -> bool -> Text {
+    (prefix, suffix, keep, parts, savedStrings) if (size(parts) >= 256 && Set.size(keep) * 4 < size(parts)) => {
+        choices := Array.mapIndexed(fn(i, item) {
+            match (Set.contains(keep, i)) {
+                (true) => None,
+                (false) => leaf(item),
+            }
+        }, parts);
+        fixed := Array.filterMap(match {
+            ((text, None)) => Some(text),
+            (_) => None,
+        }, Array.zip(parts, choices));
+        body := concat(fixed);
+        lines := match (savedStrings) {
+            (false) => [(prefix, None)],
+            (true) => map(line => (line, textName(line)), Text.split("\n", prefix)),
+        };
+        active := Array.filterMap(match {
+            ((line, None)) => Some(line),
+            (_) => None,
+        }, lines);
+        source := concat([Text.join("\n", active), suffix, body]);
+        match (Text.contains("@\"", source) || Text.contains(" asm ", body) ||
+            Text.contains(" asm ", suffix) || (Text.contains(" asm ", prefix) &&
+                Text.foldLines(assembly, false, prefix))) {
+            (true) => concat([prefix, definitions(parts), suffix]),
+            (false) => {
+                names := Text.foldSplit(reference, Set.empty(), "@", source);
+                header := Text.join("\n", Array.filterMap(match {
+                    ((_, Some(k))) if (!Set.contains(names, k)) => None,
+                    ((line, _)) => Some(line),
+                }, lines));
+                kept := Array.filterMap(match {
+                    ((_, Some(k))) if (!Set.contains(names, k) &&
+                        !Set.contains(names, concat(["value.", k])) &&
+                        !Set.contains(names, concat(["worker.", k])) &&
+                        !Set.contains(names, concat(["dict.", k]))) => None,
+                    ((item, _)) => Some(item),
+                }, Array.zip(parts, choices));
+                concat([header, definitions(kept), suffix])
+            },
+        }
+    },
+    (prefix, suffix, _, parts, _) => concat([prefix, definitions(parts), suffix]),
+}
+
+// A source extraction never needs the body of an unselected function.
+// Keep linkage, calling conventions, type definitions and globals intact.
+// Only shorten a complete definition with a recognized backend header.
+// The caller has already restored and checked the objects omitted here.
+pub reduce :: Text -> Text -> Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(bool) -> bool -> Text {
+    (prefix, suffix, [], chunks, _, _, _) => concat([prefix, concat(chunks), suffix]),
+    (prefix, suffix, _, chunks, _, [], _) => concat([prefix, definitions(chunks), suffix]),
+    (prefix, suffix, groups, chunks, saved, required, savedStrings) => {
+        selected := Array.flatMap(match {
+            ((g, true)) => indices(g),
+            ((_, false)) => [],
+        }, Array.zip(groups, required));
+        keep := Items.set(selected);
+        parts := Array.mapIndexed(fn(i, chunk) {
+            match (Set.contains(keep, i), saved.at(i)) {
+                (true, _) => chunk,
+                (false, Some((_, stub))) => stub,
+                (false, None) => match (index(chunk)) { ((_, stub)) => stub },
+            }
+        }, chunks);
+        pruned(prefix, suffix, keep, parts, savedStrings)
+    },
+}
+
+context :: Array(Group) -> Array((Text, Text)) -> Array(Text) -> Text {
+    (groups, rows, data) => {
+        selected := Items.set(Array.flatMap(indices, groups));
+        visible := Array.mapIndexed(match {
+            (i, (_, stub)) if (Set.contains(selected, i)) => stub,
+            (_, (stamp, _)) => stamp,
+        }, rows);
+        hash([hash(filter(line => !literal(line), data)), hash(visible), hash(map(g => hash(names(g)), groups))])
+    },
+}
+
+certificates :: Text -> Array(Group) -> Array((Text, Text)) -> Array(Text) -> Array(Text) {
+    (common, groups, rows, data) => {
+        strings := filter(literal, data);
+        fixed := match (isEmpty(strings)) {
+            (true) => [common],
+            (false) => [common, digest(concat([common, hash(strings)]))],
+        };
+        sources := map(fn(g) {
+            code := map(fn(i) {
+                match (rows.at(i)) { (Some((stamp, _))) => stamp, (None) => "" }
+            }, indices(g));
+            digest(concat([common, hash(names(g)), hash(code)]))
+        }, groups);
+        Items.concat(fixed, sources)
+    },
+}
+
+pub keys :: Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(Text) -> Array(Text) {
+    (groups, chunks, saved, data) => {
+        rows := match (size(saved) == size(chunks)) {
+            (true) => saved,
+            (false) => map(index, chunks),
+        };
+        certificates(context(groups, rows, data), groups, rows, data)
+    },
+}
+
+commonChunks :: Array(Group) -> Array((Text, Text)) -> Array(Text) {
+    (groups, rows) => {
+        selected := Items.set(Array.flatMap(indices, groups));
+        Array.filterMap(match {
+            ((i, (stamp, _))) if (!Set.contains(selected, i)) => Some(stamp),
+            (_) => None,
+        }, Items.indexed(rows))
+    },
+}
+
+// NativeHelpers has checked retained signatures and replayed helper
+// registrations in discovery order. Inserted or removed private symbols
+// do not change a retained reference. Require every shared chunk to
+// match, then compute current body and name digests under the previous
+// declaration list. Never publish the alternate key.
+pub related :: Array(Group) -> Array((Text, Text)) -> Array(Group) -> Array((Text, Text)) ->
+    Array(Text) -> Array(Text) {
+    (before, prior, groups, rows, data) if (commonChunks(before, prior) == commonChunks(groups, rows)) =>
+        certificates(context(before, prior, data), groups, rows, data),
+    (_, _, _, _, _) => [],
+}

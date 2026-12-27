@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+from runtime_api import REQUIRED, SERVICES
 from seed import ROOT
 
 WINDOWS = "x86_64-pc-windows-msvc"
@@ -15,16 +16,6 @@ LINUX = "x86_64-unknown-linux-gnu"
 ARM = "aarch64-unknown-linux-gnu"
 HOST = WINDOWS if os.name == "nt" else ARM if platform.machine() == "aarch64" else LINUX
 BARE = ("x86_64-unknown-none-elf", "aarch64-none-elf")
-SERVICES = {"eidos_host_" + key for key in ("alloc", "realloc", "free", "abort")}
-PUBLIC = set("""arg atomic category clock close codec codec_size f32 f64 fixed
-    locale matches net net_capacity open parse_f32 parse_f64 parse_integer pause
-    read_block render replace_copy replace_length scalars seed shift sleep split
-    stdio system terminal text trim try_close try_open unicode unicode_size utf8 valid_prefix
-    wait_word wide write zone zone_offset""".split())
-REQUIRED = {"eidos_rt_" + key for key in PUBLIC} | SERVICES | {
-    "eidos_start", "eidos_host_main", "eidos_host_putchar", "eidos_cpu_count", "eidos_join", "eidos_launch",
-    "eidos_lock", "eidos_unlock", "eidos_release", "eidos_reserve",
-}
 ARENA = (ROOT / "examples/freestanding/arena.eidos").read_text(encoding="utf-8")
 MANAGED = (ROOT / "examples/freestanding/managed.eidos").read_text(encoding="utf-8")
 # This test host only exercises exit status and the arena. An attempted

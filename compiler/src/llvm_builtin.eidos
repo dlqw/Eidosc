@@ -31,6 +31,9 @@ display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 
 array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => match {
+        ("Float.bits32" | "Float.bits64" | "Float.fromBits32" | "Float.fromBits64") => Ok(
+            ret(f, line(code, ["%v = bitcast ", LlvmAbi.repr(f, 0), " %x to ", LlvmAbi.out(f)]), "%v")
+        ),
         ("lanes") => LlvmArrays.lanes(f, code),
         (key) if (key == "fold" || key == "#fold.range") => LlvmLoop.reduce(f, code),
         (key) if (contains(key, ["#map_array", "#map.range", "filter", "#filter.range"])) => LlvmLoop.transform(
@@ -83,30 +86,8 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         ("len") => LlvmArrays.count(f, code),
         ("Array.size") => LlvmArrays.count(f, code),
         ("Text.byteLength") => LlvmArrays.count(f, code),
-        ("push") => {
-            (next, push) := require(code, Llvm.Push(input(f, 1)));
-            Ok(
-                ret(
-                    f,
-                    line(next, ["call {} @", push, "(", Text.join(", ", LlvmAbi.args(f)), ")"]),
-                    "zeroinitializer"
-                )
-            )
-        },
-        ("buildArray") => {
-            t := LlvmArrays.element(LlvmAbi.result(f))?;
-            (next, alloc) := require(code, Llvm.ArrayNew(t));
-            start := Llvm.emit(
-                next,
-                [
-                    "  %slot = alloca %builder\n  %initial = call ptr @",
-                    alloc,
-                    "(i64 0)\n  store %builder zeroinitializer, ptr %slot\n  store ptr %initial, ptr %slot\n"
-                ]
-            );
-            fill := LlvmCalls.apply(start, "%fill", "{}", "%x", "ptr %slot");
-            Ok(ret(f, line(fill, ["%array = load ptr, ptr %slot"]), "%array"))
-        },
+        ("push") => LlvmArrays.write(f, code),
+        ("buildArray") => LlvmLoop.build(f, code, LlvmLoop.Indirect),
         (key) => Err(failure(0, Text.concat(["unknown native operation ", key]))),
     }(LlvmAbi.name(f)),
 }
@@ -133,6 +114,10 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (_) if (Llvm.bare(context(f)) && requiresOs(key)) => Err(
                 Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))
             ),
+            (_) if (TextParts.producer(key) || TextFields.collect(key) != None) => LlvmSegments.collect(f, code),
+            (_) if (TextFields.scan(key) != None) => LlvmSegments.fields(f, code),
+            (_) if (TextParts.counts(key)) => LlvmSegments.count(f, code),
+            (_) if (TextParts.reduces(key)) => LlvmSegments.reduce(f, code, LlvmLoop.Indirect),
             (_) if (startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
             (_) if (key == "#interpolate" && input(f, 0) == Ty.Name("Text")) => Ok(

@@ -63,7 +63,7 @@ pub propagate :: Emit.Context -> Emit.State -> Tree.Node -> usize -> (Emit.State
             },
         }(bad);
         (err, value) := Emit.op(after, at, Emit.output(ctx), Ir.Construct(bad, None), args);
-        finished := Emit.end(err, Ir.Return(Ir.Take(value)));
+        finished := Emit.finish(ctx, err, value);
         Emit.op(
             Emit.enter(finished, Emit.current(yes)),
             at,

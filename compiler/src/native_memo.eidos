@@ -1,0 +1,446 @@
+// The backend's helper symbols and string names are allocated in emission
+// order. A saved function is reusable only with the same calling conventions,
+// specializations, layout, borrow summaries and namespace effects. Keep the
+// entire snapshot private and never write a failed compilation to it.
+use IrCodec.{number, string, array, ty, readArray, readNumber, readString};
+use Text.concat;
+
+// Each edit has its own plan. Several edits may share the base image.
+pub Paths :: union { Paths(plan: Text, image: Text, calls: Option(Text), delta: bool) }
+pub Store :: union { Off, Store(Paths, Text, bool, BuildTypes.Update) }
+pub Plan :: union { Disabled, Plan(Paths, Text, Array((Text, Text))) }
+pub Update :: union {
+    Skip,
+    Update(Text, Text, usize, usize, Array((Text, Text)), () -> Text),
+    Planned(NativeProof.Update, Update),
+    Closures(StaticCalls.Update, Update),
+    Fragments(NativeFragments.Update, Update),
+    Archived(LlvmArchive.Storage, Update)
+}
+
+pub changes :: Update -> BuildStore.Changes {
+    (Archived(_, update) | Fragments(_, update) | Planned(_, update)) => changes(update),
+    (Closures(StaticCalls.Save(_, _, _, rows), update)) => changes(update) with { calls = !isEmpty(rows) },
+    (Closures(_, update)) => changes(update),
+    (Update(_, ".llvm.delta", _, _, _, _)) => BuildStore.Changes(true, false),
+    (_) => BuildStore.Changes(false, false),
+}
+
+paths :: Text -> BuildStore.History -> Paths {
+    (path, journal) => Paths(
+        concat([path, ".llvm"]), BuildStore.archive(journal), BuildStore.callbacks(journal), BuildStore.overlay(journal)
+    ),
+}
+
+pub storage :: Update -> LlvmArchive.Storage {
+    (Closures(_, update) | Planned(_, update) | Fragments(_, update)) => storage(update),
+    (Archived(archive, _)) => archive,
+    (_) => LlvmArchive.Inline,
+}
+
+pub index :: Update -> Array((Text, Text)) {
+    (Archived(_, update)) => index(update),
+    (Closures(_, update) | Planned(_, update) | Fragments(_, update)) => index(update),
+    (Skip) => [],
+    (Update(_, _, _, _, items, _)) => items,
+}
+
+pub select :: BuildStore.Store -> ModuleIr.Update -> bool -> bool -> Store {
+    (BuildStore.Slot(_, path, journal, _, _), ModuleIr.Update(scope, rows, _, _, types, _), true, read)
+        if (Array.all(match { ((key, _)) => key != "" }, rows)) =>
+        Store(paths(path, journal), BuildTypes.native(scope, types), read && BuildStore.active(journal), types),
+    (_, _, _, _) => Off,
+}
+
+pub resident :: BuildStore.Store -> BuildTypes.EvidenceCache -> bool -> bool -> Store {
+    (BuildStore.Slot(_, path, journal, _, seed), evidence, true, read) => match (BuildTypes.resident(seed, evidence)) {
+        (Some(types)) => Store(paths(path, journal), BuildTypes.native("", types), read && BuildStore.active(journal), types),
+        (None) => Off,
+    },
+    (_, _, _, _) => Off,
+}
+
+pub stats :: Update -> Text {
+    (Archived(_, update) | Fragments(_, update)) => stats(update),
+    (Closures(calls, update)) => concat([stats(update), StaticCalls.stats(calls)]),
+    (Planned(proof, update)) => concat([stats(update), NativeProof.stats(proof)]),
+    (Skip) => "",
+    (Update(_, _, total, hits, _, _)) => concat([
+        " llvmFunctions=", show(total), " reusedLlvmFunctions=", show(hits),
+        " generatedLlvmFunctions=", show(total - hits)
+    ]),
+}
+
+pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
+    (store, output, Archived(archive, update)) => match (LlvmArchive.save(store, output, archive)) {
+        (Ok(_)) => publish(store, output, update),
+        (Err(_)) => (),
+    },
+    (store, output, Fragments(table, update)) => {
+        publish(store, output, update);
+        NativeFragments.publish(store, output, table)
+    },
+    (store, output, Closures(calls, update)) => {
+        publish(store, output, update);
+        StaticCalls.publish(store, output, calls)
+    },
+    (store, output, Planned(proof, update)) => {
+        publish(store, output, update);
+        NativeProof.publish(store, output, proof)
+    },
+    (BuildStore.Slot(root, path, journal, inputs, _), output, Update(key, suffix, _, _, _, encode)) => {
+        file := match (suffix) {
+            (".llvm") => BuildStore.archive(journal),
+            (_) => concat([path, suffix]),
+        };
+        _ := CheckStore.save(root, inputs.append(output), file, key, encode());
+        ()
+    },
+    (_, _, _) => (),
+}
+
+instance :: Array(u8) -> (Text, NativePlan.Instance) -> Array(u8) {
+    (out, (symbol, NativePlan.Instance(key, sig, captures))) =>
+        array(ty, ty(string(string(out, symbol), key), sig), captures),
+}
+
+adapter :: Array(u8) -> (Ty.Type, Array(Ty.Type)) -> Array(u8) {
+    (out, (sig, fields)) => array(ty, ty(out, sig), fields),
+}
+
+summary :: Array(u8) -> Text -> Set.Set(usize) -> Array(u8) {
+    (out, name, args) => array(number, string(out, name), Set.toArray(args)),
+}
+
+pub signature :: Array(u8) -> Text -> Ir.Body -> Array(u8) {
+    (out, key, b) => ty(number(string(out, key), Ir.arity(b)), Ir.signature(b)),
+}
+
+pub identity :: Text -> NativePlan.Order -> Adapters.Table -> Dict.Map(Text, Ir.Body) ->
+    Dict.Map(Text, Set.Set(usize)) -> Set.Set(Text) -> Text {
+    (scope, decls, table, bodies, known, shared) => {
+        shape := array(instance, string([], scope), decls);
+        calls := array(adapter, shape, Adapters.entries(table));
+        sigs := Dict.foldLeft(signature, number(calls, Dict.size(bodies)), bodies);
+        args := Dict.foldLeft(summary, number(sigs, Dict.size(known)), known);
+        key := Digest.hex(Digest.hash(array(string, args, Set.toArray(shared))));
+        concat(["native-code-v17", key])
+    },
+}
+
+pub plan :: Store -> Llvm.Context -> Array(SimdSource.Need) -> Plan {
+    (Store(path, scope, read, _), Llvm.Context(p, _, _, _, _, NativeLoans.Table(entries, known), shared, _), []) => {
+        key := identity(scope, NativePlan.order(p), NativePlan.tables(p), Ir.bodies(NativePlan.program(p)), known, shared);
+        rows := map(match {
+            ((name, NativeLoans.Info(NativePlan.Definition(_, _, body), _, _, _))) =>
+                (name, NativeProof.hash(body)),
+        }, Dict.entries(entries));
+        Plan(match (read) { (true) => path, (false) => Paths("", "", None, false) }, key, rows)
+    },
+    (_, _, _) => Disabled,
+}
+
+step :: Array(u8) -> EmitLog.Step -> Array(u8) {
+    (out, EmitLog.Step(i, name, source, mask, events)) => {
+        header := string(string(number(out, i), name), source);
+        array(IrCodec.section, array(number, header, mask), events)
+    },
+}
+
+readStep :: IrCodec.Input -> Option((IrCodec.Input, EmitLog.Step)) {
+    (input) => {
+        (a, i) := readNumber(input)?;
+        (b, name) := readString(a)?;
+        (c, source) := readString(b)?;
+        (d, mask) := readArray(readNumber, c)?;
+        (e, events) := readArray(IrCodec.readSection, d)?;
+        Some((e, EmitLog.Step(i, name, source, mask, events)))
+    },
+}
+
+group :: Array(u8) -> LlvmParts.Group -> Array(u8) {
+    (out, LlvmParts.Group(names, ids)) => array(number, array(string, out, names), ids),
+}
+
+readGroup :: IrCodec.Input -> Option((IrCodec.Input, LlvmParts.Group)) {
+    (input) => {
+        (a, names) := readArray(readString, input)?;
+        (b, ids) := readArray(readNumber, a)?;
+        Some((b, LlvmParts.Group(names, ids)))
+    },
+}
+
+pub Image :: union {
+    Image(Array((Text, Text)), Array(LlvmParts.Group), Array(EmitLog.Step), Array(Text), Array((Text, Text)))
+}
+
+encode :: Image -> Text {
+    (Image(rows, groups, steps, chunks, index)) => {
+        first := array(group, array(IrCodec.section, [], rows), groups);
+        code := array(string, array(step, first, steps), chunks);
+        Text.fromBytes(array(IrCodec.section, code, index)) orelse ""
+    },
+}
+
+pub decode :: Text -> Option(Image) {
+    (data) => {
+        (a, rows) := readArray(IrCodec.readSection, IrCodec.start(data))?;
+        (b, groups) := readArray(readGroup, a)?;
+        (c, steps) := readArray(readStep, b)?;
+        (d, chunks) := readArray(readString, c)?;
+        (e, index) := readArray(IrCodec.readSection, d)?;
+        match (IrCodec.done(e) && !isEmpty(steps) && !isEmpty(groups) && size(chunks) == size(index)) {
+            (true) => Some(Image(rows, groups, steps, chunks, index)),
+            (false) => None,
+        }
+    },
+}
+
+// One bounded overlay per snapshot. It is signed with the digest of
+// the entire base image. A concurrent base replacement or interrupted
+// write leaves a usable base, never a mixture of unrelated programs.
+delta :: Array((Text, Text)) -> Array((Text, Text)) -> Array(EmitLog.Step) -> Dict.Map(usize, Text) -> Text {
+    (base, rows, steps, changes) => {
+        // Compare with the immutable base, including every earlier edit
+        // in this configuration. Reverting a function removes its patch.
+        stamps := Array.filterMap(match {
+            ((i, (old, row))) if (old != row) => Some((i, row)),
+            (_) => None,
+        }, Items.indexed(Array.zip(base, rows)));
+        first := array(match {
+            (out, (i, row)) => IrCodec.section(number(out, i), row),
+        }, [], stamps);
+        edits := Array.filterMap(match {
+            (EmitLog.Step(i, name, source, mask, events)) if (source != "") => {
+                text := Dict.get(changes, i)?;
+                Some((EmitLog.Step(i, name, source, mask, events), text))
+            },
+            (_) => None,
+        }, steps);
+        result := array(match { (bytes, (item, code)) => string(step(bytes, item), code) }, first, edits);
+        Text.fromBytes(result) orelse ""
+    },
+}
+
+readEdit :: IrCodec.Input -> Option((IrCodec.Input, (EmitLog.Step, Text))) {
+    (input) => {
+        (a, item) := readStep(input)?;
+        (b, code) := readString(a)?;
+        Some((b, (item, code)))
+    },
+}
+
+patch :: IrCodec.Input -> Option((IrCodec.Input, (usize, (Text, Text)))) {
+    (input) => {
+        (next, i) := readNumber(input)?;
+        (after, row) := IrCodec.readSection(next)?;
+        Some((after, (i, row)))
+    },
+}
+
+pub overlay :: Paths -> Text -> Image ->{IO} Option((Array((Text, Text)), Array(EmitLog.Step), Dict.Map(usize, Text))) {
+    (Paths(_, _, _, false), _, _) => None,
+    (Paths(path, _, _, true), signature, Image(base, _, steps, _, _)) => {
+        data := CheckStore.read(concat([path, ".delta"]), signature, 16777216)?;
+        (a, patches) := readArray(patch, IrCodec.start(data))?;
+        (b, edits) := readArray(readEdit, a)?;
+        stamps := fold(match {
+            (out, (i, row)) => Dict.insert(out, i, row),
+        }, Dict.empty(), patches);
+        match (IrCodec.done(b) && Dict.size(stamps) == size(patches) &&
+            Array.all(match { ((i, _)) => i < size(base) }, patches)) {
+            (true) => {
+                rows := Array.mapIndexed(fn(i, row) { Dict.get(stamps, i) orelse row }, base);
+                (updated, changes) := fold(match {
+                    ((table, values), (EmitLog.Step(i, name, source, mask, events), text)) => {
+                        item := EmitLog.Step(i, name, source, mask, events);
+                        (Dict.insert(table, i, item), Dict.insert(values, i, text))
+                    },
+                }, (Dict.empty(), Dict.empty()), edits);
+                actual := map(match {
+                    (EmitLog.Step(i, name, source, mask, events)) if (source != "") =>
+                        Dict.get(updated, i) orelse EmitLog.Step(i, name, source, mask, events),
+                    (item) => item,
+                }, steps);
+                Some((rows, actual, changes))
+            },
+            (false) => None,
+        }
+    },
+}
+
+pub saved :: Text -> Text -> Array((Text, Text)) -> usize -> Dict.Map(usize, Text) -> Image -> Update {
+    (key, signature, base, hits, changes, Image(rows, groups, steps, chunks, index)) => {
+        bytes := fold(fn(n, text) { n + Text.byteLength(text) }, 0, Dict.values(changes));
+        match (signature != "" && size(rows) == size(base) && bytes <= 4194304 && size(changes) * 4 < size(chunks)) {
+            (true) => Update(signature, ".llvm.delta", size(rows), hits, index, fn() { delta(base, rows, steps, changes) }),
+            (false) if (LlvmArchive.separate(groups, chunks)) => {
+                skeleton := LlvmArchive.skeleton(groups, chunks);
+                Archived(LlvmArchive.Save(groups, chunks, index),
+                    Update(key, ".llvm", size(rows), hits, index,
+                        fn() { encode(Image(rows, groups, steps, skeleton, index)) }))
+            },
+            (false) => Update(key, ".llvm", size(rows), hits, index,
+                fn() { encode(Image(rows, groups, steps, chunks, index)) }),
+        }
+    },
+}
+
+pub capture :: Plan -> Llvm.Code -> Array(LlvmParts.Group) -> NativeFragments.Update -> Update {
+    (Plan(_, key, rows), Llvm.Code(Llvm.Unit(_, _, _, _, _, log), chunks), groups, table) if (!isEmpty(groups)) => {
+        image := Image(rows, groups, EmitLog.finish(log), chunks, map(LlvmParts.index, chunks));
+        Fragments(table, saved(key, "", [], NativeFragments.hits(table), Dict.empty(), image))
+    },
+    (_, _, _, _) => Skip,
+}
+
+// Steps reproduce the state in which the following function was emitted.
+// An unedited reference to a replaced string must never silently change
+// its value. A failed check discards this attempt and emits from scratch.
+pub effect :: Llvm.Unit -> (Text, Text) -> Result((), Llvm.Unit) {
+    // Do not re-intern an omitted worker body. A dirty worker call
+    // must match its complete original chunk or use regular emission.
+    (unit, ("w", _) | ("h", _)) => Ok(unit),
+    (Llvm.Unit(defs, names, _, debug, trace, log), (tagged, value)) => {
+        key := Text.slice(tagged, 1, Text.byteLength(tagged)) orelse "";
+        match (Text.slice(tagged, 0, 1)) {
+            (Some("d") | Some("t")) => Ok(Llvm.Unit(Dict.insert(defs, key, value), names, Nil, debug, trace, log)),
+            (Some("n")) if (!Dict.contains(names, key)) =>
+                Ok(Llvm.Unit(defs, Dict.insert(names, key, value), Nil, debug, trace, log)),
+            (Some("s")) if (!Dict.contains(names, key)) =>
+                Ok(Llvm.Unit(defs, Dict.insert(names, key, value), Nil, debug, trace, log)),
+            (Some("u") | Some("s")) if (Dict.get(names, key) == Some(value)) =>
+                Ok(Llvm.Unit(defs, names, Nil, debug, trace, log)),
+            (Some("u")) if (Text.startsWith("text:", key)) => {
+                // The original owner of this literal may have changed.
+                literal := Option.toResult((), Text.slice(key, 5, Text.byteLength(key)))?;
+                (after, id) := Llvm.text(Llvm.begin(Llvm.Unit(defs, names, Nil, debug, trace, log)), literal);
+                match (id == value) {
+                    (true) => {
+                        (unit, _) := Llvm.finish(after);
+                        Ok(unit)
+                    },
+                    (false) => Err(()),
+                }
+            },
+            (Some("q")) if (Dict.contains(defs, key)) => Ok(Llvm.Unit(defs, names, Nil, debug, trace, log)),
+            (Some("r")) => Ok(Llvm.Unit(defs, names, Nil, debug, trace, log)),
+            (_) => Err(()),
+        }
+    },
+}
+
+pub external :: (Text, Text) -> Option((Text, Text)) {
+    (("h", _)) => None,
+    ((key, _)) if (Text.startsWith("u", key)) => None,
+    ((key, _)) if (Text.startsWith("s", key) || Text.startsWith("t", key)) => None,
+    (pair) => Some(pair),
+}
+
+// A new instance may contribute only its own internal definition.
+// Retain the ordinary exact-header rule for all previously known code.
+pub privateBody :: Text -> Text -> bool {
+    (name, stub) if (Text.startsWith("native.", name)) => match (Text.lines(stub)) {
+        (["", header, "  unreachable", "}"]) =>
+            Text.startsWith("define internal fastcc ", header) &&
+            Text.contains(concat(["@", name, "("]), header) && Text.endsWith(" {", header),
+        (_) => false,
+    },
+    (_, _) => false,
+}
+
+pub State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text)) }
+
+pub replay :: (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
+    Set.Set(Text) -> Array((Text, Text)) -> State -> EmitLog.Step -> Result((), State) {
+    (_, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
+        if (source == "" || !Set.contains(dirty, source)) => {
+        next := Array.tryFold(effect, unit, events)?;
+        Ok(State(next, steps.append(EmitLog.Step(i, name, source, mask, events)), edits))
+    },
+    (emit, _, index, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events)) => {
+        (digest, before) := Option.toResult((), index.at(i))?;
+        fresh := Result.mapError(_ => (), emit(Llvm.recordCode(Llvm.begin(unit)), name, source, mask))?;
+        (after, text) := Llvm.finish(fresh);
+        match (after) {
+            (Llvm.Unit(defs, names, _, debug, trace, log)) => {
+                actual := EmitLog.events(log);
+                (stamp, current) := LlvmParts.index(text);
+                compatible := match (digest) {
+                    (_) if (Array.any(match { (("w", _)) => true, (_) => false }, events)) =>
+                        stamp == digest && before == current,
+                    ("") => name == source && privateBody(name, current),
+                    (_) => before == current,
+                };
+                match (compatible && Array.filterMap(external, events) == Array.filterMap(external, actual)) {
+                    (true) => Ok(State(
+                        Llvm.Unit(defs, names, Nil, debug, trace, EmitLog.pause(log)),
+                        steps.append(EmitLog.Step(i, name, source, mask, actual)),
+                        Dict.insert(edits, i, text)
+                    )),
+                    (false) => Err(()),
+                }
+            },
+        }
+    },
+}
+
+pub Snapshot :: opaque union { Snapshot(Text, Text, Text, Image) }
+
+pub load :: Text -> Text ->{IO} Option(Snapshot) {
+    (path, key) => {
+        (signature, bytes) := CheckStore.signed(path, key, 268435456)?;
+        Some(Snapshot(path, key, signature, decode(bytes)?))
+    },
+}
+
+pub stored :: Text -> Text -> Option(Snapshot) ->{IO} Option((Text, Image)) {
+    (path, key, Some(Snapshot(source, prior, signature, image))) if (path == source && key == prior) =>
+        Some((signature, image)),
+    (path, key, _) => match (load(path, key)?) {
+        (Snapshot(_, _, signature, image)) => Some((signature, image)),
+    },
+}
+
+pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->{IO}
+    Option((Llvm.Code, Array(LlvmParts.Group), Update)) {
+    (Disabled, _, _, _) => None,
+    (Plan(Paths("", _, _, _), _, _), _, _, _) => None,
+    (Plan(path, key, rows), prior, Llvm.Code(unit, _), emit) => {
+        (signature, image) := stored(path.image, key, prior)?;
+        match (image) {
+            (Image(base, groups, initialSteps, chunks, index)) if (size(base) == size(rows)) => {
+                (previous, steps, edits) := overlay(path, signature, image) orelse (base, initialSteps, Dict.empty());
+                changed := Array.filterMap(match {
+                    (((name, digest), (old, before))) if (name != old || digest != before) => Some(name),
+                    (_) => None,
+                }, Array.zip(rows, previous));
+                dirty := Items.set(changed);
+                initial := State(unit, [], edits);
+                state := Result.toOption(Array.tryFold(replay(emit, dirty, index), initial, steps))?;
+                match (state) {
+                    (State(last, updated, changes)) => {
+                        code := Array.mapIndexed(fn(i, x) { Dict.get(changes, i) orelse x }, chunks);
+                        stamps := Array.mapIndexed(fn(i, row) {
+                            match (Dict.get(changes, i)) {
+                                (Some(text)) => LlvmParts.index(text),
+                                (None) => row,
+                            }
+                        }, index);
+                        update := saved(key, signature, base, size(rows) - size(changed), changes,
+                            Image(rows, groups, updated, code, stamps));
+                        match (LlvmArchive.separate(groups, chunks), update) {
+                            // Rebase a large overlay from a full emission. A
+                            // skeleton must never become an archive payload.
+                            (true, Archived(_, _)) => None,
+                            (true, _) => Some((Llvm.Code(last, code), groups,
+                                Archived(LlvmArchive.Restore(path.image, index), update))),
+                            (false, _) => Some((Llvm.Code(last, code), groups, update)),
+                        }
+                    },
+                }
+            },
+            (_) => None,
+        }
+    },
+}

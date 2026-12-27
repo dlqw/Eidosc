@@ -2,11 +2,23 @@ use Result.mapError;
 
 // Keep the object independent of all link inputs. The linker and the
 // selected runtime are checked on hits too. Never publish a failed build.
+pub Input :: union {
+    Ready(Text, Array(SimdSource.Need)),
+    Pending(
+        BuildStore.Store,
+        bool ->{IO} Result(Driver.Failure, (Text, Array(SimdSource.Need), bool, Array((Text, Text)), LlvmParts.Plan, ModuleIr.Update))
+    )
+}
+
+pub Config :: union { Bypass(Text), Config(Location.Root, Array(u8), Array(Text)) }
+
 pub Cache :: union { Disabled(Text), Entry(Location.Root, Text, Array(u8), Array(Text)) }
+
+pub Update :: union { Skip, Update(BuildStore.Store, Text, Array((Text, Text))) }
 
 pub capture :: Text -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Text) {
     (program, args, path) => {
-        status := Process.runToFile(program, args, path);
+        status := Process.captureToFile(program, args, path);
         result := match {
             (Ok(Process.Exited(0))) => mapError(Driver.Failure(1), Location.read(path)),
             (Ok(other)) => Err(Driver.Failure(1, Location.error(program, show(other)))),
@@ -17,16 +29,16 @@ pub capture :: Text -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Text) {
     },
 }
 
-pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Text -> Array(Text) ->{IO} Result(
+pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Array(Text) ->{IO} Result(
     Driver.Failure,
-    Cache
+    Config
 ) {
-    (flags, _, _, _, _, _, _) if (flags.contains("--vector-report")) => Ok(
-        Disabled("disabled for --vector-report")
+    (flags, _, _, _, _, _) if (flags.contains("--vector-report")) => Ok(
+        Bypass("disabled for --vector-report")
     ),
-    (flags, _, _, _, _, _, _) if (flags.contains("--no-cache")) => Ok(Disabled("disabled")),
-    (flags, work, opt, llc, options, source, inputs) => match {
-        (None) => Ok(Disabled("disabled")),
+    (flags, _, _, _, _, _) if (flags.contains("--no-cache")) => Ok(Bypass("disabled")),
+    (flags, work, opt, llc, options, inputs) => match {
+        (None) => Ok(Bypass("disabled")),
         (Some(path)) => {
             cwd := mapError(Driver.Failure(1), Location.current())?;
             dir := mapError(Driver.Failure(1), Location.join(cwd, path))?;
@@ -34,7 +46,22 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
             probe := Text.concat([work, "/version"]);
             first := capture(opt, ["--version"], probe)?;
             second := capture(llc, ["--version"], probe)?;
-            search := Targets.setting("PATH", "")?;
+            extract := match (flags.contains("--incremental")) {
+                (true) => Ok([Targets.setting("LLVM_EXTRACT", "llvm-extract")?]),
+                (false) => Ok([]),
+            }?;
+            drivers := Items.concat([opt, llc], extract);
+            pinned := match (cwd) {
+                (Location.Root(style, _)) => Array.all(
+                    tool => Result.unwrapOr(false, Path.isAbsolute(style, tool)), drivers
+                ),
+            };
+            // An absolute executable is independent of the search path.
+            // Still query every driver's version and keep its actual path.
+            search := match (pinned) {
+                (true) => Ok(""),
+                (false) => Targets.setting("PATH", ""),
+            }?;
             sysroot := Targets.setting("EIDOS_SYSROOT", ".")?;
             base := mapError(Driver.Failure(1), Location.join(cwd, sysroot))?;
             library := match {
@@ -46,8 +73,8 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
                 (false) => "public",
             }(flags.contains("--entry-only"));
             parts := [
-                "eidos-opt-llc-v1",
-                "1.7.0",
+                "eidos-opt-llc-v3",
+                Guide.version(),
                 "io-effects-v1",
                 reach,
                 table,
@@ -58,67 +85,149 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
                 second
             ];
             input := fold(Digest.addText, [], Items.concat(parts, options));
-            key := Digest.hash(Digest.addText(input, source));
-            root := match {
+            root := match (cwd) {
                 (Location.Root(style, _)) => Location.Root(style, dir),
-            }(cwd);
-            file := mapError(
-                Driver.Failure(1),
-                Location.join(root, Text.concat([Digest.hex(key), ".artifact"]))
-            )?;
-            Ok(Entry(root, file, key, inputs))
+            };
+            Ok(Config(root, input, inputs))
         },
     }(Dict.get(flags, "--cache-dir")),
+}
+
+pub entry :: Config -> Array(u8) -> Result(Driver.Failure, Cache) {
+    (Bypass(reason), _) => Ok(Disabled(reason)),
+    (Config(root, _, inputs), key) => {
+        file := mapError(
+            Driver.Failure(1),
+            Location.join(root, Text.concat([Digest.hex(key), ".artifact"]))
+        )?;
+        Ok(Entry(root, file, key, inputs))
+    },
 }
 
 digest :: Array(u8) -> Array(u8) -> Array(u8) {
     (key, data) => Digest.hash(Items.concat(key, data)),
 }
 
-pub restore :: Cache -> Text ->{IO} Result(Driver.Failure, bool) {
-    (Disabled(_), _) => Ok(false),
-    (Entry(_, path, key, _), out) => match {
+pub restore :: Cache -> Text -> Option(Text) ->{IO} Result(Driver.Failure, Option(Text)) {
+    (Disabled(_), _, _) => Ok(None),
+    (Entry(_, path, key, _), out, expected) => match {
         (Ok(bytes)) if (size(bytes) > 32) => {
             payload := Array.drop(32, bytes);
+            header := Array.take(32, bytes);
+            checksum := Digest.hex(header);
             match {
-                (false) => Ok(false),
+                (false) => Ok(None),
                 (true) => {
                     mapError(
                         e => Driver.Failure(1, Location.error(out, show(e))),
                         File.writeAllBytes(out, payload)
                     )?;
-                    Ok(true)
+                    Ok(Some(checksum))
                 },
-            }(Array.take(32, bytes) == digest(key, payload))
+            }((expected == None || expected == Some(checksum)) && header == digest(key, payload))
         },
-        (_) => Ok(false),
+        (_) => Ok(None),
     }(File.readAllBytes(path)),
 }
 
-publish :: Cache -> Text ->{IO} Result(Text, ()) {
-    (Disabled(_), _) => Ok(()),
+// A receipt is useful only with the exact toolchain, options and object
+// bytes that produced it. A missing object must still run the frontend.
+probe :: Config -> Input -> Text ->{IO} Result(Driver.Failure, Option((Cache, Text))) {
+    (Config(root, input, paths), Pending(store, _), out) => match (
+        BuildStore.lookup(store, Digest.hex(Digest.hash(input)))
+    ) {
+        (Some((key, checksum))) => {
+            cache := entry(Config(root, input, paths), key)?;
+            match (restore(cache, out, Some(checksum))?) {
+                (Some(_)) => Ok(Some((cache, checksum))),
+                (None) => Ok(None),
+            }
+        },
+        (None) => Ok(None),
+    },
+    (_, _, _) => Ok(None),
+}
+
+generate :: Input ->{IO} Result(
+    Driver.Failure, (Text, Array(SimdSource.Need), BuildStore.Store, Array((Text, Text)))
+) {
+    (Ready(source, needs)) => Ok((source, needs, BuildStore.Off, [])),
+    (Pending(store, compile)) => {
+        (source, needs, clean, files, _, _) := compile(true)?;
+        match (clean && isEmpty(needs)) {
+            (true) => Ok((source, needs, store, files)),
+            (false) => Ok((source, needs, BuildStore.Off, [])),
+        }
+    },
+}
+
+pub prepare :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Input -> Array(Text) -> Text ->{IO} Result(
+    Driver.Failure, (Cache, Option(Text), Text, Array(SimdSource.Need), Update)
+) {
+    (flags, work, opt, llc, args, unit, inputs, out) => {
+        before := BuildTime.start(flags.contains("--timings"));
+        config := select(flags, work, opt, llc, args, inputs)?;
+        cached := probe(config, unit, out)?;
+        match (flags.contains("--explain-cache")) {
+            (true) => CheckStore.explain(match (config, cached) {
+                (Bypass(reason), _) => [reason],
+                (_, Some(_)) => ["whole object verified"],
+                (_, _) => ["no verified whole object for these inputs and tools"],
+            }),
+            (false) => (),
+        };
+        _ := BuildTime.phase(before, "lookup");
+        match (cached) {
+            (Some((cache, checksum))) => Ok((cache, Some(checksum), "", [], Skip)),
+            (None) => {
+                (source, needs, store, files) := generate(unit)?;
+                match (config) {
+                    (Bypass(reason)) => Ok((Disabled(reason), None, source, needs, Skip)),
+                    (Config(_, input, _)) => {
+                        key := Digest.hash(Digest.addText(input, source));
+                        cache := entry(config, key)?;
+                        hit := restore(cache, out, None)?;
+                        next := Update(store, Digest.hex(Digest.hash(input)), files);
+                        Ok((cache, hit, source, needs, next))
+                    },
+                }
+            },
+        }
+    },
+}
+
+pub publish :: Cache -> Text ->{IO} Result(Text, Text) {
+    (Disabled(_), _) => Ok(""),
     (Entry(root, path, key, inputs), object) => {
         data := mapError(e => Location.error(object, show(e)), File.readAllBytes(object))?;
         AtomicFile.mkdir(root)?;
         AtomicFile.protect(inputs, path, "refusing to overwrite a project input with a cache entry")?;
-        AtomicFile.write(path, Items.concat(digest(key, data), data))
+        checksum := digest(key, data);
+        AtomicFile.write(path, Items.concat(checksum, data))?;
+        Ok(Digest.hex(checksum))
     },
 }
 
-pub finish :: Cache -> Text -> bool -> bool ->{IO} Result(Driver.Failure, ()) {
-    (cache, object, hit, stats) => {
-        status := match {
-            (Disabled(reason)) => Ok(reason),
-            (_) if (hit) => Ok("hit"),
-            (_) => {
-                mapError(Driver.Failure(1), publish(cache, object))?;
-                Ok("miss")
+pub finish :: Cache -> Text -> Option(Text) -> bool -> Update -> Text ->{IO} Result(Driver.Failure, ()) {
+    (cache, object, hit, stats, update, output) => {
+        (status, checksum) := match (cache, hit) {
+            (Disabled(reason), _) => Ok((reason, "")),
+            (_, Some(value)) => Ok(("hit", value)),
+            (_, None) => {
+                value := mapError(Driver.Failure(1), publish(cache, object))?;
+                Ok(("miss", value))
             },
-        }(cache)?;
-        _ := match {
+        }?;
+        match (cache, update) {
+            (Entry(_, _, key, _), Update(store, tools, files)) => BuildStore.publish(
+                store, tools, key, checksum, files, output
+            ),
+            (_, _) => (),
+        };
+        _ := match (stats) {
             (true) => Console.errorText(Text.concat(["LLVM cache ", status, "\n"])),
             (_) => true,
-        }(stats);
+        };
         Ok(())
     },
 }

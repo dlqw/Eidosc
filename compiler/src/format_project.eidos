@@ -25,18 +25,18 @@ format :: Source.Buffer -> Result(Text, Text) {
     }(Format.source(src)),
 }
 
-plan :: (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
+plan :: (Source.Buffer -> Result(Text, Text)) -> (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
     Text,
     (Set.Set(Text), Array(Edit))
 ) {
-    (state, Project.Unit(_, owner, _, _, _)) if (owner != "") => Ok(state),
-    ((seen, edits), Project.Unit(_, _, _, Source.Buffer(file, text, bytes, starts), _)) => {
+    (_, state, Project.Unit(_, owner, _, _, _)) if (owner != "") => Ok(state),
+    (transform, (seen, edits), Project.Unit(_, _, _, Source.Buffer(file, text, bytes, starts), _)) => {
         id := identity(file)?;
         path := Result.mapError(e => Location.error(file, show(e)), File.canonicalPath(file))?;
         match {
             (true) => Err(Location.error(file, "overlapping project inputs")),
             (false) => {
-                formatted := format(Source.Buffer(file, text, bytes, starts))?;
+                formatted := transform(Source.Buffer(file, text, bytes, starts))?;
                 pending := match {
                     (true) => edits,
                     (false) => Array.append(edits, Edit(file, path, id, text, formatted)),
@@ -47,14 +47,14 @@ plan :: (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
     },
 }
 
-verify :: Edit ->{IO} Result(Text, ()) {
-    (Edit(file, path, id, original, _)) => {
+verify :: Text -> Edit ->{IO} Result(Text, ()) {
+    (operation, Edit(file, path, id, original, _)) => {
         name := File.canonicalPath(file);
         key := File.identity(path);
         live := File.readAllText(path);
         match {
             (true) => Ok(()),
-            (false) => Err(Location.error(file, "source changed during formatting")),
+            (false) => Err(Location.error(file, Text.concat(["source changed during ", operation]))),
         }(name == Ok(path) && key == Ok(id) && live == Ok(original))
     },
 }
@@ -87,16 +87,16 @@ name :: Ready -> Text {
 }
 
 @tailrec
-publish :: Array(Ready) -> usize ->{IO} Result(Text, ()) {
-    (stages, i) => match {
+publish :: Text -> Array(Ready) -> usize ->{IO} Result(Text, ()) {
+    (operation, stages, i) => match {
         (None) => Ok(()),
         (Some(Ready(edit, stage))) => {
             result := match {
                 (Err(e)) => Err(AtomicFile.abort(stage, e)),
                 (Ok(_)) => AtomicFile.commit(stage),
-            }(verify(edit));
+            }(verify(operation, edit));
             match {
-                (Ok(_)) => publish(stages, i + 1),
+                (Ok(_)) => publish(operation, stages, i + 1),
                 (Err(e)) => {
                     pending := Array.drop(i + 1, stages);
                     details := Text.concat(
@@ -116,18 +116,33 @@ publish :: Array(Ready) -> usize ->{IO} Result(Text, ()) {
 }
 
 @tailrec
-write :: Array(Edit) -> usize -> Array(Ready) ->{IO} Result(Text, ()) {
-    (edits, i, stages) => match {
-        (None) => publish(stages, 0),
+stageAll :: Text -> Array(Edit) -> usize -> Array(Ready) ->{IO} Result(Text, ()) {
+    (operation, edits, i, stages) => match {
+        (None) => publish(operation, stages, 0),
         (Some(edit)) => match {
-            (Ok(stage)) => write(edits, i + 1, Array.append(stages, Ready(edit, stage))),
+            (Ok(stage)) => stageAll(operation, edits, i + 1, Array.append(stages, Ready(edit, stage))),
             (Err(e)) => Err(fold(cleanup, e, Array.reverse(stages))),
         }(prepare(edit)),
     }(Array.get(edits, i)),
 }
 
+write :: Array(Edit) -> usize -> Array(Ready) ->{IO} Result(Text, ()) {
+    (edits, i, stages) => stageAll("formatting", edits, i, stages),
+}
+
 changed :: Edit -> Text {
     (Edit(file, _, _, _, _)) => Text.concat([file, "\n"]),
+}
+
+// Every edit is prepared from the same in-memory project snapshot.
+// Reject aliases of dependencies before committing any replacement.
+pub rewrite :: (Source.Buffer -> Result(Text, Text)) -> Array(Project.Unit) ->{IO} Result(Text, Array(Text)) {
+    (transform, units) => {
+        seen := Array.tryFold(dependency, Set.empty(), units)?;
+        (_, edits) := Array.tryFold(plan(transform), (seen, []), units)?;
+        stageAll("automatic repair", edits, 0, [])?;
+        Ok(map(match { (Edit(file, _, _, _, _)) => file }, edits))
+    },
 }
 
 run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
@@ -137,7 +152,7 @@ run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
     }(Array.get(units, 0)),
     (units, mode) => {
         seen := Array.tryFold(dependency, Set.empty(), units)?;
-        (_, edits) := Array.tryFold(plan, (seen, []), units)?;
+        (_, edits) := Array.tryFold(plan(format), (seen, []), units)?;
         lines := Text.concat(map(changed, edits));
         match {
             ("--check") if (Array.size(edits) > 0) => Ok((lines, 1)),

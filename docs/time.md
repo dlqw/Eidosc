@@ -3,8 +3,8 @@
 [日历示例](../examples/calendar.eidos)会把 Unix 时间戳零转换成东八区的当地时间，并且计算第二天的日期。我们接下来会用解释器和 LLVM 后端分别执行示例。
 
 ```powershell
-.\target\release\eidosc.exe interpret examples/calendar.eidos
-.\target\release\eidosc.exe run examples/calendar.eidos
+eidosc interpret examples/calendar.eidos
+eidosc run examples/calendar.eidos
 ```
 
 两次运行都会得到相同的结果。第一个元组会给出年月日，第二个元组会给出时、分、秒、毫秒和相对于 UTC 的偏移秒数。数字 4 表示星期四。
@@ -38,20 +38,10 @@ Ok(((1970, 1, 1), (8, 0, 0, 0, 28800), 4, (1970, 1, 2)))
 
 如果程序需要不同的初始状态，可以使用 `Random.fromSystem()`。读取宿主种子失败时，函数会返回 `None`。由种子生成的序列可以被复现，因此程序不能将它用于生成密钥或凭证。
 
-[时间和随机数测试](../tests/time.rs)已经覆盖了负时间戳、世纪闰年、时区切换时刻、宿主时钟和固定种子序列。
-
 ## 程序怎样查询地区时区
 
 [时区示例](../examples/time_zones.eidos)会调用 `TimeZone.named("America/New_York")` 来查询纽约的时区。函数会按名称区分大小写。数据库中没有相应的名称时，函数会返回 `None`。取得时区后，程序可以把 Unix 毫秒值传给 `TimeZone.offsetAt`，再用 `TimeZone.at` 得到当地的日期和时间。因为秋季回拨会让同一个当地时间出现两次，所以这两个函数都以确定的 UTC 时刻作为输入。
 
-[内置数据库](../runtime/zones_data.rs)已经采用了 [IANA 时区数据库](https://www.iana.org/time-zones)的 2026f 版。`TimeZone.version()` 会返回这个版本号。程序可以在编译期和运行时查询同一组 598 个名称与别名。数据库没有使用宿主操作系统的本地设置。历史偏移会遵循 TZif 文件中的记录，最后一次变更之后的偏移会遵循该版本的未来规则。因为各地政府仍然可能调整规则，所以这些预测会随数据库的更新而变化。
+[内置数据库](../runtime/native/zone_tables.eidos)已经采用了 [IANA 时区数据库](https://www.iana.org/time-zones)的 2026f 版。`TimeZone.version()` 会返回这个版本号。程序可以在编译期和运行时查询同一组 598 个名称与别名。数据库没有使用宿主操作系统的本地设置。历史偏移会遵循 TZif 文件中的记录，最后一次变更之后的偏移会遵循该版本的未来规则。因为各地政府仍然可能调整规则，所以这些预测会随数据库的更新而变化。
 
-[数据生成器](../runtime/generate_zones.py)会校验 [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/) 的 wheel 文件摘要，并且会把未来的切换时刻按星期分布和闰年情况编成表。生成器会对每个地区核对一个完整的 400 年公历周期。我们接下来先将 `tzdata-2026.6-py2.py3-none-any.whl` 放在 `target/tzdata.whl`，再使用 CPython 3.13 生成表并运行验证程序。日常构建会直接使用仓库中的表。仓库已经保留了[数据许可说明](../runtime/TZDATA-LICENSE.txt)。
-
-```powershell
-python -B runtime/generate_zones.py target/tzdata.whl
-rustc --edition 2024 -O tests/zones/verify.rs -o target/zones-check.exe
-python -B tests/zones/verify.py target/tzdata.whl target/zones-check.exe
-```
-
-[验证脚本](../tests/zones/verify.py)会使用 Python 的 `zoneinfo.ZoneInfo` 读取原始文件，再与 [Rust 查询程序](../tests/zones/verify.rs)对照。当前版本已经通过了 156816 次检查。检查范围包含每个历史变更时刻及其前后一毫秒，也包含从 1800 年到 9998 年的十个抽样年份中的每个月。
+工具包已经包含了时区数据，因此程序可以离线查询。我们可以在[许可说明](../runtime/TZDATA-LICENSE.txt)中查看数据的使用条件。我们在保存需要重现当地时间的记录时，也可以一并保存 UTC 时刻、时区名称和 `TimeZone.version()` 返回的版本号。

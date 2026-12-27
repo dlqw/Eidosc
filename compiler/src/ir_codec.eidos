@@ -1,0 +1,190 @@
+// IR tags and lengths are also UTF-8 boundaries. The derived records follow
+// constructor and field order. Change the cache schema when either changes.
+pub Input :: alias Binary.Input;
+pub start :: Text -> Input { (s) => Binary.startText(s) }
+pub done :: Input -> bool { (input) => Binary.done(input) }
+pub number :: Array(u8) -> usize -> Array(u8) { (out, n) => Binary.putIndex(out, n) }
+pub readNumber :: Input -> Option((Input, usize)) { (input) => Result.toOption(Binary.readIndex(input)) }
+pub string :: Array(u8) -> Text -> Array(u8) { (out, s) => Binary.putText(out, s) }
+pub readString :: Input -> Option((Input, Text)) { (input) => Result.toOption(Binary.readText(input)) }
+
+pub array :: (Array(u8) -> a -> Array(u8)) -> Array(u8) -> Array(a) -> Array(u8) {
+    (write, out, xs) => fold(write, number(out, size(xs)), xs),
+}
+
+@tailrec
+items :: (Input -> Option((Input, a))) -> Input -> usize -> Array(a) -> Option((Input, Array(a))) {
+    (_, input, 0, out) => Some((input, out)),
+    (read, input, n, out) => {
+        (next, x) := read(input)?;
+        items(read, next, n - 1, out.append(x))
+    },
+}
+
+pub readArray :: (Input -> Option((Input, a))) -> Input -> Option((Input, Array(a))) {
+    (read, input) => {
+        (next, n) := readNumber(input)?;
+        items(read, next, n, [])
+    },
+}
+
+pub optional :: (Array(u8) -> a -> Array(u8)) -> Array(u8) -> Option(a) -> Array(u8) {
+    (_, out, None) => out.append(0),
+    (write, out, Some(x)) => write(out.append(1), x),
+}
+
+pub readOptional :: (Input -> Option((Input, a))) -> Input -> Option((Input, Option(a))) {
+    (read, input) => match (readNumber(input)?) {
+        ((next, 0)) => Some((next, None)),
+        ((next, 1)) => {
+            (after, x) := read(next)?;
+            Some((after, Some(x)))
+        },
+        (_) => None,
+    },
+}
+
+pub ty :: Array(u8) -> Ty.Type -> Array(u8) { (out, x) => writeBinary(out, x) }
+pub readTy :: Input -> Option((Input, Ty.Type)) { (input) => Result.toOption(readBinary(input)) }
+
+pub callee :: Array(u8) -> Ir.Callee -> Array(u8) { (out, x) => writeBinary(out, x) }
+pub readCallee :: Input -> Option((Input, Ir.Callee)) { (input) => Result.toOption(readBinary(input)) }
+
+pub dictionary :: Array(u8) -> Ir.Dictionary -> Array(u8) { (out, x) => writeBinary(out, x) }
+pub readDictionary :: Input -> Option((Input, Ir.Dictionary)) { (input) => Result.toOption(readBinary(input)) }
+
+// Quoted code has no persistent representation. Reserve an invalid tag so
+// even a cache containing such an operation cannot reconstruct it.
+impl BinaryCodec(Ir.Op) {
+    writeBinary :: (out, op) => operation(out, op);
+    readBinary :: (input) => Option.toResult(
+        Binary.At(Binary.offset(input), Binary.InvalidValue), readOperation(input)
+    );
+}
+
+arg :: Array(u8) -> Ir.Operand -> Array(u8) { (out, x) => writeBinary(out, x) }
+readArg :: Input -> Option((Input, Ir.Operand)) { (input) => Result.toOption(readBinary(input)) }
+
+pub operation :: Array(u8) -> Ir.Op -> Array(u8) {
+    (out, Ir.Literal(a)) => string(out.append(0), a),
+    (out, Ir.Tuple) => out.append(1),
+    (out, Ir.Elements) => out.append(2),
+    (out, Ir.Vector) => out.append(3),
+    (out, Ir.Binary(a)) => string(out.append(4), a),
+    (out, Ir.Negate) => out.append(5),
+    (out, Ir.Project(a, b)) => number(optional(string, out.append(6), a), b),
+    (out, Ir.Construct(a, b)) => optional(arg, string(out.append(7), a), b),
+    (out, Ir.Closure(a)) => string(out.append(8), a),
+    (out, Ir.Invoke(a, b)) => ty(string(out.append(9), a), b),
+    (out, Ir.Widen) => out.append(10),
+    (out, Ir.Instantiate) => out.append(11),
+    (out, Ir.Quantify) => out.append(12),
+    (out, Ir.Direct(a)) => callee(out.append(13), a),
+    (out, Ir.Partial(a)) => callee(out.append(14), a),
+    (out, Ir.Apply) => out.append(15),
+    (out, Ir.Pack(a)) => dictionary(out.append(16), a),
+    (out, Ir.TypeName) => out.append(17),
+    // Quoted syntax is never restored. Reject the entire module on read.
+    (out, Ir.Quoted(_, _, _)) => out.append(127),
+}
+
+readOperation :: Input -> Option((Input, Ir.Op)) {
+    (source) => match (readNumber(source)?) {
+        ((input, 0)) => {
+            (input1, a) := readString(input)?;
+            Some((input1, Ir.Literal(a)))
+        },
+        ((input, 1)) => Some((input, Ir.Tuple)),
+        ((input, 2)) => Some((input, Ir.Elements)),
+        ((input, 3)) => Some((input, Ir.Vector)),
+        ((input, 4)) => {
+            (input1, a) := readString(input)?;
+            Some((input1, Ir.Binary(a)))
+        },
+        ((input, 5)) => Some((input, Ir.Negate)),
+        ((input, 6)) => {
+            (input1, a) := readOptional(readString, input)?;
+            (input2, b) := readNumber(input1)?;
+            Some((input2, Ir.Project(a, b)))
+        },
+        ((input, 7)) => {
+            (input1, a) := readString(input)?;
+            (input2, b) := readOptional(readArg, input1)?;
+            Some((input2, Ir.Construct(a, b)))
+        },
+        ((input, 8)) => {
+            (input1, a) := readString(input)?;
+            Some((input1, Ir.Closure(a)))
+        },
+        ((input, 9)) => {
+            (input1, a) := readString(input)?;
+            (input2, b) := readTy(input1)?;
+            Some((input2, Ir.Invoke(a, b)))
+        },
+        ((input, 10)) => Some((input, Ir.Widen)),
+        ((input, 11)) => Some((input, Ir.Instantiate)),
+        ((input, 12)) => Some((input, Ir.Quantify)),
+        ((input, 13)) => {
+            (input1, a) := readCallee(input)?;
+            Some((input1, Ir.Direct(a)))
+        },
+        ((input, 14)) => {
+            (input1, a) := readCallee(input)?;
+            Some((input1, Ir.Partial(a)))
+        },
+        ((input, 15)) => Some((input, Ir.Apply)),
+        ((input, 16)) => {
+            (input1, a) := readDictionary(input)?;
+            Some((input1, Ir.Pack(a)))
+        },
+        ((input, 17)) => Some((input, Ir.TypeName)),
+        (_) => None,
+    },
+}
+
+pub body :: Array(u8) -> Ir.Body -> Array(u8) { (out, x) => writeBinary(out, x) }
+// Test receipts and optimized native code do not carry source locations.
+// Encode the same body with zero offsets and no debug bindings, without
+// allocating a second set of blocks, instructions and register arrays.
+instruction :: Array(u8) -> Ir.Instruction -> Array(u8) {
+    (out, Ir.Instruction(_, id, op, args, tail)) =>
+        writeBinary(out, Ir.Instruction(0, id, op, args, tail)),
+}
+
+block :: Array(u8) -> Ir.Block -> Array(u8) {
+    (out, Ir.Block(params, drops, code, end)) => {
+        start := writeBinary(writeBinary(out, params), drops);
+        writeBinary(array(instruction, start, code), end)
+    },
+}
+
+pub behavior :: Array(u8) -> Ir.Body -> Array(u8) {
+    (out, Ir.Body(_, sig, arity, result, types, blocks, schemes, tails, _)) => {
+        head := ty(number(ty(number(out, 0), sig), arity), result);
+        next := array(block, writeBinary(head, types), blocks);
+        number(writeBinary(writeBinary(next, schemes), tails), 0)
+    },
+}
+
+pub section :: Array(u8) -> (Text, Text) -> Array(u8) { (out, x) => writeBinary(out, x) }
+pub readSection :: Input -> Option((Input, (Text, Text))) { (input) => Result.toOption(readBinary(input)) }
+
+complete :: Text -> Option(a) where BinaryCodec(a) {
+    (data) => {
+        (last, value) := Result.toOption(readBinary(start(data)))?;
+        match (done(last)) {
+            (true) => Some(value),
+            (false) => None,
+        }
+    },
+}
+
+pub encode :: Array((Text, Ir.Body)) -> Text {
+    (xs) => Text.fromBytes(Binary.encode(xs)) orelse "",
+}
+pub decode :: Text -> Option(Array((Text, Ir.Body))) { (data) => complete(data) }
+
+pub pack :: Array((Text, Text)) -> Text {
+    (xs) => Text.fromBytes(Binary.encode(xs)) orelse "",
+}
+pub unpack :: Text -> Option(Array((Text, Text))) { (data) => complete(data) }

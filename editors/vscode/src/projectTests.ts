@@ -1,20 +1,9 @@
 import * as vs from 'vscode'
 import * as path from 'node:path'
 import type { Toolchain } from './toolchain'
-import { locations, report as invoke, type Span } from './report'
-
-type Issue = Partial<Span> & { message: string }
-type Case = Span & {
-    name: string
-    status: 'listed' | 'passed' | 'failed' | 'skipped'
-    output: string
-    error: Issue | null
-}
-type Report = { tests: Case[]; diagnostics: Issue[] }
-
-function invokeTests(tool: Toolchain, target: string, selection: string[], signal: AbortSignal) {
-    return invoke<Report>(tool, 'test', target, selection, signal)
-}
+import { locations, report as invoke } from './report'
+import type { LanguageClient } from 'vscode-languageclient/node'
+import * as service from './compilerService'
 
 // Only expose projects opened in this editor. Expanding a project asks the
 // compiler to discover its own tests, with no execution of the test bodies.
@@ -23,7 +12,16 @@ export function projectTests(
     project: (file: string) => string,
     save: (target: string) => Promise<boolean>,
     watcher: vs.FileSystemWatcher,
+    server: LanguageClient,
 ) {
+    async function invokeTests(target: string, selection: string[], signal: AbortSignal) {
+        if (service.available(server)) {
+            const reply = await service.request(server, 'test', target, selection, undefined, signal)
+            if (reply) return service.testReport(reply)
+        }
+        signal.throwIfAborted()
+        return invoke<service.TestReport>(tool, 'test', target, selection, signal)
+    }
     const controller = vs.tests.createTestController('eidos', 'Eidos')
     const lifetime = new AbortController()
     const expanded = new WeakSet<vs.TestItem>()
@@ -57,7 +55,7 @@ export function projectTests(
         root.busy = true
         root.error = undefined
         try {
-            const report = await invokeTests(tool, root.id, ['--offline', '--list'], signal)
+            const report = await invokeTests(root.id, ['--offline', '--list'], signal)
             const locate = locations()
             const ranges = await Promise.all(report.tests.map(locate))
             if (signal.aborted) return false
@@ -159,7 +157,7 @@ export function projectTests(
                         batch.forEach((item) => run.started(item))
                         try {
                             const args = batch.length === 1 ? ['--exact', batch[0].id] : []
-                            const report = await invokeTests(tool, root.id, args, abort.signal)
+                            const report = await invokeTests(root.id, args, abort.signal)
                             const results = new Map(report.tests.map((entry) => [entry.name, entry]))
                             const locate = locations()
                             for (const item of batch) {

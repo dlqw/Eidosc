@@ -1,0 +1,110 @@
+// Replaying an LLVM chunk must reproduce its writes to the module's
+// symbol and declaration tables. Keep references to interned strings too.
+// A caller may use a literal first introduced by a different function.
+pub Step :: union { Step(usize, Text, Text, Array(usize), Array((Text, Text))) }
+pub Log :: union { Off, Modular, Record(List((Text, Text)), List(Step)) }
+
+pub start :: Log -> Log {
+    (_) => Record(Nil, Nil),
+}
+
+pub pause :: Log -> Log {
+    (Record(_, _)) => Modular,
+    (log) => log,
+}
+
+// The symbol for a modular literal identifies both its byte length and
+// its contents. Inserting one string cannot rename later constants.
+pub text :: Log -> Text -> usize -> Text {
+    (Off, _, count) => Text.concat(["@text.", show(count)]),
+    (_, key, _) => Text.concat(["@text.s", RegistryFiles.digest(key)]),
+}
+
+pub helper :: Log -> Text -> usize -> Text {
+    (Off, _, n) => show(n),
+    (_, key, _) => RegistryFiles.digest(key),
+}
+
+event :: Log -> Text -> Text -> Text -> Log {
+    (Record(pending, steps), tag, key, value) =>
+        Record(Cons((Text.concat([tag, key]), value), pending), steps),
+    (log, _, _, _) => log,
+}
+
+pub definition :: Log -> Text -> Text -> Log {
+    (log, key, source) => event(log, "d", key, source),
+}
+
+// Worker identity includes the entire emitted definition. Retain the
+// selected symbol here. The full chunk digest already authenticates the
+// definition and dictionary, including any reference to an earlier worker.
+pub worker :: Log -> Text -> Log {
+    (log, symbol) => event(log, "w", "", symbol),
+}
+
+pub bind :: Log -> Text -> Text -> Log {
+    (log, key, value) => event(log, "n", key, value),
+}
+
+pub require :: Log -> Text -> Text -> Text -> Log {
+    (log, key, value, "") => bind(log, key, value),
+    (log, key, value, request) => event(bind(log, key, value), "r", "", request),
+}
+
+pub literal :: Log -> Text -> Text -> Text -> Log {
+    (log, key, name, source) => event(event(log, "s", key, name), "t", name, source),
+}
+
+pub read :: Log -> Text -> Text -> Log {
+    (log, key, name) => event(log, "u", key, name),
+}
+
+// Preserve references in instruction order. The first registration of
+// a helper can move to a different function after an edit.
+pub reused :: Log -> Text -> Log {
+    (Record(pending, steps), name) => Record(Cons(("h", name), pending), steps),
+    (log, _) => log,
+}
+
+pub observed :: Log -> Text -> Log {
+    (log, key) => event(log, "q", key, ""),
+}
+
+// The registration table only grows within one emission. A later
+// reference to the same helper in this step cannot register it again.
+// Retain the first occurrence per step, since a different step may own
+// the original registration after a caller is added or removed.
+@tailrec
+compact :: List((Text, Text)) -> Set.Set(Text) -> Array((Text, Text)) -> Array((Text, Text)) {
+    (Nil, _, out) => out,
+    (Cons(("h", name), rest), seen, out) if (Set.contains(seen, name)) => compact(rest, seen, out),
+    (Cons((tag, name), rest), seen, out) if (
+        tag == "h" || (Text.startsWith("n", tag) && Text.startsWith("gen.", name))
+    ) => compact(rest, Set.insert(seen, name), out.append((tag, name))),
+    (Cons(item, rest), seen, out) => compact(rest, seen, out.append(item)),
+}
+
+references :: List((Text, Text)) -> Array((Text, Text)) {
+    (pending) => compact(List.reverse(pending), Set.empty(), []),
+}
+
+pub events :: Log -> Array((Text, Text)) {
+    (Record(pending, _)) => references(pending),
+    (_) => [],
+}
+
+pub mark :: Log -> usize -> Text -> Text -> Array(usize) -> Log {
+    (Record(pending, steps), i, name, source, mask) => {
+        step := Step(i, name, source, mask, references(pending));
+        Record(Nil, Cons(step, steps))
+    },
+    (log, _, _, _, _) => log,
+}
+
+pub finish :: Log -> Array(Step) {
+    (Record(items, steps)) => {
+        last := Step(0, "", "", [], references(items));
+        List.toArray(List.reverse(Cons(last, steps)))
+    },
+    (_) => [],
+}

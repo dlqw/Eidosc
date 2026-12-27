@@ -38,22 +38,28 @@ Process :: module {
         (code) if (code < 0) => Signaled(Int.wrapCast(0 - code)),
         (code) => Exited(Int.wrapCast(code)),
     }
-    pub run :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Exit) {
+    command :: Text -> Array(Text) -> Result(System.Error, Text) {
         (program, arguments) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
             Err(System.InvalidArgument),
-        (program, arguments) => {
-            code := invoke(Text.join("\0", fold(Array.append, [program], arguments)))?;
-            Ok(exit(code))
-        },
+        (program, arguments) => Ok(Text.join("\0", fold(Array.append, [program], arguments))),
+    }
+    redirect :: Text -> Array(Text) -> Text -> Result(System.Error, Text) {
+        (_, _, path) if (path == "" || Text.contains("\0", path)) => Err(System.InvalidPath),
+        (program, arguments, path) => Ok(Text.concat([path, "\0", command(program, arguments)?])),
+    }
+    pub run :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Exit) {
+        (program, args) => Ok(exit(invoke(command(program, args)?)?)),
+    }
+    // The child sees EOF on stdin. Both output streams go to stderr.
+    pub runTool :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Exit) {
+        (program, args) => Ok(exit(invokeTool(command(program, args)?)?)),
     }
     // stdout goes to a new file. The child inherits stdin and stderr.
     pub runToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Exit) {
-        (_, _, path) if (path == "" || Text.contains("\0", path)) => Err(System.InvalidPath),
-        (program, arguments, _) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
-            Err(System.InvalidArgument),
-        (program, arguments, path) => {
-            code := invokeOutput(Text.join("\0", fold(Array.append, [path, program], arguments)))?;
-            Ok(exit(code))
-        },
+        (program, args, path) => Ok(exit(invokeOutput(redirect(program, args, path)?)?)),
+    }
+    // Like runToFile, with EOF on stdin.
+    pub captureToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Exit) {
+        (program, args, path) => Ok(exit(invokeCapture(redirect(program, args, path)?)?)),
     }
 }

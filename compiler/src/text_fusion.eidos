@@ -7,8 +7,8 @@ parts :: () -> Ty.Type {
     () => Ty.applied("Array", [Ty.Name("Text")]),
 }
 
-single :: Dict.Map(usize, usize) -> usize -> bool {
-    (counts, r) => Dict.get(counts, r) == Some(1),
+single :: Fusion.Counts -> usize -> bool {
+    (counts, r) => Fusion.reads(counts, r) == Some(1),
 }
 
 appendPart :: usize -> (Array(Ty.Type), Array(Ir.Instruction), usize) -> Ir.Operand -> (
@@ -42,7 +42,7 @@ builder :: Ir.Body -> Option(Ir.Body) {
         inputs := params(entry);
         acc := Array.get(inputs, size(inputs) - 2)?;
         ops := code(entry);
-        counts := fold(Fusion.block, Dict.empty(), bs);
+        counts := Fusion.tally(ts, bs);
         match {
             (
                 Ir.Return(v),
@@ -119,7 +119,7 @@ plan :: Ir.Module -> Ir.Body -> Ir.Instruction -> Option(Change) {
         callback := Array.get(args, 0)?;
         initial := Array.get(args, 1)?;
         r := reg(callback);
-        counts := fold(Fusion.block, Dict.empty(), Ir.blocks(b));
+        counts := Fusion.references(b);
         match {
             (Some((pos, name, fields))) if (single(counts, r)) => {
                 child := builder(Dict.get(bodies(m), name)?)?;
@@ -206,15 +206,15 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
     Ir.Module
 ) {
     (defs, m, (key, b)) => {
-        folds := filter(
-            match {
-                (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), _, _)) => (
-                    k == "fold" || k == "#fold.range"
-                ) && ty(b, d) == Ty.Name("Text"),
-                (_) => false,
-            },
-            TailCalls.code(b)
-        );
+        folds := fold(fn(items, block) {
+            fold(match {
+                (out, inst) => match (inst) {
+                    (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("fold" | "#fold.range", _, Ir.Ordinary)), _, _))
+                        if (ty(b, d) == Ty.Name("Text")) => out.append(inst),
+                    (_) => out,
+                },
+            }, items, code(block))
+        }, [], Ir.blocks(b));
         Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),

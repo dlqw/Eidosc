@@ -2,7 +2,7 @@ pub Invocation :: union {
     Invocation(Names.Index, Library.Decl, Tree.Node, usize, Dict.Map(Text, Ty.Type), Catalog.World)
 }
 
-pub Mode :: union { Runtime, Test(bool), Constant, Macro(Invocation) }
+pub Mode :: union { Runtime, Test(bool, bool), Constant, Macro(Invocation) }
 
 pub Context :: union { Context(Ir.Module, Mode, Array(Text)) }
 
@@ -12,14 +12,62 @@ pub Region :: union { Region(usize, usize, Dict.Map(usize, u8)) }
 
 pub Store :: union { Store(usize, Dict.Map(usize, Region)) }
 
-pub State :: union { State(usize, Array(Text), Array(Array(Value.Data)), (usize, usize), Store) }
+@derive(Binary)
+pub Read :: union { Function(Text), Structure(Text), Layout(Text), Resource(Text, Text) }
+
+pub Trace :: union { Off, Reads(Dict.Map(Text, Read)), Calls(Set.Set(Text)) }
+
+pub identity :: Read -> Text {
+    (Function(k)) => Text.concat(["function ", k]),
+    (Structure(k)) => Text.concat(["fields of type ", k]),
+    (Layout(k)) => Text.concat(["type ", k]),
+    (Resource(owner, name)) => Text.concat(["resource ", owner, " ", name]),
+}
+
+// Runtime tests record concrete bodies without allocating descriptive
+// strings on the evaluator's hot dispatch path.
+note :: Trace -> Read -> Trace {
+    (Calls(names), Function(name)) => match (names.contains(name)) {
+        (true) => Calls(names),
+        (false) => Calls(Set.insert(names, name)),
+    },
+    (Calls(names), _) => Calls(names),
+    (Off, _) => Off,
+    (Reads(items), item) => {
+        key := identity(item);
+        match (Dict.contains(items, key)) {
+            (true) => Reads(items),
+            (false) => Reads(Dict.insert(items, key, item)),
+        }
+    },
+}
+
+pub called :: State -> Array(Text) {
+    (State(_, _, _, _, _, Calls(names))) => Set.toArray(names),
+    (_) => [],
+}
+
+pub State :: union { State(usize, Array(Text), Array(Array(Value.Data)), (usize, usize), Store, Trace) }
+
+pub reads :: State -> Trace {
+    (State(_, _, _, _, _, trace)) => trace,
+}
+
+pub tracking :: State -> Trace -> State {
+    (State(n, xs, slots, syntax, heap, _), trace) => State(n, xs, slots, syntax, heap, trace),
+}
+
+pub dependency :: State -> Read -> State {
+    (State(n, xs, slots, syntax, heap, trace), item) =>
+        State(n, xs, slots, syntax, heap, note(trace, item)),
+}
 
 pub memory :: State -> Store {
-    (State(_, _, _, _, heap)) => heap,
+    (State(_, _, _, _, heap, _)) => heap,
 }
 
 pub updated :: State -> Store -> State {
-    (State(n, xs, slots, syntax, _), next) => State(n, xs, slots, syntax, next),
+    (State(n, xs, slots, syntax, _, trace), next) => State(n, xs, slots, syntax, next, trace),
 }
 
 pub Error :: union { Error(Text, usize, Text, Text) }
@@ -27,16 +75,16 @@ pub Error :: union { Error(Text, usize, Text, Text) }
 pub Site :: union { Site(Text, usize) }
 
 pub start :: Mode -> State {
-    (Runtime) => State(50000000, [], [], (0, 0), Store(4096, Dict.empty())),
-    (_) => State(100000, [], [], (0, 0), Store(4096, Dict.empty())),
+    (Runtime) => State(50000000, [], [], (0, 0), Store(4096, Dict.empty()), Off),
+    (_) => State(100000, [], [], (0, 0), Store(4096, Dict.empty()), Off),
 }
 
 pub syntax :: State -> (usize, usize) {
-    (State(_, _, _, used, _)) => used,
+    (State(_, _, _, used, _, _)) => used,
 }
 
 pub withSyntax :: State -> (usize, usize) -> State {
-    (State(n, xs, slots, _, heap), used) => State(n, xs, slots, used, heap),
+    (State(n, xs, slots, _, heap, trace), used) => State(n, xs, slots, used, heap, trace),
 }
 
 pub program :: Context -> Ir.Module {
@@ -49,12 +97,17 @@ pub world :: Context -> Catalog.World {
 
 pub constant :: Context -> bool {
     (Context(_, Runtime, _)) => false,
-    (Context(_, Test(_), _)) => false,
+    (Context(_, Test(_, _), _)) => false,
     (_) => true,
 }
 
+pub isolated :: Context -> bool {
+    (Context(_, Test(_, isolated), _)) => isolated,
+    (_) => false,
+}
+
 pub capturing :: Context -> bool {
-    (Context(_, Test(json), _)) => json,
+    (Context(_, Test(json, _), _)) => json,
     (_) => false,
 }
 
@@ -68,15 +121,15 @@ pub arguments :: Context -> Array(Text) {
 }
 
 pub fuel :: State -> usize {
-    (State(n, _, _, _, _)) => n,
+    (State(n, _, _, _, _, _)) => n,
 }
 
 pub output :: State -> Text {
-    (State(_, xs, _, _, _)) => Text.concat(xs),
+    (State(_, xs, _, _, _, _)) => Text.concat(xs),
 }
 
 pub write :: State -> Text -> State {
-    (State(n, xs, slots, syntax, heap), s) => State(n, xs.append(s), slots, syntax, heap),
+    (State(n, xs, slots, syntax, heap, trace), s) => State(n, xs.append(s), slots, syntax, heap, trace),
 }
 
 pub fail :: Site -> Text -> Text -> Error {
@@ -89,8 +142,8 @@ pub fault :: Site -> Text -> Error {
 }
 
 pub spend :: Site -> State -> usize -> Result(Error, State) {
-    (_, State(fuel, xs, slots, syntax, heap), n) if (fuel >= n) => Ok(
-        State(fuel - n, xs, slots, syntax, heap)
+    (_, State(fuel, xs, slots, syntax, heap, trace), n) if (fuel >= n) => Ok(
+        State(fuel - n, xs, slots, syntax, heap, trace)
     ),
     (site, _, _) => Err(fail(site, "E503", "evaluation budget exhausted")),
 }
@@ -115,7 +168,7 @@ pub binary :: Context -> Site -> State -> Text -> Ty.Type -> Value.Data -> Value
     Error,
     (State, Value.Data)
 ) {
-    (ctx, site, State(n, xs, slots, syntax, heap), op, t, a, b) => {
+    (ctx, site, State(n, xs, slots, syntax, heap, trace), op, t, a, b) => {
         bounded := constant(ctx);
         limit := match {
             (true) => n,
@@ -126,31 +179,31 @@ pub binary :: Context -> Site -> State -> Text -> Ty.Type -> Value.Data -> Value
             (true) => left,
             (false) => n,
         }(bounded);
-        Ok((State(next, xs, slots, syntax, heap), v))
+        Ok((State(next, xs, slots, syntax, heap, trace), v))
     },
 }
 
 pub builder :: State -> (State, Value.Data) {
-    (State(n, xs, slots, syntax, heap)) => (
-        State(n, xs, slots.append([]), syntax, heap),
+    (State(n, xs, slots, syntax, heap, trace)) => (
+        State(n, xs, slots.append([]), syntax, heap, trace),
         Value.BuilderSlot(size(slots))
     ),
 }
 
 pub push :: Site -> State -> Value.Data -> Value.Data -> Result(Error, State) {
-    (site, State(n, xs, slots, syntax, heap), Value.BuilderSlot(i), v) => {
+    (site, State(n, xs, slots, syntax, heap, trace), Value.BuilderSlot(i), v) => {
         err := fault(site, "builder used outside its scope");
         old := Option.toResult(err, Array.get(slots, i))?;
         next := Option.toResult(err, Array.replace(slots, i, old.append(v)))?;
-        Ok(State(n, xs, next, syntax, heap))
+        Ok(State(n, xs, next, syntax, heap, trace))
     },
     (site, _, _, _) => Err(fault(site, "expected an array builder")),
 }
 
 pub finish :: Site -> State -> Result(Error, (State, Value.Data)) {
-    (site, State(n, xs, slots, syntax, heap)) => {
+    (site, State(n, xs, slots, syntax, heap, trace)) => {
         last := size(slots) - 1;
         values := Option.toResult(fault(site, "missing array builder"), Array.get(slots, last))?;
-        Ok((State(n, xs, Array.take(last, slots), syntax, heap), Value.Elements(values)))
+        Ok((State(n, xs, Array.take(last, slots), syntax, heap, trace), Value.Elements(values)))
     },
 }

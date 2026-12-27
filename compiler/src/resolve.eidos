@@ -42,6 +42,8 @@ builtin :: Names.Space -> Text -> bool {
             "Syntax.failDeclaration",
             "Syntax.failField",
             "Syntax.fieldName",
+            "Syntax.fieldRules",
+            "Syntax.letIn",
             "Syntax.jsonNames",
             "Syntax.jsonDefault",
             "Syntax.jsonSkip",
@@ -59,6 +61,12 @@ builtin :: Names.Space -> Text -> bool {
             "Syntax.split",
             "Syntax.text",
             "Syntax.tuple",
+            "Syntax.literalText",
+            "Syntax.literalInteger",
+            "Syntax.textCases",
+            "Syntax.textLevels",
+            "Syntax.textTable",
+            "Syntax.variantsOf",
             "Syntax.typeOf",
             "Syntax.variants"
         ]
@@ -68,17 +76,21 @@ builtin :: Names.Space -> Text -> bool {
 
 meta :: Names.Index -> Library.Decl -> Names.Space -> Text -> Option((Text, Names.Symbol)) {
     (index, decl, space, name) => {
-        suffix := match {
-            (true) => Text.slice(name, 11, Text.byteLength(name)) orelse "",
-            (false) => name,
-        }(startsWith("Reflection.", name));
-        key := Project.qualify("#reflection", suffix);
         ordinary := Imports.lookup(index, space, decl, name);
-        match {
-            (Some(item), _) if (origin(decl) == Library.Meta) => Some((key, item)),
-            (Some(item), None) => Some((key, item)),
-            (_, _) => ordinary,
-        }(Names.find(index, space, key), ordinary)
+        match (ordinary) {
+            (Some(_)) if (origin(decl) != Library.Meta) => ordinary,
+            (_) => {
+                suffix := match {
+                    (true) => Text.slice(name, 11, Text.byteLength(name)) orelse "",
+                    (false) => name,
+                }(startsWith("Reflection.", name));
+                key := Project.qualify("#reflection", suffix);
+                match (Names.find(index, space, key)) {
+                    (Some(item)) => Some((key, item)),
+                    (None) => ordinary,
+                }
+            },
+        }
     },
 }
 
@@ -98,6 +110,13 @@ resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failur
     (Scope(index, decl, locals, api), node, space, called) => {
         name := value(node);
         match {
+            (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) => {
+                (key, symbol) := Option.toResultElse(
+                    fn() { fault(decl, node, "E200", Text.concat(["unknown name ", name])) },
+                    Imports.macroSymbol(index, decl, name)
+                )?;
+                Names.access(decl, node, Names.Value, false, key, symbol)
+            },
             (Names.Value) if (contains(name, locals)) => Ok(name),
             (Names.Value) if (called && Associated.pending(name)) => Ok(name),
             (Names.Data) if (Tree.upper(name) == false) => Ok(name),
@@ -263,6 +282,7 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
                 body := tryMap(visit(bind(scope, args)), drop(1, parts))?;
                 Ok(Items.concat([args], body))
             },
+            (_) if (isEmpty(parts)) => Ok([]),
             (_) => tryMap(visit(scope), parts),
         }(form(node))?;
         result := Tree.Node(form(node), Tree.start(node), Tree.end(node), name, children);
@@ -289,6 +309,55 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
     },
 }
 
+// Keep lexical scopes even when a sibling expression failed. Macro tokens
+// and quoted templates must remain inert, just as in normal resolution.
+miss :: Array(Driver.Failure) -> Result(Driver.Failure, Text) -> Array(Driver.Failure) {
+    (errors, Err(e)) => errors.append(e),
+    (errors, _) => errors,
+}
+
+inspectStatement :: (Scope, Array(Driver.Failure)) -> Tree.Node -> (Scope, Array(Driver.Failure)) {
+    ((scope, errors), n) => {
+        after := match (form(n)) {
+            (Tree.Let) => bind(scope, first(n)),
+            (_) => scope,
+        };
+        (after, inspect(scope, errors, n))
+    },
+}
+
+inspect :: Scope -> Array(Driver.Failure) -> Tree.Node -> Array(Driver.Failure) {
+    (_, errors, n) if (form(n) == Tree.Quote || syntaxType(n)) => errors,
+    (scope, errors, n) => {
+        found := miss(errors, reference(scope, n));
+        parts := Tree.parts(n);
+        match (form(n)) {
+            (Tree.Call) if (form(first(n)) == Tree.Variable) => {
+                more := miss(found, resolveName(scope, first(n), Names.Value, true));
+                fold(inspect(scope), more, drop(1, parts))
+            },
+            (Tree.Block) => {
+                (_, out) := fold(inspectStatement, (scope, found), parts);
+                out
+            },
+            (Tree.Branch) => {
+                more := inspect(scope, found, first(n));
+                fold(inspect(bind(scope, first(n))), more, drop(1, parts))
+            },
+            (Tree.MacroCall) if (value(n) == "pack" && size(parts) == 2) => {
+                more := miss(found, lookup(scope, first(n), Names.Protocol));
+                fold(inspect(scope), more, drop(1, parts))
+            },
+            (Tree.MacroCall) if (!Expand.ordinary(value(n))) => found,
+            (_) => fold(inspect(scope), found, parts),
+        }
+    },
+}
+
+pub missing :: Names.Index -> Library.Decl -> Array(Driver.Failure) {
+    (index, d) => inspect(Scope(index, d, [], Names.exported(d)), [], Library.node(d)),
+}
+
 pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
     (_, Library.Decl(kind, unit, prefix, Tree.Node(Tree.Module, start, end, name, _))) => Ok(
         Library.Decl(kind, unit, prefix, Tree.Node(Tree.Module, start, end, name, []))
@@ -308,9 +377,10 @@ load :: Project.Loaded ->{IO} Result(Driver.Failure, (Names.Index, Array(Library
     },
 }
 
-pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
-    Driver.Failure,
-    (Names.Index, Array(Library.Decl), Program)
+// Cache declarations before alias substitution. Kind validation must
+// still see all of the arguments originally supplied by the caller.
+pub raw :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
+    Driver.Failure, (Names.Index, Names.Index, Array(Library.Decl))
 ) {
     (library, user) => {
         // Standard macros cannot capture declarations from the importing program.
@@ -323,8 +393,16 @@ pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
             }(origin(d)),
             decls
         )?;
-        expanded := Aliases.expand(index, resolved)?;
-        Ok((isolated, library, expanded))
+        Ok((isolated, index, resolved))
+    },
+}
+
+pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
+    Driver.Failure, (Names.Index, Array(Library.Decl), Program)
+) {
+    (library, user) => {
+        (isolated, index, resolved) := raw(library, user)?;
+        Ok((isolated, library, Aliases.expand(index, resolved)?))
     },
 }
 

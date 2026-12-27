@@ -152,7 +152,7 @@ pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Js
         Rpc.array(items)
     },
     (_, _, file, _, _, (at, symbol)) => {
-        name := LspSymbols.key(symbol);
+        name := Names.macroName(LspSymbols.key(symbol));
         value := match {
             (None) => name,
             (Some(detail)) => Text.concat([name, " :: ", detail]),

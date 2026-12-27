@@ -1,0 +1,546 @@
+use Ir.{blocks, bodies, code, reg, ty};
+use Items.{concat, has};
+
+// The evaluator initially sees only the declarations reachable from
+// the source. Include the possible single-search implementations too.
+pub dependencies :: Text -> Array(Text) {
+    ("Dict.get") => ["Dict.update", "Dict.tryUpdate", "Dict.insertIfAbsent", "Dict.tryInsertIfAbsent"],
+    ("HashMap.get") => ["HashMap.tryUpdate", "HashMap.tryInsertIfAbsent"],
+    ("Dict.contains") => ["Dict.insertIfAbsent", "Dict.tryInsertIfAbsent", "Option.isSome"],
+    ("HashMap.contains") => ["HashMap.tryInsertIfAbsent", "Option.isSome"],
+    (_) => [],
+}
+
+target :: Text -> Text -> Option(Text) {
+    ("Dict.get", "Dict.insert") => Some("Dict.update"),
+    ("Dict.get", "Dict.tryInsert") => Some("Dict.tryUpdate"),
+    ("HashMap.get", "HashMap.tryInsert") => Some("HashMap.tryUpdate"),
+    ("Dict.contains", "Dict.insert") => Some("Dict.insertIfAbsent"),
+    ("Dict.contains", "Dict.tryInsert") => Some("Dict.tryInsertIfAbsent"),
+    ("HashMap.contains", "HashMap.tryInsert") => Some("HashMap.tryInsertIfAbsent"),
+    (_, _) => None,
+}
+
+Site :: union {
+    Site(m: Ir.Module, body: Ir.Body, owner: Text, id: usize, lookup: Text, at: usize, dst: usize,
+        table: usize, key: usize, yes: usize, no: usize, arms: Array(usize))
+}
+
+Path :: union { Path(ops: Array(Ir.Instruction), result: usize) }
+Write :: union { Write(name: Text, at: usize, dst: usize, value: Path, after: Array(Ir.Instruction)) }
+Edit :: union { Edit(Ir.Body, Option((Text, Ir.Body))) }
+
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(
+        "Dict.get" | "HashMap.get" | "Dict.contains" | "HashMap.contains", _, Ir.Ordinary
+    )), [_, _], _)) => true,
+    (_) => false,
+}
+
+safe :: Ty.Type -> bool {
+    (t) => Constraints.integer(t) || t == Ty.Name("Text") || t == Ty.Name("bool"),
+}
+
+polarity :: Ir.Test -> Option(bool) {
+    (Ir.Tag("Some") | Ir.True | Ir.Equal("true")) => Some(true),
+    (Ir.Tag("None") | Ir.Equal("false")) => Some(false),
+    (_) => None,
+}
+
+// Exhaustive matches can have an explicit second tag test. Remove
+// it only if it merely tests the complementary case of this value.
+other :: Ir.Body -> usize -> usize -> bool -> (usize, Array(usize)) {
+    (b, id, r, first) => match {
+        (Ir.Block([], _, [], Ir.Branch(t, x, Ir.Edge(j, [], _), Ir.Edge(k, [], _)))) if (
+            reg(x) == r && polarity(t) == Some(!first) && Ir.end(Ir.block(b, k)) == Ir.Fail &&
+            isEmpty(code(Ir.block(b, k)))
+        ) => (j, [id]),
+        (_) => (id, []),
+    }(Ir.block(b, id)),
+}
+
+site :: Ir.Module -> Text -> Ir.Body -> usize -> Option(Site) {
+    (m, owner, b, id) => {
+        part := Ir.block(b, id);
+        ops := code(part);
+        match (Ir.end(part)) {
+            (Ir.Branch(test, x, Ir.Edge(i, [], _), Ir.Edge(j, [], _))) if (!isEmpty(ops)) => match {
+                (Some(Ir.Instruction(at, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [t, k], _))) if (
+                    reg(x) == d && safe(ty(b, reg(k))) && !isEmpty(dependencies(name)) &&
+                    CollectionFusion.standard(m, name)
+                ) => {
+                    positive := polarity(test)?;
+                    (alt, extra) := other(b, j, d, positive);
+                    (yes, no) := match (positive) { (true) => (i, alt), (false) => (alt, i) };
+                    Some(Site(m, b, owner, id, name, at, d, reg(t), reg(k), yes, no, extra.append(yes).append(no)))
+                },
+                (_) => None,
+            }(ops.at(size(ops) - 1)),
+            (_) => None,
+        }
+    },
+}
+
+// Compare only total scalar expressions. Different input registers
+// must be justified all the way back to identical literals or values.
+// Stop at calls, variable divisors and any effect or uncertain shape.
+same :: Ir.Module -> Ir.Body -> Array(Ir.Instruction) -> Dict.Map(usize, Ir.Instruction) ->
+    usize -> usize -> usize -> bool {
+    (_, _, _, _, _, a, b) if (a == b) => true,
+    (_, _, _, _, 0, _, _) => false,
+    (m, body, ops, defs, fuel, a, b) if (ty(body, a) == ty(body, b)) => match {
+        (Some(Ir.Instruction(p, x, left, xs, u)), Some(Ir.Instruction(q, y, right, ys, v))) if (
+            left == right && size(xs) == size(ys) &&
+            Callbacks.total(m, body, ops, Ir.Instruction(p, x, left, xs, u)) &&
+            Callbacks.total(m, body, ops, Ir.Instruction(q, y, right, ys, v))
+        ) => Array.all(match { ((r, s)) => same(m, body, ops, defs, fuel - 1, reg(r), reg(s)) }, Array.zip(xs, ys)),
+        (_, _) => false,
+    }(Dict.get(defs, a), Dict.get(defs, b)),
+    (_, _, _, _, _, _, _) => false,
+}
+
+sameKey :: Site -> Array(Ir.Instruction) -> usize -> bool {
+    (s, _, k) if (k == s.key) => true,
+    (s, ops, k) => {
+        definitions := concat(code(Ir.block(s.body, s.id)), ops);
+        same(s.m, s.body, definitions, Callbacks.index(definitions), 8, s.key, k)
+    },
+}
+
+insert :: Site -> Ir.Block -> Option(Write) {
+    (s, part) => {
+        ops := code(part);
+        match {
+            (Some((i, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [t, k, v], _)))) if (
+                reg(t) == s.table && sameKey(s, ops, reg(k)) && CollectionFusion.standard(s.m, name)
+            ) => {
+                next := target(s.lookup, name)?;
+                match (CollectionFusion.standard(s.m, next)) {
+                    (true) => Some(Write(next, at, d, Path(Array.take(i, ops), reg(v)), Array.drop(i + 1, ops))),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }(Array.find(match {
+            ((_, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [_, _, _], _))) =>
+                target(s.lookup, name) != None,
+            (_) => false,
+        }, Items.indexed(ops)))
+    },
+}
+
+exit :: Ir.End -> Option((Option(usize), usize)) {
+    (Ir.Return(x)) => Some((None, reg(x))),
+    (Ir.Jump(Ir.Edge(id, [x], _))) => Some((Some(id), reg(x))),
+    (_) => None,
+}
+
+path :: Ir.Block -> Option((usize, Path)) {
+    (Ir.Block([], _, ops, Ir.Jump(Ir.Edge(id, [x], _)))) => Some((id, Path(ops, reg(x)))),
+    (_) => None,
+}
+
+reads :: Path -> Ir.Block {
+    (p) => Ir.Block([], [], p.ops, Ir.Return(Ir.Take(p.result))),
+}
+
+defined :: Ir.Block -> Array(usize) {
+    (part) => concat(Ir.params(part), map(match { (Ir.Instruction(_, d, _, _, _)) => d }, code(part))),
+}
+
+// A candidate region must have no side entrance. A value moved to the
+// callback must have no use beyond the region, including a later return,
+// a retained snapshot, an edge argument or a constructor reuse operand.
+closed :: Site -> usize -> Array(usize) -> Array(Ir.Block) -> bool {
+    (s, out, removed, pieces) => {
+        bs := blocks(s.body);
+        incoming := Array.flatMap(b => Ir.successors(Ir.end(b)), bs);
+        internal := Array.flatMap(b => Ir.successors(Ir.end(b)), pieces);
+        ids := concat([s.dst], Array.flatMap(defined, pieces));
+        local := fold(Fusion.block, Dict.empty(), pieces);
+        all := fold(Fusion.block, Dict.empty(), bs);
+        size(Items.sortedUnique(removed)) == size(removed) &&
+        Array.all(fn(i) {
+            size(filter(x => x == i, incoming)) == size(filter(x => x == i, internal))
+        }, removed) && Array.all(r => r == out || Dict.get(all, r) == Dict.get(local, r), ids)
+    },
+}
+
+branch :: Site -> Ir.Block {
+    (s) => Ir.Block([], [], [], Ir.end(Ir.block(s.body, s.id))),
+}
+
+slice :: Site -> Array(Ir.Block) {
+    (s) => concat([branch(s)], map(Ir.block(s.body), s.arms)),
+}
+
+rebuild :: Site -> Array(usize) -> Array(Ty.Type) -> Array(Ir.Instruction) -> Ir.End -> Ir.Body {
+    (s, removed, ts, ops, end) => {
+        b := s.body;
+        next := Array.mapIndexed(match {
+            (i, Ir.Block(ps, _, prefix, _)) if (i == s.id) =>
+                Ir.Block(ps, [], concat(Array.take(size(prefix) - 1, prefix), ops), end),
+            (i, _) if (has(i, removed)) => Ir.Block([], [], [], Ir.Fail),
+            (_, other) => other,
+        }, blocks(b));
+        names := Array.filterMap(match {
+            (Ir.Binding(_, _, r, _, _)) if (r == s.dst) => None,
+            (Ir.Binding(i, prev, r, name, at)) if (has(i, removed)) => match (
+                Array.any(match { (Ir.Instruction(_, d, _, _, _)) => d == r }, ops)
+            ) {
+                (true) => Some(Ir.Binding(s.id, None, r, name, at)),
+                (false) => None,
+            },
+            (item) => Some(item),
+        }, Ir.bindings(b));
+        Ir.Body(Ir.start(b), Ir.signature(b), Ir.arity(b), Ir.result(b), ts, next, Ir.schemes(b), Ir.tails(b), names)
+    },
+}
+
+previous :: Site -> Array(Ir.Instruction) -> usize -> bool {
+    (s, [], r) => r == s.table,
+    (s, [Ir.Instruction(_, d, Ir.Construct("Ok", None), [x], _)], r) => r == d && reg(x) == s.table,
+    (_, _, _) => false,
+}
+
+absent :: Site -> Ir.Block -> Ir.Block -> Option(Edit) {
+    (s, yes, no) => {
+        (a, old) := exit(Ir.end(yes))?;
+        (b, changed) := exit(Ir.end(no))?;
+        w := insert(s, no)?;
+        p := w.value;
+        match (
+            a == b && w.dst == changed && isEmpty(w.after) && previous(s, code(yes), old) &&
+            Array.all(Callbacks.total(s.m, s.body, p.ops), p.ops) && closed(s, w.dst, s.arms, slice(s))
+        ) {
+            (false) => None,
+            (true) => {
+                args := [s.table, s.key, p.result];
+                sig := Ty.function(map(ty(s.body), args), ty(s.body, w.dst));
+                op := Ir.Direct(Ir.Callee(w.name, sig, Ir.Ordinary));
+                call := Ir.Instruction(w.at, w.dst, op, map(Ir.Take, args), false);
+                Some(Edit(rebuild(s, s.arms, Ir.types(s.body), p.ops.append(call), Ir.end(no)), None))
+            },
+        }
+    },
+}
+
+// A callback is built only from total, effect-free work. In particular,
+// a second call to a key expression, an error, or a dynamic division
+// cannot move across the original lookup or the table's hash function.
+total :: Site -> Path -> bool {
+    (s, p) => Array.all(match {
+        (Ir.Instruction(_, _, Ir.Project(Some("Some"), 0), [x], _)) => reg(x) == s.dst,
+        (op) => Callbacks.total(s.m, s.body, p.ops, op),
+    }, p.ops),
+}
+
+emit :: Site -> Dict.Map(usize, usize) -> Emit.State -> Path -> Option(usize) -> Option(Emit.State) {
+    (s, ids, state, p, join) => {
+        (next, values) := fold(match {
+            (Some(pair), Ir.Instruction(at, d, op, args, u)) =>
+                Callbacks.emit(at, s.body, pair, Ir.Instruction(at, d, op, args, u)),
+            (None, _) => None,
+        }, Some((state, ids)), p.ops)?;
+        value := Dict.get(values, p.result)?;
+        match (join) {
+            (Some(to)) => Some(Emit.jump(next, to, [value])),
+            (None) => {
+                (out, r) := Emit.op(next, s.at, ty(s.body, s.dst), Ir.Construct("Some", None), [value]);
+                Some(Emit.end(out, Ir.Return(Ir.Take(r))))
+            },
+        }
+    },
+}
+
+callback :: Site -> Path -> Path -> Option((usize, Path)) -> Option((Array(usize), Ir.Body)) {
+    (s, yes, no, join) => {
+        (paths, locals) := match (join) {
+            (None) => ([yes, no], [s.dst]),
+            (Some((param, body))) => ([yes, no, body], [s.dst, param]),
+        };
+        parts := map(reads, paths);
+        used := Dict.keys(fold(Fusion.block, Dict.empty(), parts));
+        env := Items.diff(used, concat(locals, Array.flatMap(defined, parts)));
+        match (Array.all(total(s), paths)) {
+            (false) => None,
+            (true) => {
+                arg := ty(s.body, s.dst);
+                params := env.append(s.dst);
+                (start, regs) := Emit.parameters(Emit.empty(), map(ty(s.body), params));
+                ids := Callbacks.bindings(params, regs);
+                input := Dict.get(ids, s.dst)?;
+                (next, otherwise) := Emit.reserve(start);
+                test := Emit.test(next, Ir.Tag("Some"), input, otherwise);
+                (left, merge) := match (join) {
+                    (None) => (test, None),
+                    (Some(_)) => {
+                        (step, i) := Emit.reserve(test);
+                        (step, Some(i))
+                    },
+                };
+                hit := emit(s, ids, left, yes, merge)?;
+                miss := emit(s, ids, Emit.enter(hit, otherwise), no, merge)?;
+                done := match {
+                    (Some((param, body)), Some(id)) => {
+                        (last, r) := Emit.parameter(Emit.enter(miss, id), ty(s.body, param));
+                        emit(s, Dict.insert(ids, param, r), last, body, None)
+                    },
+                    (_, _) => Some(miss),
+                }(join, merge)?;
+                Some((env, Emit.body(done, s.at, Ty.function([arg], arg), 1, arg)))
+            },
+        }
+    },
+}
+
+update :: Site -> Path -> Path -> Option((usize, Path)) -> Write -> Ir.End -> Array(usize) -> Option(Edit) {
+    (s, yes, no, join, w, end, removed) => {
+        (env, worker) := callback(s, yes, no, join)?;
+        name := Text.concat([s.owner, "$lambdaUpdate", show(s.dst)]);
+        cb := Ir.signature(worker);
+        ts := Array.replace(Ir.types(s.body), s.dst, cb)?;
+        make := Ir.Instruction(s.at, s.dst, Ir.Closure(name), map(Ir.Take, env), false);
+        sig := Ty.function([ty(s.body, s.table), ty(s.body, s.key), cb], ty(s.body, w.dst));
+        op := Ir.Direct(Ir.Callee(w.name, sig, Ir.Ordinary));
+        call := Ir.Instruction(w.at, w.dst, op, map(Ir.Take, [s.table, s.key, s.dst]), false);
+        Some(Edit(rebuild(s, removed, ts, concat([make, call], w.after), end), Some((name, worker))))
+    },
+}
+
+both :: Site -> Ir.Block -> Ir.Block -> Option(Edit) {
+    (s, yes, no) => {
+        a := insert(s, yes)?;
+        b := insert(s, no)?;
+        (i, x) := exit(Ir.end(yes))?;
+        (j, y) := exit(Ir.end(no))?;
+        match (
+            i == j && x == a.dst && y == b.dst && a.name == b.name && isEmpty(a.after) &&
+            isEmpty(b.after) && closed(s, a.dst, s.arms, slice(s))
+        ) {
+            (true) => update(s, a.value, b.value, None, a, Ir.end(yes), s.arms),
+            (false) => None,
+        }
+    },
+}
+
+joined :: Site -> usize -> Path -> Path -> Option(Edit) {
+    (s, id, yes, no) => match {
+        (Ir.Block([p], _, ops, end)) => {
+            w := insert(s, Ir.block(s.body, id))?;
+            prefix := Ir.Block([p], [], Array.take(size(w.value.ops) + 1, ops), Ir.Unset);
+            removed := s.arms.append(id);
+            match (closed(s, w.dst, removed, slice(s).append(prefix))) {
+                (true) => update(s, yes, no, Some((p, w.value)), w, end, removed),
+                (false) => None,
+            }
+        },
+        (_) => None,
+    }(Ir.block(s.body, id)),
+}
+
+plan :: Site -> Option(Edit) {
+    (s) => {
+        yes := Ir.block(s.body, s.yes);
+        no := Ir.block(s.body, s.no);
+        match {
+            (false, _) => None,
+            (_, Ty.Name("bool")) => absent(s, yes, no),
+            (_, Ty.Apply(Ty.Name("Option"), _)) if (match (exit(Ir.end(yes))) {
+                (Some((_, r))) => previous(s, code(yes), r),
+                (None) => false,
+            }) => {
+                test := match (s.lookup) { ("Dict.get") => "Dict.contains", (_) => "HashMap.contains" };
+                absent(s with { lookup = test }, yes, no)
+            },
+            (_, Ty.Apply(Ty.Name("Option"), _)) => match {
+                (Some((i, a)), Some((j, b))) if (i == j && !isEmpty(Ir.params(Ir.block(s.body, i)))) =>
+                    match (insert(s, Ir.block(s.body, i))) {
+                        (Some(_)) => joined(s, i, a, b),
+                        (None) => both(s, yes, no),
+                    },
+                (_, _) => both(s, yes, no),
+            }(path(yes), path(no)),
+            (_, _) => None,
+        }(isEmpty(Ir.params(yes)) && isEmpty(Ir.params(no)), ty(s.body, s.dst))
+    },
+}
+
+apply :: Text -> Ir.Module -> usize -> Result(Ir.Error, Ir.Module) {
+    (name, m, id) => {
+        b := Option.toResult(Ir.Invalid(0, "missing update owner"), Dict.get(bodies(m), name))?;
+        edit := match {
+            (Some(found)) => plan(found),
+            (None) => None,
+        }(site(m, name, b, id));
+        match (edit) {
+            (None) => Ok(m),
+            (Some(Edit(raw, worker))) => {
+                children := match (worker) {
+                    (None) => Ok(bodies(m)),
+                    (Some((key, child))) => Ok(Dict.insert(bodies(m), key, Verify.schedule(m, child)?)),
+                }?;
+                checked := Verify.schedule(Ir.Module(Ir.world(m), children), raw)?;
+                Ok(Ir.Module(Ir.world(m), Dict.insert(children, name, checked)))
+            },
+        }
+    },
+}
+
+
+// A test and a later projection can share one lookup even across
+// blocks. A candidate survives a join only if its defining instruction
+// dominates every incoming edge. Never speculate a hash invocation.
+Read :: union {
+    Read(at: usize, dst: usize, call: Ir.Callee, table: usize, key: usize, test: bool)
+}
+Index :: union {
+    Index(m: Ir.Module, body: Ir.Body, ops: Array(Ir.Instruction),
+        defs: Dict.Map(usize, Ir.Instruction), refs: Dict.Map(usize, Read))
+}
+Available :: union {
+    Available(Dict.Map(usize, Array(usize)), Dict.Map(usize, Array(Read)))
+}
+Seen :: union { Seen(Array(usize), Dict.Map(usize, Array(Read))) }
+
+read :: Ir.Module -> Ir.Body -> Ir.Instruction -> Option(Read) {
+    (m, b, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary)), [x, y], false)) if (
+        !isEmpty(dependencies(name)) && safe(ty(b, reg(y))) && !Set.contains(Ir.tails(b), d) &&
+        !Set.contains(Ir.schemes(b), d) && CollectionFusion.standard(m, name)
+    ) => Some(Read(at, d, Ir.Callee(name, sig, Ir.Ordinary), reg(x), reg(y), ty(b, d) == Ty.Name("bool"))),
+    (_, _, _) => None,
+}
+
+matches :: Index -> Read -> usize -> bool {
+    (index, item, r) => match (Dict.get(index.refs, r)) {
+        (Some(prev)) if (prev.table == item.table) =>
+            same(index.m, index.body, index.ops, index.defs, 8, prev.key, item.key),
+        (_) => false,
+    },
+}
+
+observe :: Index -> Seen -> Ir.Instruction -> Seen {
+    (index, Seen(active, groups), Ir.Instruction(_, d, _, _, _)) => match {
+        (None) => Seen(active, groups),
+        (Some(item)) => match (Array.find(matches(index, item), active)) {
+            (Some(first)) => Seen(active, Dict.insert(groups, first, (Dict.get(groups, first) orelse []).append(item))),
+            (None) => Seen(active.append(d), groups),
+        },
+    }(Dict.get(index.refs, d)),
+}
+
+incoming :: Array(usize) -> Dict.Map(usize, Array(usize)) -> usize -> Dict.Map(usize, Array(usize)) {
+    (xs, table, id) => {
+        shared := match (Dict.get(table, id)) {
+            (Some(previous)) => Items.intersect(previous, xs),
+            (None) => xs,
+        };
+        Dict.insert(table, id, shared)
+    },
+}
+
+walk :: Index -> Available -> usize -> Available {
+    (index, Available(paths, groups), id) => {
+        part := Ir.block(index.body, id);
+        start := Seen(Dict.get(paths, id) orelse [], groups);
+        match {
+            (Seen(active, out)) => Available(fold(incoming(active), paths, Ir.successors(Ir.end(part))), out),
+        }(fold(observe(index), start, code(part)))
+    },
+}
+
+Changes :: union {
+    Changes(Dict.Map(usize, usize), Dict.Map(usize, Array(Ir.Instruction)))
+}
+
+// The first operation keeps its evaluation point. When both kinds of
+// read occur, use the option for the value and its tag for membership.
+merge :: Index -> Changes -> usize -> Array(Read) -> Option(Changes) {
+    (index, Changes(aliases, edits), id, rest) => {
+        a := Dict.get(index.refs, id)?;
+        xs := concat([a], rest);
+        get := Array.find(item => !item.test, xs);
+        test := Array.find(item => item.test, xs);
+        (value, present, replace) := match (get, test) {
+            (Some(g), Some(t)) if (CollectionFusion.standard(index.m, "Option.isSome")) => {
+                lookup := Ir.Instruction(a.at, g.dst, Ir.Direct(g.call), [Ir.Take(a.table), Ir.Take(a.key)], false);
+                sig := Ty.function([ty(index.body, g.dst)], Ty.Name("bool"));
+                op := Ir.Direct(Ir.Callee("Option.isSome", sig, Ir.Ordinary));
+                check := Ir.Instruction(a.at, t.dst, op, [Ir.Take(g.dst)], false);
+                (g.dst, t.dst, Some([lookup, check]))
+            },
+            (_, _) => (id, id, None),
+        };
+        Some(match (get, test, replace) {
+            (Some(_), Some(_), None) => Changes(aliases, edits),
+            (_, _, _) => {
+                start := match (replace) {
+                    (Some(ops)) => Dict.insert(edits, id, ops),
+                    (None) => edits,
+                };
+                fold(fn(state, item) {
+                    target := match (item.test) { (true) => present, (false) => value };
+                    match (state) {
+                        (Changes(names, code)) if (item.dst == target) =>
+                            Changes(names, Dict.insert(code, item.dst, [])),
+                        (Changes(names, code)) => Changes(Dict.insert(names, item.dst, target), code),
+                    }
+                }, Changes(aliases, start), rest)
+            },
+        })
+    },
+}
+
+collapse :: Index -> Changes -> usize -> Array(Read) -> Changes {
+    (index, acc, id, rest) => merge(index, acc, id, rest) orelse acc,
+}
+
+replace :: Changes -> Ir.Block -> Ir.Block {
+    (Changes(aliases, edits), Ir.Block(ps, _, ops, end)) => {
+        next := Array.flatMap(match {
+            (Ir.Instruction(at, d, op, vs, u)) => Dict.get(edits, d) orelse [Ir.Instruction(at, d, op, vs, u)],
+        }, ops);
+        Inline.aliases(aliases, Ir.Block(ps, [], next, end))
+    },
+}
+
+share :: Text -> Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (name, m) => {
+        b := Option.toResult(Ir.Invalid(0, "missing lookup owner"), Dict.get(bodies(m), name))?;
+        ops := TailCalls.code(b);
+        reads := Array.filterMap(read(m, b), ops);
+        match (size(reads) < 2) {
+            (true) => Ok(m),
+            (false) => {
+                refs := fold(fn(out, item) { Dict.insert(out, item.dst, item) }, Dict.empty(), reads);
+                index := Index(m, b, ops, Callbacks.index(ops), refs);
+                start := Available(Dict.empty(), Dict.empty());
+                order := Flow.order(b)?;
+                match {
+                    (Available(_, groups)) if (!Dict.isEmpty(groups)) => {
+                        changes := Dict.foldLeft(collapse(index), Changes(Dict.empty(), Dict.empty()), groups);
+                        raw := Ir.replace(b, map(replace(changes), blocks(b)));
+                        checked := Verify.schedule(m, raw)?;
+                        Ok(Ir.Module(Ir.world(m), Dict.insert(bodies(m), name, checked)))
+                    },
+                    (_) => Ok(m),
+                }(fold(walk(index), start, order))
+            },
+        }
+    },
+}
+
+pub optimize :: Dict.Map(Text, Typed.Definition) -> Text -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+    (defs, name, m) => match {
+        (Some(b)) if (Ir.anyInstruction(candidate, b)) => {
+            sites := Array.filterMap(match {
+                ((i, part)) if (Array.any(candidate, code(part))) => Some(i),
+                (_) => None,
+            }, Items.indexed(blocks(b)));
+            Result.mapError(match {
+                (Ir.Invalid(at, message)) => TailCalls.fail(defs, name, at, "E610", message),
+            }, Result.andThen(share(name), Array.tryFold(apply(name), m, Array.reverse(sites))))
+        },
+        (_) => Ok(m),
+    }(Dict.get(bodies(m), name)),
+}

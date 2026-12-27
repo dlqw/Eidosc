@@ -19,6 +19,9 @@ pub spec :: () -> Array((Text, Text)) {
         ("--entry-only", ""),
         ("--specialization-budget", "N"),
         ("--cache-dir", "DIRECTORY"),
+        ("--incremental", ""),
+        ("--no-incremental", ""),
+        ("--adaptive", ""),
         ("--locked", ""),
         ("--offline", ""),
         ("--no-cache", ""),
@@ -26,7 +29,11 @@ pub spec :: () -> Array((Text, Text)) {
         ("--vector-report", ""),
         ("--scalar", ""),
         ("--cache-stats", ""),
+        ("--explain-cache", ""),
+        ("--timings", ""),
         ("--memory-report", ""),
+        ("--performance-report", ""),
+        ("--performance-json", ""),
         ("--native", ""),
         ("-g", ""),
         ("--debug", "")
@@ -124,8 +131,11 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
 }
 
 pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
-    (project, output, debug) => {
-        inputs := Project.protected(project)?;
+    (project, output, debug) => protectFiles(Project.protected(project)?, output, debug),
+}
+
+protectFiles :: Array(Text) -> Text -> bool ->{IO} Result(Text, ()) {
+    (inputs, output, debug) => {
         AtomicFile.protect(inputs, output, "refusing to overwrite source")?;
         match {
             (false) => Ok(()),
@@ -163,26 +173,77 @@ pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.
     },
 }
 
+resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> bool ->{IO} Result(
+    Driver.Failure, Resolve.Program
+) {
+    (project, None, _, _) => Resolve.project(project),
+    (project, Some(sources), store, explain) => {
+        user := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
+        library := Library.loadWith(Library.snapshot(sources))?;
+        (isolated, base, program) := Resolve.indexed(library, user)?;
+        (expanded, _) := Schedule.stored(store, explain, isolated, base, program, None)?;
+        Ok(expanded)
+    },
+}
+
+Prepared :: union {
+    Prepared(Project.Loaded, Array((Text, Text)), Incremental.Image, Array(Text), NativeProof.Input)
+}
+
 pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
-    (run, xs) => match {
+    (run, xs) => Result.map(match { ((status, _)) => status }, execute(None, run, xs)),
+}
+
+pub service :: Project.Loaded -> Array((Text, Text)) -> Incremental.Image -> Array(Text) ->
+    Array(Text) -> NativeProof.Input ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
+    (project, sources, image, open, xs, prior) => {
+        protected := Items.concat(open, map(match { ((path, _)) => path }, sources));
+        execute(Some(Prepared(project, sources, image, protected, prior)), false, xs)
+    },
+}
+
+execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
+    (ready, run, xs) => match {
+        (Options(_, flags, _, _)) if (
+            Option.isSome(ready) && (Dict.get(flags, "--backend") == Some("rust") ||
+                Dict.get(flags, "--emit") == Some("rust") || flags.contains("--performance-json"))
+        ) => Err(bad("service builds require a native output")),
         (Options(path, flags, links, args)) if (
             Dict.get(flags, "--backend") == Some("rust") || Dict.get(flags, "--emit") == Some(
                 "rust"
             )
-        ) => RustDriver.command(run, path, flags, links, args),
+        ) => Result.map(code => (code, None), RustDriver.command(run, path, flags, links, args)),
         (Options(path, flags, links, args)) => {
             free := flags.contains("--freestanding");
             format := kind(Dict.get(flags, "--emit") orelse "exe")?;
             backend := Dict.get(flags, "--backend") orelse "llvm";
             debug := flags.contains("--debug") || flags.contains("-g");
             vector := flags.contains("--vector-report");
+            report := match (flags.contains("--performance-report"), flags.contains("--performance-json")) {
+                (true, true) => Err(bad("choose either --performance-report or --performance-json")),
+                (true, false) => Ok(Performance.Readable),
+                (false, true) => Ok(Performance.Machine([])),
+                (_, _) => Ok(Performance.Silent),
+            }?;
+            trace := MemoryTrace.Mode(flags.contains("--memory-report"), report);
             sanitized := flags.contains("--sanitize");
+            requested := flags.contains("--incremental") || flags.contains("--adaptive");
             rt := Dict.get(flags, "--runtime-object");
             bare := match {
                 (None) => Ok(false),
                 (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
             }(Dict.get(flags, "--target"))?;
             match {
+                (_) if ((requested && flags.contains("--no-incremental")) ||
+                    (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
+                    bad("choose only one of --adaptive, --incremental and --no-incremental")
+                ),
+                (_) if (requested && format != Toolchain.Executable) => Err(
+                    bad("incremental builds require an executable")
+                ),
+                (_) if (requested && (debug || vector || sanitized || flags.contains("--memory-report"))) => Err(
+                    bad("incremental builds cannot be combined with debug information, sanitizers, --vector-report or --memory-report")
+                ),
                 (_) if (flags.contains("--entry-only") && format != Toolchain.Executable) => Err(
                     bad("--entry-only requires an executable")
                 ),
@@ -229,7 +290,15 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 ),
                 (_) => Ok(()),
             }(run)?;
-            (project, m) := load(path, flags)?;
+            timed := flags.contains("--timings");
+            begin := BuildTime.start(timed);
+            project := match (ready) {
+                (Some(Prepared(project, _, _, _, _))) => Ok(project),
+                (None) => mapError(
+                    Driver.Failure(1),
+                    Project.load(path, flags.contains("--locked"), false, flags.contains("--offline"))
+                ),
+            }?;
             explicit := flags.contains("--entry");
             packed := format == Toolchain.Library && explicit && free == false;
             (target, bundle) := match {
@@ -271,12 +340,6 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (Toolchain.Library) => "",
                 (_) => "main",
             }(format);
-            match {
-                (true) if (Ir.bodies(m).contains(entry) == false) => Err(
-                    Driver.Failure(1, concat(["[E200] unknown function ", entry]))
-                ),
-                (_) => Ok(()),
-            }(explicit && free == false)?;
             source := match {
                 (Some(Project.Unit(_, _, _, Source.Buffer(file, _, _, _), _))) => file,
                 (_) => path,
@@ -286,7 +349,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (false) => DebugMeta.empty(),
             }(debug || vector);
             inputs := mapError(Driver.Failure(1), Project.protected(project))?;
-            settings := match {
+            configured := match {
                 (Some(root)) if (
                     flags.contains("--cache-dir") == false && Dict.contains(flags, "--no-cache") == false
                 ) => {
@@ -299,25 +362,130 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 _ => bad("--specialization-budget expects a nonnegative integer"),
                 Int.parse(Dict.get(flags, "--specialization-budget") orelse "4096")
             )?;
-            (raw, needs) := Native.compile(
-                m,
-                target,
-                mode,
-                entry,
-                info,
-                flags.contains("--memory-report"),
-                flags.contains("--no-node-reuse") == false,
-                budget,
-                flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
-                    "--debug"
-                ) == false && flags.contains("-g") == false
-            )?;
-            sourceText := match {
-                (true) => Hosted.imports(target, raw),
-                (false) => raw,
-            }(packed);
-            unit := (Sanitizer.annotate(settings, sourceText)?, needs);
-            match {
+            // Requests that report compilation details always regenerate them.
+            cached := configured.contains("--cache-dir") && !configured.contains("--no-cache") &&
+                format != Toolchain.Llvm && !debug && !vector && !sanitized && !MemoryTrace.enabled(trace);
+            sources := match (cached, ready) {
+                (true, Some(Prepared(_, sources, _, _, _))) => Ok(Some(sources)),
+                (true, None) => Ok(Some(Library.inputs()?)),
+                (false, _) => Ok(None),
+            }?;
+            slot := match (sources) {
+                (Some(snapshot)) => CheckStore.select(None, [], project, inputs, snapshot),
+                (None) => CheckStore.Off,
+            };
+            root := Targets.setting("EIDOS_SYSROOT", ".")?;
+            common := [
+                root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
+                show(packed), show(budget), show(flags.contains("--no-node-reuse")),
+                show(flags.contains("--native")), show(flags.contains("--scalar"))
+            ];
+            history := match (format) {
+                (Toolchain.Executable) => slot,
+                (_) => CheckStore.Off,
+            };
+            policy := Items.concat(common, [
+                Dict.get(configured, "--cache-dir") orelse "", show(flags.contains("--standalone")), show(links),
+                rt orelse ""
+            ]);
+            (settings, trial) := BuildPolicy.select(history, project, configured, policy, run);
+            split := settings.contains("--incremental");
+            _ := BuildTime.phase(begin, "project");
+            generate := fn(store, read) {
+                (checked, m, update, lower) := match (ready) {
+                    (Some(Prepared(_, _, image, _, _))) =>
+                        Ok((image.typed, image.ir, ModuleIr.Skip, BuildTime.start(timed))),
+                    (None) => {
+                        before := BuildTime.start(timed);
+                        program := resolve(project, sources, slot, settings.contains("--explain-cache"))?;
+                        solved := BuildTime.phase(before, "resolve");
+                        (checked, scope, types, macros) := BuildTypes.solve(store, program)?;
+                        match (settings.contains("--explain-cache"), store) {
+                            (true, BuildStore.Slot(_, _, _, _, _)) => CheckStore.explain(BuildTypes.reasons(types)),
+                            (true, BuildStore.Off) if (split) => CheckStore.explain(["incremental storage disabled"]),
+                            (_, _) => (),
+                        };
+                        lower := BuildTime.phase(solved, "solve");
+                        (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked)?;
+                        MacroCache.publish(slot, settings.contains("--cache-stats"), macros);
+                        Ok((checked, m, update, lower))
+                    },
+                }?;
+                later := match (store) {
+                    (BuildStore.Off) => BuildTime.phase(lower, "ir"),
+                    (_) => BuildTime.start(timed),
+                };
+                (clean, requestedReport) := match (ready, report) {
+                    (Some(Prepared(_, _, image, _, _)), Performance.Machine(_)) =>
+                        (isEmpty(image.warnings), Performance.Machine(image.warnings)),
+                    (Some(Prepared(_, _, image, _, _)), _) => (isEmpty(image.warnings), report),
+                    (None, Performance.Machine(_)) => {
+                        diagnostics := map(CheckReport.issue("warning"), Warnings.collect(checked));
+                        (isEmpty(diagnostics), Performance.Machine(diagnostics))
+                    },
+                    (None, _) => (Warnings.emit(checked), report),
+                };
+                _ := BuildTime.phase(later, "warnings");
+                match {
+                    (true) if (Ir.bodies(m).contains(entry) == false) => Err(
+                        Driver.Failure(1, concat(["[E200] unknown function ", entry]))
+                    ),
+                    (_) => Ok(()),
+                }(explicit && free == false)?;
+                (raw, needs, files, groups) := Native.compile(
+                    m,
+                    target,
+                    mode,
+                    entry,
+                    info,
+                    MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport),
+                    flags.contains("--no-node-reuse") == false,
+                    budget,
+                    flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
+                        "--debug"
+                    ) == false && flags.contains("-g") == false,
+                    split,
+                    timed,
+                    match (ready) {
+                        (Some(Prepared(_, _, image, _, _))) => NativeMemo.resident(store, image.evidence, clean, read),
+                        (None) => NativeMemo.select(store, update, clean, read),
+                    },
+                    match (ready) {
+                        // Adaptive policy may select an unsplit build. The verified
+                        // closure conversion is independent of object partitioning.
+                        (Some(Prepared(_, _, image, _, loaded))) if (requested && !flags.contains("--no-cache")) =>
+                            Native.Prior(StaticCalls.current(image.calls), loaded),
+                        (_) => Native.Cold,
+                    }
+                )?;
+                sourceText := match {
+                    (true) => Hosted.imports(target, raw),
+                    (false) => raw,
+                }(packed);
+                Ok((Sanitizer.annotate(settings, sourceText)?, needs, clean, files, groups, update))
+            };
+            (unit, hint) := match (sources) {
+                (Some(_)) => {
+                    store := BuildStore.select(project, slot, common.append(show(split)));
+                    ir := match (split) {
+                        (true) => store,
+                        (false) => BuildStore.Off,
+                    };
+                    hint := match (ready) {
+                        (Some(Prepared(_, _, image, _, _))) => NativeProof.hint(
+                            NativeMemo.resident(ir, image.evidence, isEmpty(image.warnings), true)
+                        ),
+                        (None) => None,
+                    };
+                    Ok((Artifact.Pending(store, generate(ir)), hint))
+                },
+                (None) if (split) => Ok((Artifact.Pending(BuildStore.Off, generate(BuildStore.Off)), None)),
+                (None) => {
+                    (text, needs, _, _, _, _) := generate(BuildStore.Off, false)?;
+                    Ok((Artifact.Ready(text, needs), None))
+                },
+            }?;
+            status := match {
                 (true) => Toolchain.run(
                     target,
                     unit,
@@ -325,14 +493,19 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                     links,
                     args,
                     settings,
-                    inputs
+                    inputs,
+                    begin,
+                    trial
                 ),
                 (false) => {
                     output := Dict.get(flags, "-o") orelse defaultOutput(source, target, format);
                     mapError(
                         Driver.Failure(1),
-                        protect(
-                            project,
+                        protectFiles(
+                            match (ready) {
+                                (Some(Prepared(_, _, _, extra, _))) => Items.concat(inputs, extra),
+                                (None) => inputs,
+                            },
                             output,
                             debug && target == Targets.Windows && format == Toolchain.Executable
                         )
@@ -342,10 +515,16 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                         unit,
                         bundle
                     )?;
-                    Driver.output(concat([output, "\n"]))?;
+                    BuildPolicy.observe(trial, output);
+                    _ := BuildTime.phase(begin, "total");
+                    match (ready) {
+                        (None) => Driver.output(concat([output, "\n"])),
+                        (Some(_)) => Ok(()),
+                    }?;
                     Ok(0)
                 },
-            }(run)
+            }(run)?;
+            Ok((status, hint))
         },
     }(options(xs, 0, "", Dict.empty(), [])?),
 }

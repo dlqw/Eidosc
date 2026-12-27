@@ -1,0 +1,215 @@
+// Persist only unspecialized, verified function bodies in the private
+// build store. Current declarations, inference and diagnostics always win.
+use IrCodec.{number, string, ty};
+use Text.concat;
+
+pub Update :: union { Skip, Update(Text, Array((Text, Text)), usize, usize, BuildTypes.Update, SaturationStore.Update) }
+
+pub stats :: Update -> Text {
+    (Skip) => "",
+    (Update(_, rows, hits, checks, types, optimized)) => concat([
+        " irModules=", show(size(rows)), " reusedIrModules=", show(hits),
+        " loweredIrModules=", show(size(rows) - hits), " reusedIrChecks=", show(checks),
+        BuildTypes.stats(types), SaturationStore.stats(optimized)
+    ]),
+}
+
+pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
+    (BuildStore.Slot(root, path, key, inputs, seed), output, Update(scope, rows, _, _, types, optimized)) => {
+        store := BuildStore.Slot(root, path, key, inputs, seed);
+        lowered := Result.unwrapOr("", CheckStore.saveSigned(
+            root, inputs.append(output), concat([path, ".ir"]), scope, IrCodec.pack(rows)
+        ));
+        saturated := SaturationStore.publish(store, output, scope, optimized);
+        // Commit the pair last. A crash or interleaved publication only
+        // loses the fast path, never the ordinary validation of a record.
+        BuildTypes.publish(store, output, (lowered, saturated), types)
+    },
+    (_, _, _) => (),
+}
+
+load :: Option(Text) -> Text -> Text ->{IO} Option((Dict.Map(Text, Text), bool)) {
+    (None, _, _) => None,
+    (Some(path), scope, expected) => {
+        (receipt, data) := CheckStore.signed(concat([path, ".ir"]), scope, 134217728)?;
+        rows := IrCodec.unpack(data)?;
+        table := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
+        Some((table, receipt == expected))
+    },
+}
+
+pub scope :: Text -> Catalog.World -> Text {
+    (shape, Catalog.World(names, _, _, _)) => {
+        Digest.hex(Digest.hash(Dict.foldLeft(Evidence.interface, Text.bytes(shape), names)))
+    },
+}
+
+fact :: Array(u8) -> Typing.Fact -> Array(u8) {
+    (out, Typing.Fact(first, last, kind, t)) => {
+        at := number(number(out.append(0), first), last);
+        ty(writeBinary(at, kind), t)
+    },
+    (out, other) => string(out.append(1), show(other)),
+}
+
+definition :: BuildTypes.Update -> Array(u8) -> (Text, Typed.Definition) -> Array(u8) {
+    (types, out, (key, def)) => match (BuildTypes.stamp(types, key)) {
+        (Some(row)) => IrCodec.section(string(out.append(1), key), row),
+        (None) => detailed(string(out.append(0), BuildTypes.dependencies(types, key)), key, def),
+    },
+}
+
+detailed :: Array(u8) -> Text -> Typed.Definition -> Array(u8) {
+    (out, key, Typed.Definition(d, node, t, bounds, Typed.Indexed(facts), _)) => {
+        names := fold(string, out, [key, Library.moduleName(d), Library.owner(d), show(bounds)]);
+        header := ty(TypeCodec.syntax(names, node), t);
+        Dict.foldLeft(
+            fn(bytes, at, xs) { fold(fact, number(number(bytes, at), size(xs)), xs) },
+            number(header, Dict.size(facts)), facts
+        )
+    },
+    // Deferred entries always have a full stamp in BuildTypes.
+    (out, key, _) => string(out.append(127), key),
+}
+
+source :: (Text, Typed.Definition) -> Text {
+    ((_, Typed.Definition(Library.Decl(_, Project.Unit(_, _, _, src, _), _, _), _, _, _, _, _))) => src.path,
+}
+
+// Lowering also reads the buffer between operand spans to locate an
+// operator. Equal trees can still refer to different source positions.
+moduleKey :: BuildTypes.Update -> Text -> Array((Text, Typed.Definition)) -> Text {
+    (types, path, defs) => match (defs.at(0)) {
+        (Some((_, Typed.Definition(Library.Decl(_, Project.Unit(_, _, _, src, _), _, _), _, _, _, _, _)))) => {
+            // An unrelated declaration outside the source spans cannot
+            // change a lowered operator or its location.
+            head := fold(match {
+                (out, (_, def)) => {
+                    n := Library.node(Typed.decl(def));
+                    at := Tree.start(n);
+                    body := Text.slice(src.text, at, Tree.end(n)) orelse src.text;
+                    string(number(out, at), body)
+                },
+            }, string([], path), defs);
+            Digest.hex(Digest.hash(fold(definition(types), head, defs)))
+        },
+        (None) => "",
+    },
+}
+
+stable :: (Text, Typed.Definition) -> bool {
+    ((_, Typed.Definition(_, node, _, _, _, values))) => Dict.isEmpty(values) &&
+        !Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.Quote, node),
+}
+
+restore :: Catalog.World -> bool -> Set.Set(Text) -> Array((Text, Typed.Definition)) -> Text -> Option(Dict.Map(Text, Ir.Body)) {
+    (world, verified, changed, defs, data) => {
+        rows := IrCodec.decode(data)?;
+        bodies := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
+        complete := Array.all(match {
+            ((key, d)) => match (Dict.get(bodies, key)) {
+                (Some(body)) => Ir.signature(body) == Typed.signature(d) &&
+                    Ir.start(body) == Tree.start(Typed.node(d)) && Ir.arity(body) == Catalog.arity(Typed.node(d)),
+                (None) => false,
+            },
+        }, defs);
+        // The checksum covers every serialized instruction and lifted
+        // child. The module key covers the resolved definitions and all
+        // their type dependencies. Global contracts are checked below.
+        // A body can contain an implicit call introduced by lowering.
+        // Check those edges as well as the source-level dependencies.
+        affected := !Set.isEmpty(changed) && Array.any(match {
+            ((k, b)) => Set.contains(changed, k) || BuildTypes.affected(changed, b),
+        }, rows);
+        match (complete && !affected && Dict.size(bodies) == size(rows)) {
+            (true) if (verified) => Some(bodies),
+            (true) => {
+                m := Ir.Module(world, bodies);
+                _ := Result.toOption(Array.tryForEach(match { ((_, b)) => Verify.verify(m, b) }, rows))?;
+                Some(bodies)
+            },
+            (false) => None,
+        }
+    },
+}
+
+Unit :: union { Unit(Text, Text, Dict.Map(Text, Ir.Body), bool) }
+
+compileOne :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definition) ->
+    Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (world, bodies, (name, d)) => {
+        ready := Option.toResult(Driver.Failure(1, "incomplete type index"), Typed.materialize(d))?;
+        Lower.compile(world, bodies, (name, ready))
+    },
+}
+
+compile :: BuildTypes.Update -> Catalog.World -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> (Text, Array((Text, Typed.Definition))) -> Result(Driver.Failure, Unit) {
+    (types, world, previous, verified, changed, (path, defs)) => {
+        key := match (Array.all(stable, defs)) {
+            (true) => moduleKey(types, path, defs),
+            (false) => "",
+        };
+        old := match (Dict.get(previous, key)) {
+            (Some(data)) if (key != "") => Option.map(bodies => Unit(key, data, bodies, true), restore(world, verified, changed, defs, data)),
+            (_) => None,
+        };
+        match (old) {
+            (Some(unit)) => Ok(unit),
+            (None) => {
+                bodies := Array.tryFold(compileOne(world), Dict.empty(), defs)?;
+                data := match (key == "") {
+                    (true) => "",
+                    (false) => IrCodec.encode(Dict.entries(bodies)),
+                };
+                Ok(Unit(key, data, bodies, false))
+            },
+        }
+    },
+}
+
+versions :: Array(Unit) -> Dict.Map(Text, Text) {
+    (units) => match (Array.any(match { (Unit(key, _, _, _)) => key == "" }, units)) {
+        (true) => Dict.empty(),
+        (false) => fold(match {
+            (all, Unit(key, _, local, _)) => fold(fn(out, name) { Dict.insert(out, name, key) }, all, Dict.keys(local)),
+        }, Dict.empty(), units),
+    },
+}
+
+pub lower :: Resolve.Program -> bool -> BuildStore.Store -> Text -> BuildTypes.Update -> Groups.Checked ->{IO} Result(Driver.Failure, (Ir.Module, Update)) {
+    (_, _, BuildStore.Off, _, _, checked) => Ok((Lower.build(checked)?, Skip)),
+    (program, timed, BuildStore.Slot(_, _, journal, _, _), key, types, Groups.Checked(world, defs)) => {
+        before := BuildTime.start(timed);
+        checked := Groups.Checked(world, defs);
+        (prior, saved, changed) := BuildTypes.verified(types);
+        path := BuildStore.analysis(journal);
+        (previous, verified) := load(path, key, prior) orelse (Dict.empty(), false);
+        proof := match (verified) { (true) => saved, (false) => "" };
+        modules := Array.groupBy(source, Dict.entries(defs));
+        loaded := Array.tryMap(compile(types, world, previous, verified, changed), modules);
+        at := BuildTime.phase(before, "irModules");
+        match (loaded) {
+            // Never diagnose a damaged index as a source error. Use
+            // the canonical inference and lowering order on every miss
+            // that failed to produce a complete, verified module.
+            (Err(_)) => Ok((Lower.build(Groups.checkProgram(program, true)?)?, Skip)),
+            (Ok(units)) => {
+                bodies := fold(match {
+                    (all, Unit(_, _, local, _)) => Dict.unite(all, local),
+                }, Dict.empty(), units);
+                (saturated, optimized) := SaturationStore.apply(
+                    path, key, proof, changed, Ir.Module(world, bodies), defs, versions(units)
+                )?;
+                next := BuildTime.phase(at, "saturate");
+                fused := Lower.fuse(saturated, defs)?;
+                contracts := BuildTime.phase(next, "fusion");
+                m := Lower.contracts(checked, fused)?;
+                _ := BuildTime.phase(contracts, "contracts");
+                rows := map(match { (Unit(k, data, _, _)) => (k, data) }, units);
+                hits := size(filter(match { (Unit(_, _, _, reused)) => reused }, units));
+                checks := match (verified) { (true) => hits, (false) => 0 };
+                Ok((m, Update(key, rows, hits, checks, types, optimized)))
+            },
+        }
+    },
+}

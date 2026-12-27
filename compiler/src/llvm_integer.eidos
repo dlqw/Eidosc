@@ -102,6 +102,81 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
     },
 }
 
+// Keep the value operations inside the calling module. A standalone
+// adapter still needs a callable definition for a partial application.
+bit :: Llvm.Code -> Text -> Text -> Text -> Text -> Text -> Llvm.Code {
+    (code, dst, name, repr, x, y) => {
+        op := match (name) {
+            ("Int.bitAnd") => "and",
+            ("Int.bitOr") => "or",
+            (_) => "xor",
+        };
+        rhs := match (name) { ("Int.bitNot") => "-1", (_) => y, };
+        line(code, [dst, " = ", op, " ", repr, " ", x, ", ", rhs])
+    },
+}
+
+// LLVM requires a count strictly below the width. Clamping before
+// truncation also handles a usize count above the target integer range.
+narrowShift :: Llvm.Code -> Text -> Ty.Type -> bool -> Text -> Text -> Text -> Llvm.Code {
+    (code, dst, t, right, repr, x, y) => {
+        n := Integers.width(t);
+        sign := right && Integers.signed(t);
+        op := match (right) {
+            (false) => "shl",
+            (true) if (sign) => "ashr",
+            (_) => "lshr",
+        };
+        large := concat([dst, ".large"]);
+        limit := concat([dst, ".limit"]);
+        count := concat([dst, ".count"]);
+        shifted := match (sign) { (true) => dst, (false) => concat([dst, ".shift"]), };
+        test := line(code, [large, " = icmp uge i64 ", y, ", ", show(n)]);
+        cap := line(test, [limit, " = select i1 ", large, ", i64 ", show(n - 1), ", i64 ", y]);
+        amount := resize(cap, count, limit, 64, n, false);
+        next := line(amount, [shifted, " = ", op, " ", repr, " ", x, ", ", count]);
+        match (sign) {
+            (true) => next,
+            (false) => line(next, [dst, " = select i1 ", large, ", ", repr, " 0, ", repr, " ", shifted]),
+        }
+    },
+}
+
+pub direct :: Llvm.Frame -> Text -> usize -> bool {
+    (f, name, x) => {
+        candidate := match (name) {
+            ("Int.bitAnd" | "Int.bitOr" | "Int.bitXor" | "Int.bitNot" | "Int.wrapCast" | "Int.width" |
+                "Float.bits32" | "Float.bits64" | "Float.fromBits32" | "Float.fromBits64") => true,
+            ("Int.shiftLeft" | "Int.shiftRight") => Integers.width(Llvm.physical(f, x)) <= 128,
+            (_) => false,
+        };
+        candidate && match (Catalog.get(Llvm.world(Llvm.context(f)), name)) {
+            (Some(sym)) => Library.origin(Catalog.decl(sym)) == Library.Builtin,
+            (None) => false,
+        }
+    },
+}
+
+pub inline :: Llvm.Frame -> Llvm.Code -> Text -> usize -> usize -> usize -> Llvm.Code {
+    (f, code, name, d, x, y) => {
+        dst := Llvm.reg(d);
+        t := Llvm.physical(f, x);
+        a := Llvm.reg(x);
+        repr := Llvm.repr(f, x);
+        match (name) {
+            ("Int.wrapCast") => resize(
+                code, dst, a, Integers.width(t), Integers.width(Llvm.physical(f, d)), Integers.signed(t)
+            ),
+            ("Int.width") => Llvm.assign(code, d, ["freeze i64 ", show(Integers.width(t))]),
+            ("Int.shiftLeft" | "Int.shiftRight") =>
+                narrowShift(code, dst, t, name == "Int.shiftRight", repr, a, Llvm.reg(y)),
+            ("Float.bits32" | "Float.bits64" | "Float.fromBits32" | "Float.fromBits64") =>
+                Llvm.assign(code, d, ["bitcast ", repr, " ", a, " to ", Llvm.repr(f, d)]),
+            (_) => bit(code, dst, name, repr, a, Llvm.reg(y)),
+        }
+    },
+}
+
 shift :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
     (f, code, t, right) => {
         n := Integers.width(t);
@@ -139,33 +214,7 @@ shift :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
                 );
                 ret(f, body, "%result")
             },
-            (false) => {
-                op := match {
-                    (false) => "shl",
-                    (true) if (Integers.signed(t)) => "ashr",
-                    (_) => "lshr",
-                }(right);
-                limit := Llvm.emit(
-                    code,
-                    [
-                        "  %large = icmp uge i64 %y, ",
-                        show(n),
-                        "\n  %limit = select i1 %large, i64 ",
-                        show(n - 1),
-                        ", i64 %y\n"
-                    ]
-                );
-                count := resize(limit, "%count", "%limit", 64, n, false);
-                next := line(count, ["%shift = ", op, " ", repr, " %x, %count"]);
-                match {
-                    ("ashr") => ret(f, next, "%shift"),
-                    (_) => ret(
-                        f,
-                        line(next, ["%result = select i1 %large, ", repr, " 0, ", repr, " %shift"]),
-                        "%result"
-                    ),
-                }(op)
-            },
+            (false) => ret(f, narrowShift(code, "%result", t, right, repr, "%x", "%y"), "%result"),
         }(n > 128)
     },
 }
@@ -182,12 +231,21 @@ encode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
     (f, code, t, big) => {
         bytes := (Integers.width(t) + 7) / 8;
         count := show(bytes);
-        repr := concat(["i", show(bytes * 8)]);
         (start, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("u8")));
         cell := line(start, ["%buf = call ptr @", alloc, "(i64 ", count, ")"]);
         data := LlvmArrays.data(cell, "%data", "%buf");
-        value := resize(data, "%raw", "%x", Integers.width(t), bytes * 8, false);
-        saved := match {
+        ret(f, storeBytes(data, t, "%x", big), "%buf")
+    },
+}
+
+// Write directly to a validated %data span, including unaligned suffixes.
+pub storeBytes :: Llvm.Code -> Ty.Type -> Text -> bool -> Llvm.Code {
+    (code, t, source, big) => {
+        bytes := (Integers.width(t) + 7) / 8;
+        count := show(bytes);
+        repr := concat(["i", show(bytes * 8)]);
+        value := resize(code, "%raw", source, Integers.width(t), bytes * 8, false);
+        match {
             (true) => Llvm.emit(
                 reverse(value),
                 [
@@ -201,28 +259,36 @@ encode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
                 ]
             ),
             (false) => line(value, ["store ", repr, " %raw, ptr %data, align 1"]),
-        }(big);
-        ret(f, saved, "%buf")
+        }(big && bytes > 1)
     },
 }
 
-decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Result(Ir.Error, Llvm.Code) {
-    (f, code, t, big) => {
+decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, t, big, atOffset) => {
         n := Integers.width(t);
         bytes := (n + 7) / 8;
         count := show(bytes);
         repr := concat(["i", show(bytes * 8)]);
         len := LlvmArrays.length(code, "%n", "%x");
-        test := Llvm.emit(
-            len,
-            [
-                "  %size = icmp eq i64 %n, ",
-                count,
-                "\n  br i1 %size, label %read, label %error\nerror:\n"
-            ]
-        );
+        // Check the remaining span without ever adding the count to an
+        // unchecked offset. Neither error path touches the input bytes.
+        bounds := match (atOffset) {
+            (true) => Llvm.emit(len, [
+                "  %inside = icmp ule i64 %y, %n\n  %left = sub i64 %n, %y\n",
+                "  %enough = icmp uge i64 %left, ", count,
+                "\n  %size = and i1 %inside, %enough\n"
+            ]),
+            (false) => line(len, ["%size = icmp eq i64 %n, ", count]),
+        };
+        test := Llvm.emit(bounds, ["  br i1 %size, label %read, label %error\nerror:\n"]);
         failure := none(f, release(f, test, 0)?)?;
-        data := LlvmArrays.data(Llvm.emit(failure, ["read:\n"]), "%data", "%x");
+        startRead := Llvm.emit(failure, ["read:\n"]);
+        data := match (atOffset) {
+            (false) => LlvmArrays.data(startRead, "%data", "%x"),
+            (true) => line(LlvmArrays.data(startRead, "%base", "%x"), [
+                "%data = getelementptr i8, ptr %base, i64 %y"
+            ]),
+        };
         (start, p) := match {
             (true) => (
                 Llvm.emit(
@@ -402,23 +468,16 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 }(s);
                 Ok(ret(f, code, BigInt.toText(value)))
             },
-            (s) if (startsWith("Int.bit", s)) => {
-                op := match {
-                    ("Int.bitAnd") => "and",
-                    ("Int.bitOr") => "or",
-                    (_) => "xor",
-                }(s);
-                rhs := match {
-                    ("Int.bitNot") => "-1",
-                    (_) => "%y",
-                }(s);
-                Ok(ret(f, line(code, ["%result = ", op, " ", out(f), " %x, ", rhs]), "%result"))
-            },
+            (s) if (startsWith("Int.bit", s)) => Ok(
+                ret(f, bit(code, "%result", s, out(f), "%x", "%y"), "%result")
+            ),
             ("Int.shiftLeft") => Ok(shift(f, code, src, false)),
             ("Int.shiftRight") => Ok(shift(f, code, src, true)),
             (s) if (endsWith("Cast", s)) => cast(f, code, src, t),
             (s) if (startsWith("Int.toBytes", s)) => Ok(encode(f, code, src, endsWith("BE", s))),
-            (s) if (startsWith("Int.fromBytes", s)) => decode(f, code, t, endsWith("BE", s)),
+            (s) if (startsWith("Int.fromBytes", s)) => decode(f, code, t, endsWith("BE", s), false),
+            ("Encoding.readLE") => decode(f, code, t, false, true),
+            ("Encoding.readBE") => decode(f, code, t, true, true),
             ("Int.parse") => parse(f, code, t),
             (s) => Err(Llvm.failure(0, s)),
         }(LlvmAbi.name(f))

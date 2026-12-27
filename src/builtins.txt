@@ -7,6 +7,8 @@ Console.writeBytes: Array(u8) ->{IO.ConsoleWrite} bool
 Console.errorBytes: Array(u8) ->{IO.ConsoleWrite} bool
 Process.invoke: Text ->{IO.Process} Result(System.Error, i64)
 Process.invokeOutput: Text ->{IO.FileWrite, IO.Process} Result(System.Error, i64)
+Process.invokeTool: Text ->{IO.Process} Result(System.Error, i64)
+Process.invokeCapture: Text ->{IO.FileWrite, IO.Process} Result(System.Error, i64)
 Process.id: () ->{IO.Process} u32
 Thread.sleepMillis: u32 ->{IO.Sleep} ()
 Cpu.spinHint: () ->{IO.Hardware} ()
@@ -99,6 +101,10 @@ splat: a -> Simd(a, n)
 select: Mask(n) -> Simd(a, n) -> Simd(a, n) -> Simd(a, n)
 load: Array(a) -> usize -> Option(Simd(a, n))
 lanes: Simd(a, n) -> Array(a)
+Float.bits32: f32 -> u32
+Float.bits64: f64 -> u64
+Float.fromBits32: u32 -> f32
+Float.fromBits64: u64 -> f64
 Text.bytes: Text -> Array(u8)
 Text.fromBytes: Array(u8) -> Option(Text)
 Text.byteLength: Text -> usize

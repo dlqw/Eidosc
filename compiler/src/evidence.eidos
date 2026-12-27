@@ -1,0 +1,204 @@
+// A body's syntax determines which names it can resolve. Its inferred
+// facts also expose implicit types, projection owners and protocol bounds.
+// Keep those two sets separate: only the second needs layout expansion.
+use IrCodec.{array, number, string, readArray, readString};
+use Library.{key, node};
+use Tree.{form, value, parts};
+
+pub Shapes :: union { Shapes(Dict.Map(Text, Text)) }
+pub Uses :: union { Uses(Array(Text), Array(Text)) }
+pub Proof :: union { Proof(Uses, Text, Text) }
+
+pub declared :: Library.Decl -> Text {
+    (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => src.path,
+}
+
+pub interface :: Array(u8) -> Text -> Catalog.Symbol -> Array(u8) {
+    (out, k, Catalog.Symbol(d, n, Catalog.Scheme(t, bounds))) => {
+        names := fold(string, out, [
+            k, declared(d), Library.owner(d), Library.moduleName(d), show(Library.origin(d)),
+            show(form(n)), show(bounds)
+        ]);
+        header := match (form(n)) {
+            (Tree.Function) => {
+                fields := filter(x => form(x) != Tree.Branch, parts(n));
+                Text.concat(fold(CheckStore.node, [], fields))
+            },
+            (_) => "",
+        };
+        IrCodec.ty(number(string(names, header), Catalog.arity(n)), t)
+    },
+}
+
+identity :: Library.Decl -> Text {
+    (d) if (form(node(d)) == Tree.Instance) => match (Ty.bound(Kind.child(node(d), 0))) {
+        (Ty.Bound(name, _)) => name,
+        (_) => key(d),
+    },
+    (d) => key(d),
+}
+
+syntax :: Array(Text) -> Tree.Node -> Array(Text) {
+    (xs, n) => {
+        next := match (form(n)) {
+            (Tree.TypeName | Tree.Constraint | Tree.Dynamic | Tree.Name | Tree.Constructor |
+                Tree.NamedBuild | Tree.NamedPattern) => xs.append(value(n)),
+            (_) => xs,
+        };
+        fold(syntax, next, parts(n))
+    },
+}
+
+shape :: Array(u8) -> Library.Decl -> Array(u8) {
+    (out, d) => {
+        head := fold(string, out, [key(d), declared(d), Library.owner(d), Library.moduleName(d), show(Library.origin(d))]);
+        string(head, Text.concat(CheckStore.node([], node(d))))
+    },
+}
+
+// Mutually recursive representations form one layout. Hash the outgoing
+// edges after their targets so an embedded type also invalidates its owner.
+component :: Dict.Map(Text, Array(Library.Decl)) -> Dict.Map(Text, Array(Text)) ->
+    Dict.Map(Text, Text) -> Array(Text) -> Dict.Map(Text, Text) {
+    (groups, edges, done, keys) => {
+        data := fold(fn(out, k) {
+            local := fold(shape, string(out, k), Dict.get(groups, k) orelse []);
+            fold(fn(bytes, ref) {
+                string(string(bytes, ref), Dict.get(done, ref) orelse "")
+            }, local, Dict.get(edges, k) orelse [])
+        }, [], keys);
+        version := Digest.hex(Digest.hash(data));
+        fold(fn(out, k) { Dict.insert(out, k, version) }, done, keys)
+    },
+}
+
+pub prepare :: Array(Library.Decl) -> Shapes {
+    (decls) => {
+        others := filter(d => form(node(d)) != Tree.Function, decls);
+        groups := fold(match {
+            (m, (name, ds)) => Dict.insert(m, name, ds),
+        }, Dict.empty(), Array.groupBy(identity, others));
+        graph := Dict.mapValues(fn(_, ds) {
+            refs := fold(fn(xs, d) { syntax(xs, node(d)) }, [], ds);
+            Items.sortedUnique(filter(Dict.contains(groups), refs))
+        }, groups);
+        Shapes(fold(component(groups, graph), Dict.empty(), Components.order(graph)))
+    },
+}
+
+references :: Array(Text) -> Ty.Type -> Array(Text) {
+    (names, Ty.Name(n)) => names.append(n),
+    (names, t) => fold(references, names, Ty.children(t)),
+}
+
+bound :: Array(Text) -> Ty.Bound -> Array(Text) {
+    (names, Ty.Bound(name, t)) => references(names.append(name), t),
+    (names, Ty.Conditional(p, t, q, u)) => references(references(names.append(p).append(q), t), u),
+    (names, Ty.Inclusion(t, u)) => references(references(names, t), u),
+}
+
+facts :: Array(Text) -> Typing.Fact -> Array(Text) {
+    (names, Typing.Fact(_, _, _, t) | Typing.Instance(_, t)) => references(names, t),
+    (names, Typing.Explicit(a, b)) => references(references(names, a), b),
+    (names, Typing.EmptyArray(_, t) | Typing.Propagated(_, t) | Typing.UnitStatement(_, t)) =>
+        references(names, t),
+    (names, _) => names,
+}
+
+mentioned :: Catalog.World -> Array(Text) -> Text -> Array(Text) {
+    (world, names, ref) => match (Catalog.get(world, ref)) {
+        (Some(Catalog.Symbol(d, _, Catalog.Scheme(t, bs)))) =>
+            fold(bound, references(names.append(key(d)), t), bs),
+        (None) => names,
+    },
+}
+
+pub uses :: Shapes -> Catalog.World -> Library.Decl -> Typed.Definition -> Uses {
+    (Shapes(shapes), world, decl, Typed.Definition(_, n, t, bounds, index, _)) => {
+        raw := node(decl);
+        direct := Groups.references([], [], raw);
+        refs := match (raw == n) {
+            (true) => direct,
+            (false) => Groups.references([], direct, n),
+        };
+        names := syntax([], raw);
+        symbols := Items.sortedUnique(Items.concat(refs, filter(k => Catalog.get(world, k) != None, names)));
+        base := fold(bound, references(names, t), bounds);
+        expanded := fold(mentioned(world), base, symbols);
+        all := match (index) {
+            (Typed.Indexed(m)) => Dict.foldLeft(fn(xs, _, fs) { fold(facts, xs, fs) }, expanded, m),
+            (_) => expanded,
+        };
+        Uses(Items.sortedUnique(filter(Dict.contains(shapes), all)), symbols)
+    },
+}
+
+pub layouts :: Shapes -> Array(Text) -> Text {
+    (Shapes(map), ids) => Digest.hex(Digest.hash(fold(fn(out, k) {
+        string(string(out, k), Dict.get(map, k) orelse "")
+    }, [], ids))),
+}
+
+pub physical :: Shapes -> Array(Ty.Type) -> Text {
+    (Shapes(table), types) => {
+        ids := Items.sortedUnique(filter(Dict.contains(table), fold(references, [], types)));
+        layouts(Shapes(table), ids)
+    },
+}
+
+pub symbols :: Catalog.World -> Array(Text) -> Text {
+    (world, refs) => Digest.hex(Digest.hash(fold(fn(out, k) {
+        match (Catalog.get(world, k)) {
+            (Some(sym)) => interface(out.append(1), k, sym),
+            (None) => string(out.append(0), k),
+        }
+    }, [], refs))),
+}
+
+pub certify :: Shapes -> Catalog.World -> Uses -> Proof {
+    (shapes, world, Uses(types, names)) =>
+        Proof(Uses(types, names), layouts(shapes, types), symbols(world, names)),
+}
+
+pub current :: Shapes -> Catalog.World -> Proof -> bool {
+    (shapes, world, Proof(Uses(types, refs), data, calls)) =>
+        layouts(shapes, types) == data && symbols(world, refs) == calls,
+}
+
+pub write :: Array(u8) -> Proof -> Array(u8) {
+    (out, Proof(Uses(types, refs), data, calls)) =>
+        array(string, array(string, string(string(out, data), calls), types), refs),
+}
+
+pub read :: IrCodec.Input -> Option((IrCodec.Input, Proof)) {
+    (input) => {
+        (a, data) := readString(input)?;
+        (b, calls) := readString(a)?;
+        (c, types) := readArray(readString, b)?;
+        (d, refs) := readArray(readString, c)?;
+        Some((d, Proof(Uses(types, refs), data, calls)))
+    },
+}
+
+pub types :: Proof -> Array(Text) {
+    (Proof(Uses(types, _), _, _)) => types,
+}
+
+pub stamp :: Proof -> Text {
+    (Proof(_, data, calls)) => Text.concat([data, calls]),
+}
+
+pub changes :: Shapes -> Shapes -> Array(Text) {
+    (Shapes(before), Shapes(after)) => {
+        fresh := Array.filterMap(match {
+            ((name, stamp)) => match (Dict.get(before, name)) {
+                (None) => Some(Text.concat([name, " new declaration"])),
+                (Some(old)) if (old != stamp) => Some(Text.concat([name, " declaration or layout changed"])),
+                (_) => None,
+            },
+        }, Dict.entries(after));
+        gone := map(k => Text.concat([k, " removed declaration"]),
+            filter(k => !Dict.contains(after, k), Dict.keys(before)));
+        Items.concat(fresh, gone)
+    },
+}

@@ -8,9 +8,9 @@ import subprocess
 
 import linux
 import linux_cases
+from runtime_api import REQUIRED
 from seed import CASES, ROOT, digest, inventory, require_equal, save
 from selfhost import PACKAGES, WINDOWS, copy, inspect, load
-from test_runtime import REQUIRED
 
 
 def sha(text):

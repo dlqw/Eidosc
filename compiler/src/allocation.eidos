@@ -116,6 +116,28 @@ adapt :: Layout.Context -> Ty.Type -> Ty.Type -> bool {
     }(Catalog.data(Layout.world(layout), Ty.root(a))),
 }
 
+// Passing the captures directly proves only that the environment
+// needs no heap storage. The consumer must have an allocation-free
+// implementation of its own, and the step must pass the same proof.
+reduces :: Text -> bool {
+    ("fold" | "#fold.range" | "Array.tryFold" | "#tryFold.range" |
+        "Array.foldRight" | "#foldRight.range" | "#list.fold") => true,
+    (k) => TextParts.lengths(k) || TextParts.nativeLengths(k),
+}
+
+call :: Proof -> usize -> Ir.Callee -> Array(Ir.Operand) -> Result(Text, Option(Task)) {
+    (Proof(m, layout, bounds, body, env, folds, path), pos, c, args) => match (Folds.loop(c)) {
+        (Some((key, _))) => match (Dict.get(folds, Folds.register(c, args))) {
+            (Some(def)) if (reduces(key)) =>
+                callback(Proof(m, layout, bounds, body, env, folds, path), def),
+            (Some(_)) => Err(Ir.key(c)),
+            (None) if (reduces(key) && Folds.supported(Ir.world(m), c)) => Err("indirect reducer"),
+            (None) => callee(m, path, pos, target(env, c)),
+        },
+        (None) => callee(m, path, pos, target(env, c)),
+    },
+}
+
 operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
     (Proof(m, layout, bounds, body, env, folds, path), Ir.Instruction(pos, dst, op, args, unused)) => {
         r := Ir.reg(Array.get(args, 0) orelse Ir.Take(0));
@@ -123,13 +145,11 @@ operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
         to := Ty.rename(env, Ir.ty(body, dst));
         match {
             (_) if (Dict.contains(folds, dst)) => Ok(None),
-            (Ir.Direct(Ir.Callee(key, _, _))) if (
-                key == "fold" || key == "#fold.range" || key == "Array.tryFold" || key == "Array.foldRight"
-            ) => {
-                def := Option.toResult("indirect reducer", Dict.get(folds, r))?;
-                callback(Proof(m, layout, bounds, body, env, folds, path), def)
-            },
-            (Ir.Direct(c)) => callee(m, path, pos, target(env, c)),
+            // Only direct calls use the allocation-free runtime counter.
+            (Ir.Direct(Ir.Callee(key, _, Ir.Ordinary))) if (
+                TextParts.count(key) && TextParts.bundled(Ir.world(m), key)
+            ) => Ok(None),
+            (Ir.Direct(c)) => call(Proof(m, layout, bounds, body, env, folds, path), pos, c, args),
             (Ir.Invoke(key, _)) => {
                 child := Option.toResult("missing closure", Dict.get(Ir.bodies(m), key))?;
                 captures := Array.take(size(args) - Ir.arity(child), args);

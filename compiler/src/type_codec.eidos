@@ -1,0 +1,121 @@
+// Only the private native build store can provide a typed definition.
+// The source buffer and declaration owner always come from this build.
+use IrCodec.{number, readNumber, string, array, readArray, ty, readTy};
+
+bound :: Array(u8) -> Ty.Bound -> Array(u8) { (out, b) => writeBinary(out, b) }
+readBound :: IrCodec.Input -> Option((IrCodec.Input, Ty.Bound)) {
+    (input) => Result.toOption(readBinary(input)),
+}
+
+fact :: Array(u8) -> Typing.Fact -> Array(u8) {
+    (out, Typing.Fact(first, last, kind, t)) => {
+        span := number(number(out.append(0), first), last);
+        ty(writeBinary(span, kind), t)
+    },
+    (out, Typing.Unreachable(i)) => number(out.append(1), i),
+    (out, _) => out.append(127),
+}
+
+readFact :: IrCodec.Input -> Option((IrCodec.Input, Typing.Fact)) {
+    (source) => match (readNumber(source)?) {
+        ((input, 0)) => {
+            (a, first) := readNumber(input)?;
+            (b, last) := readNumber(a)?;
+            (c, kind) := Result.toOption(readBinary(b))?;
+            (d, t) := readTy(c)?;
+            Some((d, Typing.Fact(first, last, kind, t)))
+        },
+        ((input, 1)) => {
+            (a, at) := readNumber(input)?;
+            Some((a, Typing.Unreachable(at)))
+        },
+        (_) => None,
+    },
+}
+
+// A preceding edit can move an entire declaration without changing
+// its internal byte ranges. Never hide a change within the declaration.
+pub relative :: usize -> Array(u8) -> Tree.Node -> Array(u8) {
+    (base, out, Tree.Node(kind, start, end, value, parts)) => {
+        tag := writeBinary(out, kind);
+        span := number(number(tag, start - base), end - base);
+        array(relative(base), string(span, value), parts)
+    },
+}
+
+pub syntax :: Array(u8) -> Tree.Node -> Array(u8) {
+    (out, n) => writeBinary(out, n),
+}
+
+contained :: usize -> usize -> Typing.Fact -> bool {
+    (lo, hi, Typing.Fact(i, j, _, _)) => lo <= i && i <= j && j <= hi,
+    (lo, hi, Typing.Unreachable(i)) => lo <= i && i <= hi,
+    (_, _, _) => false,
+}
+
+move :: usize -> usize -> Typing.Fact -> Typing.Fact {
+    (old, current, Typing.Fact(i, j, form, t)) => Typing.Fact(current + (i - old), current + (j - old), form, t),
+    (old, current, Typing.Unreachable(i)) => Typing.Unreachable(current + (i - old)),
+    (_, _, other) => other,
+}
+
+// Type-directed record updates and associated methods can replace whole
+// expressions. Store those trees only when the resolved input differs.
+pub encode :: Library.Decl -> Catalog.Scheme -> Typed.Definition -> Text {
+    (d, Catalog.Scheme(sig, needs), Typed.Definition(_, n, t, bounds, Typed.Indexed(facts), _)) => {
+        header := array(bound, ty([], sig), needs);
+        local := array(bound, ty(header, t), bounds);
+        start := Tree.start(Library.node(d));
+        origin := number(local, start);
+        items := fold(Items.concat, [], Dict.values(facts));
+        tree := match (n == Library.node(d)) {
+            (true) if (Array.all(contained(start, Tree.end(n)), items)) => origin.append(2),
+            (true) => origin.append(0),
+            (false) => syntax(origin.append(1), n),
+        };
+        records := array(fact, tree, items);
+        Text.fromBytes(records) orelse ""
+    },
+    (_, _, _) => "",
+}
+
+readFacts :: IrCodec.Input -> Option(Array(Typing.Fact)) {
+    (input) => {
+        (last, facts) := readArray(readFact, input)?;
+        match (IrCodec.done(last)) {
+            (true) => Some(facts),
+            (false) => None,
+        }
+    },
+}
+
+pub decode :: Library.Decl -> Text -> Option(Groups.Saved) {
+    (decl, data) => {
+        (a, sig) := readTy(IrCodec.start(data))?;
+        (b, needs) := readArray(readBound, a)?;
+        (c, t) := readTy(b)?;
+        (d, bounds) := readArray(readBound, c)?;
+        (body, old) := readNumber(d)?;
+        current := Tree.start(Library.node(decl));
+        // Rewritten trees can contain synthesized binders or locations
+        // from another declaration. Re-infer them when the origin moves.
+        (e, n) := match (readNumber(body)?) {
+            ((after, 2)) => Some((after, Library.node(decl))),
+            ((after, 0)) if (current == old) => Some((after, Library.node(decl))),
+            ((after, 1)) if (current == old) => Result.toOption(readBinary(after)),
+            (_) => None,
+        }?;
+        _ := readNumber(e)?;
+        index := Typed.Deferred(fn() {
+            items := readFacts(e)?;
+            match (current == old) {
+                (true) => Some(items),
+                (false) => Some(map(move(old, current), items)),
+            }
+        });
+        Some(Groups.Saved(
+            Catalog.Scheme(sig, needs),
+            Typed.Definition(Expand.body(decl, n), n, t, bounds, index, Dict.empty())
+        ))
+    },
+}

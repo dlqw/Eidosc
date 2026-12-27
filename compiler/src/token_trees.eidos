@@ -3,7 +3,7 @@ use Tree.value;
 // Work on the original lexemes so nested delimiters, escapes, source
 // locations and splices survive every split.
 @tailrec
-separator :: Array(Tree.Node) -> Text -> usize -> usize -> Option(usize) {
+separator :: Array(Tree.Node) -> Text -> usize -> usize -> Option((usize, usize, usize)) {
     (items, sep, i, level) => match {
         (None) => None,
         (Some(n)) => match {
@@ -26,33 +26,56 @@ separator :: Array(Tree.Node) -> Text -> usize -> usize -> Option(usize) {
                 i + 1,
                 saturatingSub(level, 1)
             ),
-            (s) if (level == 0 && s == sep) => Some(i),
+            (s) if (level == 0 && s == sep) => Some((i, Tree.start(n), Tree.end(n))),
             (_) => separator(items, sep, i + 1, level),
         }(Tree.value(n)),
     }(Array.get(items, i)),
 }
 
-pub split :: Tree.Node -> Text -> Option(Value.Data) {
+pub divide :: Tree.Node -> Text -> Option((Tree.Node, Tree.Node)) {
     (group, sep) => {
         items := parts(group);
-        i := separator(items, sep, 0, 0)?;
-        mark := Array.get(items, i)?;
+        (i, start, end) := separator(items, sep, 0, 0)?;
         a := Tree.Node(
             Tree.Group,
             Tree.start(group),
-            Tree.start(mark),
+            start,
             value(group),
             Array.take(i, items)
         );
         b := Tree.Node(
             Tree.Group,
-            Tree.end(mark),
+            end,
             Tree.end(group),
             value(group),
             Array.drop(i + 1, items)
         );
+        Some((a, b))
+    },
+}
+
+pub split :: Tree.Node -> Text -> Option(Value.Data) {
+    (group, sep) => {
+        (a, b) := divide(group, sep)?;
         Some(Value.Product([Value.Syntax(a), Value.Syntax(b)]))
     },
+}
+
+// A table has many small entries. Keep a cursor into the same group instead
+// of copying the unconsumed suffix after each separator. Preserve empty spans.
+@tailrec
+scan :: Array(Tree.Node) -> Text -> Text -> usize -> usize -> usize -> Array(Tree.Node) -> Array(Tree.Node) {
+    (items, name, sep, end, start, i, out) => match (separator(items, sep, i, 0)) {
+        (None) => out.append(Tree.Node(Tree.Group, start, end, name, Array.drop(i, items))),
+        (Some((j, before, after))) => {
+            piece := Tree.Node(Tree.Group, start, before, name, Array.slice(items, i, j) orelse []);
+            scan(items, name, sep, end, after, j + 1, out.append(piece))
+        },
+    },
+}
+
+pub sections :: Tree.Node -> Text -> Array(Tree.Node) {
+    (group, sep) => scan(parts(group), value(group), sep, Tree.end(group), Tree.start(group), 0, []),
 }
 
 word :: Tree.Node -> Tree.Word {

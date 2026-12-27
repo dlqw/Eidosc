@@ -121,5 +121,3 @@ loop(step, view, next, frame)
 ```powershell
 .\target\tanks.exe --replay demo
 ```
-
-如果你已经下载了完整的仓库并安装了 Rust，你还可以在设置了上述工具包环境变量的终端中运行 `cargo test --locked --test game_tui`。[游戏测试](../tests/game_tui.rs)会调用 Eidos 1.2 编译器，并且会逐行比较解释器和原生程序输出的画面。

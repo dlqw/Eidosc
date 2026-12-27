@@ -1,0 +1,510 @@
+use Ir.{bodies, blocks, code, params, reg, ty};
+use Items.concat;
+
+// A recursive consumer cannot be inlined at a call site. Give it a
+// private entry receiving the callback's evaluated captures as ordinary
+// arguments. The original function remains available to dynamic callers.
+Input :: union {
+    Input(owner: Text, parent: Ir.Body, counts: Fusion.Counts,
+        ops: Dict.Map(usize, Ir.Instruction))
+}
+
+Argument :: union {
+    Argument(index: usize, dst: usize, op: Ir.Op, captures: Array(Ir.Operand))
+}
+
+Binding :: union { Binding(index: usize, param: usize, setup: Ir.Instruction) }
+
+Worker :: union {
+    Worker(key: Text, sig: Ty.Type, bound: Array(Binding), local: Text, entry: Ty.Type, fields: Array(usize))
+}
+
+Change :: union { Change(Array(usize), Ir.Instruction, Text, Ir.Body) }
+
+without :: Array(Binding) -> Array(a) -> Array(a) {
+    (bound, xs) => Array.filterMap(match {
+        ((i, x)) if (!Array.any(b => b.index == i, bound)) => Some(x),
+        (_) => None,
+    }, Items.indexed(xs)),
+}
+
+// A reducer may occupy both the initial and the continuing step. All
+// references to a removable closure must be actuals of this one call.
+argument :: Input -> Array(Ir.Operand) -> (usize, Ir.Operand) -> Option(Argument) {
+    (s, args, (i, x)) => match (Dict.get(s.ops, reg(x))) {
+        (Some(Ir.Instruction(_, r, op, xs, false))) if (
+            match (op) { (Ir.Closure(_) | Ir.Partial(_)) => true, (_) => false } &&
+            Fusion.reads(s.counts, r) == Some(size(filter(y => reg(y) == r, args)))
+        ) => Some(Argument(i, r, op, xs)),
+        (_) => None,
+    },
+}
+
+self :: Worker -> Ir.Instruction -> bool {
+    (w, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary)), args, _)) if (
+        name == w.key && sig == w.sig
+    ) => Array.all(b => Option.map(reg, args.at(b.index)) == Some(b.param), w.bound),
+    (_, _) => false,
+}
+
+recursive :: Worker -> Ir.Instruction -> Ir.Instruction {
+    (w, Ir.Instruction(at, d, op, args, u)) if (self(w, Ir.Instruction(at, d, op, args, u))) => {
+        vs := concat(map(Ir.Take, w.fields), without(w.bound, args));
+        Ir.Instruction(at, d, Ir.Invoke(w.local, w.entry), vs, u)
+    },
+    (_, inst) => inst,
+}
+
+rewrite :: Worker -> usize -> Ir.Block -> Ir.Block {
+    (w, 0, Ir.Block(ps, _, ops, end)) => {
+        names := concat(w.fields, without(w.bound, ps));
+        init := map(b => b.setup, w.bound);
+        Ir.Block(names, [], concat(init, map(recursive(w), ops)), end)
+    },
+    (w, _, Ir.Block(ps, _, ops, end)) => Ir.Block(ps, [], map(recursive(w), ops), end),
+}
+
+local :: Worker -> Ir.Body -> Array(Ty.Type) -> Ir.Body {
+    (w, b, captures) => {
+        parts := Array.mapIndexed(rewrite(w), blocks(b));
+        names := filter(match {
+            (Ir.Binding(_, _, r, _, _)) => !Array.any(v => v.param == r, w.bound),
+        }, Ir.bindings(b));
+        Ir.Body(Ir.start(b), w.entry, Ir.arity(b) - size(w.bound), Ir.result(b),
+            concat(Ir.types(b), captures), parts, Ir.schemes(b), Ir.tails(b), names)
+    },
+}
+
+// Do not change a tail-call ABI shared with another function. No nested
+// closure belonging to a different specialization may be transplanted.
+eligible :: Text -> Ir.Body -> bool {
+    (key, b) => Ir.arity(b) > 1 && Ir.arity(b) == size(params(Ir.block(b, 0))) &&
+        Set.isEmpty(Ir.schemes(b)) && Ir.anyInstruction(match {
+            (Ir.Instruction(_, _, Ir.Apply, _, _)) => true,
+            (_) => false,
+        }, b) && !Ir.anyInstruction(match {
+            (Ir.Instruction(_, _, Ir.Closure(_) | Ir.Invoke(_, _), _, _)) => true,
+            (_) => false,
+        }, b) && Ir.anyInstruction(op => TailCalls.target(op) == Some(key), b),
+}
+
+available :: Ir.Module -> Ir.Callee -> bool {
+    (m, Ir.Callee(key, sig, Ir.Ordinary)) if (
+        !Ty.quantified(sig) && Folds.loop(Ir.Callee(key, sig, Ir.Ordinary)) == None &&
+        !TextParts.operation(key) && !Sockets.handles(key)
+    ) => match {
+        (Some(sym)) if (!Catalog.has(Catalog.node(sym), "requireSimd")) =>
+            Dispatch.implementation(Ir.world(m), key, sig) == key,
+        (_) => false,
+    }(Catalog.get(Ir.world(m), key)),
+    (_, _) => false,
+}
+
+bind :: Ir.Body -> Ir.Body -> Dict.Map(usize, usize) -> Argument -> Option(Binding) {
+    (parent, b, remap, arg) => {
+        r := params(Ir.block(b, 0)).at(arg.index)?;
+        fields := Array.filterMap(x => Dict.get(remap, reg(x)), arg.captures);
+        match (ty(b, r) == ty(parent, arg.dst) && size(fields) == size(arg.captures)) {
+            (true) => Some(Binding(arg.index, r, Ir.Instruction(0, r, arg.op, map(Ir.Take, fields), false))),
+            (false) => None,
+        }
+    },
+}
+
+make :: Ir.Module -> Input -> Array(Argument) -> Text -> Ty.Type -> Ir.Body ->
+    Option((Worker, Ir.Body, Array(Ir.Operand))) {
+    (m, s, supplied, key, sig, b) => {
+        first := supplied.at(0)?;
+        actual := Items.sortedUnique(Array.flatMap(arg => map(reg, arg.captures), supplied));
+        types := map(ty(s.parent), actual);
+        fields := Array.mapIndexed(fn(i, _) { size(Ir.types(b)) + i }, types);
+        env := Callbacks.bindings(actual, fields);
+        bound := Array.filterMap(bind(s.parent, b, env), supplied);
+        ts := map(ty(b), without(bound, params(Ir.block(b, 0))));
+        (_, out, effect) := Ty.split(sig, Ir.arity(b));
+        last := match (isEmpty(ts)) {
+            (true) => None,
+            (false) => ts.at(size(ts) - 1),
+        }?;
+        entry := Ty.function(Array.take(size(ts) - 1, ts), Ty.Arrow(last, effect, out));
+        name := Text.concat([key, "$lambdaDirect", s.owner, ".", show(first.dst)]);
+        w := Worker(key, sig, bound, name, entry, fields);
+        blocked := Ir.anyInstruction(match {
+            (Ir.Instruction(at, d, op, args, u)) if (Set.contains(Ir.tails(b), d)) =>
+                !self(w, Ir.Instruction(at, d, op, args, u)),
+            (_) => false,
+        }, b);
+        match (blocked || size(bound) != size(supplied) || Dict.contains(bodies(m), name)) {
+            (true) => None,
+            (false) => {
+                raw := local(w, b, types);
+                program := Ir.Module(Ir.world(m), Dict.insert(bodies(m), name, raw));
+                child := Result.toOption(Saturate.direct(program, name, raw))?;
+                // Saturation cannot eliminate a callback that is stored,
+                // returned or passed to an unknown consumer.
+                match (Ir.anyInstruction(match {
+                    (Ir.Instruction(_, r, _, _, _)) => Array.any(v => v.param == r, bound),
+                }, child)) {
+                    (true) => None,
+                    (false) => Some((w, child, map(Ir.Take, actual))),
+                }
+            },
+        }
+    },
+}
+
+plan :: Ir.Module -> Input -> Ir.Instruction -> Option(Change) {
+    (m, s, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)), args, u)) if (
+        size(args) > 1 && !Set.contains(Ir.tails(s.parent), d)
+    ) => {
+        known := Array.filterMap(argument(s, args), Items.indexed(args));
+        first := Array.get(known, 0)?;
+        generic := Dict.get(bodies(m), key)?;
+        match (eligible(key, generic) && available(m, Ir.Callee(key, sig, Ir.Ordinary))) {
+            (false) => None,
+            (true) => {
+                b := Result.toOption(Specialize.body(m, generic, sig, []))?;
+                (used, (w, child, fields)) := match (make(m, s, known, key, sig, b)) {
+                    (Some(result)) => Some((known, result)),
+                    (None) if (size(known) > 1 && Fusion.reads(s.counts, first.dst) == Some(1)) =>
+                        Some(([first], make(m, s, [first], key, sig, b)?)),
+                    (_) => None,
+                }?;
+                xs := concat(fields, without(w.bound, args));
+                next := Ir.Instruction(at, d, Ir.Invoke(w.local, w.entry), xs, u);
+                Some(Change(map(a => a.dst, used), next, w.local, child))
+            },
+        }
+    },
+    (_, _, _) => None,
+}
+
+patch :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.Block {
+    (gone, calls, Ir.Block(ps, _, ops, end)) => {
+        kept := Array.filterMap(match {
+            (Ir.Instruction(_, d, _, _, _)) if (Set.contains(gone, d)) => None,
+            (Ir.Instruction(at, d, op, args, u)) =>
+                Some(Dict.get(calls, d) orelse Ir.Instruction(at, d, op, args, u)),
+        }, ops);
+        Ir.Block(ps, [], kept, end)
+    },
+}
+
+lift :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, (Ir.Module, Array((Text, Ir.Body)))) {
+    (m, name, b) => {
+        ops := TailCalls.code(b);
+        input := Input(name, b, Fusion.references(b), Callbacks.index(ops));
+        changes := Array.filterMap(plan(m, input), ops);
+        match (isEmpty(changes)) {
+            (true) => Ok((Ir.Module(Ir.world(m), Dict.insert(bodies(m), name, b)), [])),
+            (false) => {
+                (gone, calls, bs) := fold(match {
+                    ((rs, edits, out), Change(r, Ir.Instruction(at, d, op, xs, u), key, child)) => (
+                        fold(Set.insert, rs, r), Dict.insert(edits, d, Ir.Instruction(at, d, op, xs, u)),
+                        Dict.insert(out, key, child)
+                    ),
+                }, (Set.empty(), Dict.empty(), bodies(m)), changes);
+                raw := Ir.replace(b, map(patch(gone, calls), blocks(b)));
+                next := Verify.schedule(Ir.Module(Ir.world(m), bs), raw)?;
+                children := map(match { (Change(_, _, key, child)) => (key, child) }, changes);
+                Ok((Ir.Module(Ir.world(m), Dict.insert(bs, name, next)), children))
+            },
+        }
+    },
+}
+
+update :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Closure(k), _, _)) => Text.contains("$lambdaUpdate", k),
+    (_) => false,
+}
+
+// Select the same concrete grouping entry as the native planner before
+// saturation. Its reader and the caller's key and step then meet at one
+// recursive call, where their captures can be passed as ordinary values.
+group :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(
+        "Array.foldPairs" | "Array.reducePairs" | "Array.foldPairsRange" | "Array.reducePairsRange",
+        _, Ir.Ordinary
+    )), _, _)) => true,
+    (_) => false,
+}
+
+concrete :: Ir.Module -> Ir.Instruction -> Ir.Instruction {
+    (m, Ir.Instruction(at, r, Ir.Direct(c), args, u)) if (group(Ir.Instruction(at, r, Ir.Direct(c), args, u))) =>
+        match (NativePlan.staticCall(m, c)) {
+            (Some(NativePlan.Instance(name, sig, _))) =>
+                Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary)), args, u),
+            (_) => Ir.Instruction(at, r, Ir.Direct(c), args, u),
+        },
+    (_, inst) => inst,
+}
+
+prepare :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (m, name, b) if (Ir.anyInstruction(group, b)) => {
+        bs := map(match {
+            (Ir.Block(ps, ds, ops, end)) => Ir.Block(ps, ds, map(concrete(m), ops), end),
+        }, blocks(b));
+        Saturate.introduced(m, name, Ir.replace(b, bs))
+    },
+    (m, name, b) if (Ir.anyInstruction(update, b)) => Saturate.introduced(m, name, b),
+    (_, _, b) => Ok(b),
+}
+
+consumer :: Dict.Map(Text, Ir.Body) -> Ir.Instruction -> bool {
+    (targets, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), args, _)) =>
+        size(args) > 1 && Dict.contains(targets, name),
+    (_, _) => false,
+}
+
+// Every worker belongs to exactly one call site. Its specialization may
+// read the current generic body and the arity of a captured function.
+// Save those bodies at this point in traversal, including missing names.
+Reads :: alias Array((Text, Option(Ir.Body)));
+Entry :: union { Entry(Ir.Body, Reads, Ir.Body, Array((Text, Ir.Body))), Stored(Text) }
+Entries :: alias Dict.Map(Text, Entry);
+pub Cache :: opaque union { Cold, Pending(Entries), Ready(Entries, Ir.Module) }
+
+pub empty :: () -> Cache { () => Cold }
+
+pub current :: Cache -> Option(Ir.Module) {
+    (Ready(_, m)) => Some(m),
+    (_) => None,
+}
+
+entries :: Cache -> Entries {
+    (Ready(rows, _) | Pending(rows)) => rows,
+    (Cold) => Dict.empty(),
+}
+
+// Recheck only calls this with compatible headers, instances and
+// layouts. Drop affected definitions across every intervening edit,
+// even when a check or test ran without a subsequent build.
+pub invalidate :: Set.Set(Text) -> Cache -> Cache {
+    (_, Cold) => Cold,
+    (dirty, cache) => Pending(Dict.filter(
+        fn(k, _) { !Set.contains(dirty, Recheck.owner(k)) }, entries(cache)
+    )),
+}
+
+// The worker reads a direct callee body only when an actual argument
+// may be lifted. Other calls are checked against the signature catalog.
+// Record attempts even when the current body is missing or ineligible.
+dependency :: Ir.Body -> Set.Set(usize) -> Ir.Instruction -> Option(Text) {
+    (b, known, Ir.Instruction(_, dst, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), args, _)) if (
+        size(args) > 1 && !Set.contains(Ir.tails(b), dst) && Array.any(x => Set.contains(known, reg(x)), args)
+    ) => Some(k),
+    (_, _, Ir.Instruction(_, _, Ir.Closure(k) | Ir.Invoke(k, _), _, _)) => Some(k),
+    (_, _, _) => None,
+}
+
+reads :: Ir.Module -> Ir.Body -> Reads {
+    (m, b) => {
+        ops := TailCalls.code(b);
+        known := fold(match {
+            (seen, Ir.Instruction(_, dst, Ir.Closure(_) | Ir.Partial(_), _, false)) => Set.insert(seen, dst),
+            (seen, _) => seen,
+        }, Set.empty(), ops);
+        keys := Items.sortedUnique(Array.filterMap(dependency(b, known), ops));
+        map(k => (k, Dict.get(bodies(m), k)), keys)
+    },
+}
+
+// Lifting changes only blocks in the owner. Reuse its register types,
+// declarations and unchanged blocks, including their shared subtrees.
+@derive(Binary)
+Delta :: union { Delta(Array((usize, Ir.Block)), Array((Text, Ir.Body))) }
+
+change :: Option(Array(Ir.Block)) -> (usize, Ir.Block) -> Option(Array(Ir.Block)) {
+    (Some(bs), (i, block)) => Array.replace(bs, i, block),
+    (_, _) => None,
+}
+
+// A large consumer can have many callers. Hash its current body once,
+// expiring the digest when traversal reaches and rewrites that body.
+// Never memoize an absent key: a later worker may introduce it.
+Digests :: alias Dict.Map(Text, Text);
+
+observe :: BuildTypes.Update -> (Digests, Array(u8)) -> (Text, Option(Ir.Body)) -> (Digests, Array(u8)) {
+    (types, (seen, bytes), (k, target)) => {
+        (next, hash) := match (target, Dict.get(seen, k)) {
+            (None, _) => (seen, ""),
+            (_, Some(prior)) => (seen, prior),
+            (Some(body), None) => {
+                fresh := Digest.hex(Digest.hash(BuildTypes.calls(types, body, Binary.encode(body))));
+                (Dict.insert(seen, k, fresh), fresh)
+            },
+        };
+        (next, IrCodec.section(bytes, (k, hash)))
+    },
+}
+
+stamp :: BuildTypes.Update -> Digests -> Ir.Module -> Text -> Ir.Body -> (Digests, Text) {
+    (types, seen, m, name, input) => {
+        head := BuildTypes.calls(types, input, Binary.encode((name, input)));
+        (next, bytes) := fold(observe(types), (seen, head), reads(m, input));
+        (Dict.remove(next, name), Digest.hex(Digest.hash(bytes)))
+    },
+}
+
+install :: Ir.Module -> Text -> Ir.Body -> Array((Text, Ir.Body)) -> Option(Ir.Module) {
+    (m, name, result, workers) if (
+        Array.all(match { ((k, _)) => !Dict.contains(bodies(m), k) }, workers)
+    ) => {
+        bs := fold(match {
+            (out, (k, child)) => Dict.insert(out, k, child),
+        }, bodies(m), workers);
+        Some(Ir.Module(Ir.world(m), Dict.insert(bs, name, result)))
+    },
+    (_, _, _, _) => None,
+}
+
+restore :: Ir.Module -> Text -> Ir.Body -> Text -> Entry -> Option(Ir.Module) {
+    (m, name, input, _, Entry(original, deps, result, workers)) if (
+        original == input && Array.all(match {
+            ((k, target)) => Dict.get(bodies(m), k) == target,
+        }, deps)
+    ) => install(m, name, result, workers),
+    (m, name, input, key, Stored(data)) if (Text.slice(data, 0, 64) == Some(key)) => {
+        code := Text.slice(data, 64, Text.byteLength(data))?;
+        match (Result.toOption(Binary.decode(Text.bytes(code)))?) {
+            (Delta(edits, workers)) => {
+                bs := fold(change, Some(blocks(input)), edits)?;
+                install(m, name, Ir.replace(input, bs), workers)
+            },
+        }
+    },
+    (_, _, _, _, _) => None,
+}
+
+History :: union { Discard, Remember(Entries), Replay(Entries, BuildTypes.Update) }
+State :: union { State(Ir.Module, Entries, usize, Digests) }
+
+owner :: Ir.Module -> Dict.Map(Text, Ir.Body) -> History -> State -> (Text, Ir.Body) -> Result(Ir.Error, State) {
+    (original, targets, history, State(m, rows, hits, seen), (name, b)) if (Ir.anyInstruction(Saturate.candidate, b) && (
+        Ir.anyInstruction(update, b) || Ir.anyInstruction(consumer(targets), b) || Ir.anyInstruction(group, b)
+    )) => {
+        // Recompute introduction and inlining before comparing the input.
+        // Direct saturation of a worker has no inlining budget.
+        next := prepare(original, name, b)?;
+        saved := match (history) {
+            (Remember(xs) | Replay(xs, _)) => Dict.get(xs, name),
+            (Discard) => None,
+        };
+        (digests, key) := match (history) {
+            (Replay(_, types)) => stamp(types, seen, m, name, next),
+            (_) => (seen, ""),
+        };
+        match (saved, Option.andThen(restore(m, name, next, key), saved)) {
+            (Some(entry), Some(program)) => Ok(State(program, Dict.insert(rows, name, entry), hits + 1, digests)),
+            (_, _) => {
+                (program, children) := lift(m, name, next)?;
+                updated := match (history) {
+                    (Discard) => rows,
+                    (_) => {
+                        result := Dict.get(bodies(program), name) orelse next;
+                        value := match (history) {
+                            (Replay(_, _)) => Stored(encode(key, next, result, children)),
+                            (_) => Entry(next, reads(m, next), result, children),
+                        };
+                        Dict.insert(rows, name, value)
+                    },
+                };
+                Ok(State(program, updated, hits, digests))
+            },
+        }
+    },
+    (_, _, _, state, _) => Ok(state),
+}
+
+apply :: Ir.Module -> History -> Result(Ir.Error, State) {
+    (m, previous) => {
+        targets := Dict.filter(eligible, bodies(m));
+        // Inspect the original targets, before any body has gained an Invoke.
+        start := State(m, Dict.empty(), 0, Dict.empty());
+        Array.tryFold(owner(m, targets, previous), start, Dict.entries(bodies(m)))
+    },
+}
+
+pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (m) => Result.map(match { (State(program, _, _, _)) => program }, apply(m, Discard)),
+}
+
+pub resident :: Ir.Module -> Cache -> Result(Ir.Error, (Cache, usize, usize)) {
+    (_, Ready(rows, m)) => Ok((Ready(rows, m), size(rows), size(rows))),
+    (m, cache) => {
+        lists := TextFields.optimize(ListFusion.optimize(m)?)?;
+        state := apply(lists, Remember(entries(cache)))?;
+        match (state) {
+            (State(program, rows, hits, _)) => Ok((Ready(rows, program), size(rows), hits)),
+        }
+    },
+}
+
+pub Update :: union { Skip, Save(Text, usize, usize, Array((Text, Text))) }
+
+pub stats :: Update -> Text {
+    (Skip) => "",
+    (Save(_, total, hits, _)) => Text.concat([
+        " closureCandidates=", show(total), " reusedClosures=", show(hits)
+    ]),
+}
+
+// Reuse the exact encoded row on a hit. A negative result is important
+// too: re-specializing a callback that escapes can be as costly as a lift.
+encode :: Text -> Ir.Body -> Ir.Body -> Array((Text, Ir.Body)) -> Text {
+    (key, input, result, workers) => {
+        edits := match (isEmpty(workers)) {
+            (true) => [],
+            (false) => filter(match {
+                ((i, block)) => blocks(input).at(i) != Some(block),
+            }, Items.indexed(blocks(result))),
+        };
+        bytes := writeBinary(Text.bytes(key), Delta(edits, workers));
+        Text.fromBytes(bytes) orelse ""
+    },
+}
+
+load :: Option(Text) -> Text ->{IO} Option(Entries) {
+    (None, _) => None,
+    (Some(path), key) => {
+        raw := CheckStore.read(path, key, 134217728)?;
+        items := IrCodec.unpack(raw)?;
+        Some(fold(match {
+            (table, (name, row)) => Dict.insert(table, name, Stored(row)),
+        }, Dict.empty(), items))
+    },
+}
+
+pub persistent :: Ir.Module -> Option(Text) -> Text -> bool -> BuildTypes.Update ->{IO} Result(Ir.Error, (Ir.Module, Update)) {
+    (m, path, scope, read, types) => {
+        key := Text.concat(["direct-calls-v4", scope]);
+        stored := match (read) {
+            (true) => load(path, key) orelse Dict.empty(),
+            (false) => Dict.empty(),
+        };
+        match (apply(m, Replay(stored, types))?) {
+            (State(program, rows, hits, _)) => {
+                records := match (size(rows) == hits) {
+                    (true) => [],
+                    (false) => Array.filterMap(match {
+                        ((name, Stored(data))) => Some((name, data)),
+                        (_) => None,
+                    }, Dict.entries(rows)),
+                };
+                Ok((program, Save(key, size(rows), hits, records)))
+            },
+        }
+    },
+}
+
+pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
+    (BuildStore.Slot(root, _, journal, inputs, _), output, Save(key, _, _, rows)) if (!isEmpty(rows)) =>
+        match (BuildStore.callbacks(journal)) {
+            (Some(path)) => {
+                _ := CheckStore.save(root, inputs.append(output), path, key, IrCodec.pack(rows));
+                ()
+            },
+            (None) => (),
+        },
+    (_, _, _) => (),
+}

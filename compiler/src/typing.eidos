@@ -20,10 +20,22 @@ pub Pending :: union {
     PendingUpdate(Tree.Node, Ty.Type, Array(Ty.Type))
 }
 
+// A solver may discharge an obligation long after inferring the call.
+// Keep only its span. Syntax and source buffers stay with the declaration.
+pub Need :: union { Need(Ty.Bound, usize, usize) }
+
+pub bound :: Need -> Ty.Bound {
+    (Need(b, _, _)) => b,
+}
+
+pub resolveNeed :: Solve.Solver -> Need -> Need {
+    (s, Need(b, a, z)) => Need(Constraints.resolve(s, b), a, z),
+}
+
 pub State :: union {
     State(
         Solve.Solver,
-        Array(Ty.Bound),
+        Array(Need),
         Array(Numbers.Literal),
         Array((Ty.Type, Tree.Node)),
         Array(Fact),
@@ -72,7 +84,7 @@ pub replace :: State -> Solve.Solver -> State {
 }
 
 pub data :: State -> (
-    Array(Ty.Bound),
+    Array(Need),
     Array(Numbers.Literal),
     Array((Ty.Type, Tree.Node)),
     Array(Fact)
@@ -202,8 +214,38 @@ pub effect :: State -> Ty.Type -> Tree.Node -> State {
     (State(s, b, n, e, f, pending), t, site) => State(s, b, n, e.append((t, site)), f, pending),
 }
 
-pub obligations :: State -> Array(Ty.Bound) -> State {
-    (State(s, b, n, e, f, pending), items) => State(s, Items.concat(b, items), n, e, f, pending),
+pub obligations :: State -> Tree.Node -> Array(Ty.Bound) -> State {
+    (state, _, []) => state,
+    (State(s, b, n, e, f, pending), node, items) => {
+        a := Tree.start(node);
+        z := Tree.end(node);
+        required := fold(fn(out, item) { out.append(Need(item, a, z)) }, b, items);
+        State(s, required, n, e, f, pending)
+    },
+}
+
+// Revisit individual uses only on failure. A declared constraint or a
+// joint failure with no single responsible use stays on the declaration.
+pub constraints :: Scope -> Tree.Node -> Solve.Solver -> Ty.Type -> Array(Ty.Bound) -> Array(Ty.Bound) ->
+    bool -> Array(Need) -> Result(Driver.Failure, Array(Ty.Bound)) {
+    (scope, node, s, sig, declared, required, explicit, uses) => match (
+        Constraints.infer(world(scope), s, sig, declared, required, explicit)
+    ) {
+        (Ok(bs)) => Ok(bs),
+        (Err(error)) => {
+            test := fn(bs) { Constraints.infer(world(scope), s, sig, declared, bs, explicit) == Err(error) };
+            site := match (test([])) {
+                (true) => node,
+                (false) => match {
+                    (None) => node,
+                    (Some(Need(_, a, z))) => Tree.Node(Tree.Call, a, z, "", []),
+                }(Array.find(fn(item) {
+                    !Ty.inclusion(bound(item)) && test([bound(item)])
+                }, uses)),
+            };
+            Err(report(scope, site, error))
+        },
+    },
 }
 
 pub literal :: State -> Tree.Node -> (State, Ty.Type) {
@@ -218,7 +260,7 @@ pub literal :: State -> Tree.Node -> (State, Ty.Type) {
 
 pub numbers :: Scope -> usize -> State -> Result(Driver.Failure, State) {
     (scope, start, State(s, b, n, e, f, pending)) => {
-        refined := fold(Constraints.refine(world(scope)), s, b);
+        refined := fold(fn(solver, item) { Constraints.refine(world(scope), solver, bound(item)) }, s, b);
         result := Array.tryFold(Numbers.finish(decl(scope)), refined, Array.drop(start, n))?;
         Ok(State(result, b, Array.take(start, n), e, f, pending))
     },
@@ -245,10 +287,10 @@ pub open :: State -> Ty.Type -> (State, Ty.Type) {
     (state, t) => (state, t),
 }
 
-pub instantiate :: State -> Catalog.Scheme -> (State, Ty.Type) {
-    (state, scheme) => {
+pub instantiate :: State -> Tree.Node -> Catalog.Scheme -> (State, Ty.Type) {
+    (state, node, scheme) => {
         (next, t, bounds) := Catalog.instantiate(solver(state), scheme);
-        (obligations(replace(state, next), bounds), t)
+        (obligations(replace(state, next), node, bounds), t)
     },
 }
 
@@ -258,13 +300,13 @@ pub lookup :: Scope -> Tree.Node -> State -> Text -> Result(Driver.Failure, (Sta
         (Some(Poly(Catalog.Scheme(t, bs), frozen))) => {
             (s, v, needs, env) := Solve.instantiate(solver(state), frozen, t, bs);
             next := Dict.foldLeft(fn(st, i, x) { note(st, Instance(i, x)) }, replace(state, s), env);
-            Ok((obligations(next, needs), v))
+            Ok((obligations(next, node, needs), v))
         },
         (None) => match {
             (Some(Catalog.Symbol(_, _, Catalog.Scheme(Ty.Hole, _)))) => Err(
                 fail(scope, node, "E200", Text.concat(["signature unavailable for ", key]))
             ),
-            (Some(sym)) => Ok(instantiate(state, Catalog.scheme(sym))),
+            (Some(sym)) => Ok(instantiate(state, node, Catalog.scheme(sym))),
             (None) => Err(fail(scope, node, "E200", Text.concat(["unknown name ", key]))),
         }(Catalog.get(world(scope), key)),
     }(local(scope, key)),

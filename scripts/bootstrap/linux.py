@@ -12,9 +12,9 @@ import subprocess
 import tarfile
 
 import linux_cases
-from seed import CASES, digest, inventory, require_equal, save
+from runtime_api import REQUIRED
+from seed import CASES, ROOT, digest, inventory, require_equal, save
 from selfhost import PACKAGES, inspect, load
-from test_runtime import REQUIRED, ROOT
 
 HERE = Path(__file__).resolve().parent
 

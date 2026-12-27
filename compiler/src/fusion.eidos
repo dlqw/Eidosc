@@ -6,7 +6,7 @@ edge :: Ir.Edge -> Array(Ir.Operand) {
     (Ir.Edge(_, args, _)) => args,
 }
 
-uses :: Ir.End -> Array(Ir.Operand) {
+pub uses :: Ir.End -> Array(Ir.Operand) {
     (Ir.Return(x)) => [x],
     (Ir.Jump(e)) => edge(e),
     (Ir.Branch(_, v, a, b)) => Items.concat(edge(a).append(v), edge(b)),
@@ -17,27 +17,69 @@ count :: Dict.Map(usize, usize) -> Ir.Operand -> Dict.Map(usize, usize) {
     (m, v) => Dict.insert(m, Ir.reg(v), (Dict.get(m, Ir.reg(v)) orelse 0) + 1),
 }
 
-pub block :: Dict.Map(usize, usize) -> Ir.Block -> Dict.Map(usize, usize) {
-    (m, b) => fold(
+accumulate :: (a -> Ir.Operand -> a) -> a -> Ir.Block -> a {
+    (record, m, b) => fold(
         match {
             (out, Ir.Instruction(_, _, Ir.Construct(_, Some(cell)), args, _)) => fold(
-                count,
-                count(out, cell),
+                record,
+                record(out, cell),
                 args
             ),
-            (out, Ir.Instruction(_, _, _, args, _)) => fold(count, out, args),
+            (out, Ir.Instruction(_, _, _, args, _)) => fold(record, out, args),
         },
-        fold(count, m, uses(Ir.end(b))),
+        fold(record, m, uses(Ir.end(b))),
         Ir.code(b)
     ),
 }
 
-producer :: Dict.Map(usize, usize) -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Dict.Map(
+// Partial paths can mention sparse register numbers. Keep their
+// ordered map for callers that compare keys across a subset of blocks.
+pub block :: Dict.Map(usize, usize) -> Ir.Block -> Dict.Map(usize, usize) {
+    (m, b) => accumulate(count, m, b),
+}
+
+// A whole body has one type entry per register. Use the same bound for
+// operand counts, without allocating a tree node on each update.
+pub Counts :: opaque union { Dense(Array(usize)), Sparse(Dict.Map(usize, usize)) }
+
+bump :: Array(usize) -> Ir.Operand -> Array(usize) {
+    (items, v) => {
+        r := Ir.reg(v);
+        next := (items.at(r) orelse 0) + 1;
+        Array.replace(items, r, next) orelse []
+    },
+}
+
+pub tally :: Array(Ty.Type) -> Array(Ir.Block) -> Counts {
+    (types, bs) => {
+        // A failed replacement leaves an empty vector. Preserve the
+        // original sparse semantics even for an incomplete input body.
+        used := fold(accumulate(bump), map(_ => 0, types), bs);
+        match (isEmpty(used)) {
+            (true) => Sparse(fold(block, Dict.empty(), bs)),
+            (false) => Dense(used),
+        }
+    },
+}
+
+pub references :: Ir.Body -> Counts {
+    (b) => tally(Ir.types(b), blocks(b)),
+}
+
+pub reads :: Counts -> usize -> Option(usize) {
+    (Dense(items), r) => match (items.at(r)) {
+        (Some(0)) => None,
+        (n) => n,
+    },
+    (Sparse(counts), r) => Dict.get(counts, r),
+}
+
+producer :: Counts -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Dict.Map(
     usize,
     Array(Ir.Operand)
 ) {
     (counts, m, Ir.Instruction(_, r, Ir.Direct(Ir.Callee("range", _, Ir.Ordinary)), args, _)) if (
-        Dict.get(counts, r) == Some(1) && size(args) == 2
+        reads(counts, r) == Some(1) && size(args) == 2
     ) => Dict.insert(m, r, args),
     (_, m, _) => m,
 }
@@ -78,19 +120,67 @@ pub signature :: bool -> Ty.Type -> usize -> Option(Ty.Type) {
     (_, _, _) => None,
 }
 
-consumer :: Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
+// The ordinary library functions keep the interpreter, dynamic
+// callbacks and non-LLVM backends on the same short-circuit semantics.
+pub interval :: Text -> Option(Text) {
+    ("Array.tryFold") => Some("Array.tryFoldRange"),
+    ("Array.foldRight") => Some("Array.foldRightRange"),
+    ("Array.mapIndexed") => Some("Array.mapIndexedRange"),
+    ("Array.tryForEach") => Some("Array.tryForEachRange"),
+    ("Array.tryMap") => Some("Array.tryMapRange"),
+    ("Array.find") => Some("Array.findRange"),
+    ("Array.any") => Some("Array.anyRange"),
+    ("Array.all") => Some("Array.allRange"),
+    ("Array.countBy") => Some("Array.countByRange"),
+    ("Array.foldBy") => Some("Array.foldByRange"),
+    ("Array.reduceBy") => Some("Array.reduceByRange"),
+    ("Array.foldPairs") => Some("Array.foldPairsRange"),
+    ("Array.reducePairs") => Some("Array.reducePairsRange"),
+    ("Array.size") => Some("Array.sizeRange"),
+    ("Collections.size") => Some("Array.sizeRange"),
+    (_) => None,
+}
+
+provided :: Catalog.World -> Text -> Library.Origin -> bool {
+    (world, key, origin) => match {
+        (Some(sym)) => Library.origin(Catalog.decl(sym)) == origin,
+        (None) => false,
+    }(Catalog.get(world, key)),
+}
+
+portable :: Catalog.World -> Ir.Callee -> Option(Text) {
+    (world, Ir.Callee(name, _, Ir.Ordinary)) if (name != "Collections.size") => {
+        key := interval(name)?;
+        kind := match (name) { ("Array.size") => Library.Builtin, (_) => Library.Standard };
+        match (provided(world, name, kind) && provided(world, key, Library.Standard)) {
+            (true) => Some(key),
+            (false) => None,
+        }
+    },
+    (world, Ir.Callee("Collections.size", _, Ir.Static("#impl.Collections.Sized(Array(a)).size"))) if (
+        provided(world, "Array.sizeRange", Library.Standard)
+    ) => Some("Array.sizeRange"),
+    (_, _) => None,
+}
+
+consumer :: Catalog.World -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
     (usize, usize, Ir.Instruction)
 ) {
-    (m, Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, mode)), args, unused)) => {
+    (world, m, Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, mode)), args, unused)) if (!isEmpty(args)) => {
         n := size(args);
-        key := target(Ir.Callee(name, sig, mode), n)?;
         source := Ir.reg(Array.get(args, n - 1)?);
         bounds := Dict.get(m, source)?;
+        f := Ir.Callee(name, sig, mode);
+        _ := ArrayForward.check(world, f)?;
+        key := match {
+            (Some(builtin)) => Some(builtin),
+            (None) => portable(world, f),
+        }(target(f, n))?;
         call := Ir.Callee(key, signature(true, sig, n)?, Ir.Ordinary);
         values := Items.concat(Array.take(n - 1, args), bounds);
         Some((source, r, Ir.Instruction(at, r, Ir.Direct(call), values, unused)))
     },
-    (_, _) => None,
+    (_, _, _) => None,
 }
 
 rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.Block {
@@ -108,8 +198,8 @@ rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.B
     },
 }
 
-pub ranges :: Ir.Body -> Ir.Body {
-    (body) => fuse(body) orelse body,
+pub ranges :: Catalog.World -> Ir.Body -> Ir.Body {
+    (world, body) => fuse(world, body) orelse body,
 }
 
 rangeCall :: Ir.Instruction -> bool {
@@ -117,13 +207,13 @@ rangeCall :: Ir.Instruction -> bool {
     (_) => false,
 }
 
-pub fuse :: Ir.Body -> Option(Ir.Body) {
-    (body) if (Array.any(b => Array.any(rangeCall, Ir.code(b)), blocks(body)) == false) => None,
-    (body) => {
+pub fuse :: Catalog.World -> Ir.Body -> Option(Ir.Body) {
+    (_, body) if (Array.any(b => Array.any(rangeCall, Ir.code(b)), blocks(body)) == false) => None,
+    (world, body) => {
         code := TailCalls.code(body);
-        counts := fold(block, Dict.empty(), blocks(body));
+        counts := references(body);
         bounds := fold(producer(counts), Dict.empty(), code);
-        edits := Array.filterMap(consumer(bounds), code);
+        edits := Array.filterMap(consumer(world, bounds), code);
         (removed, replacements) := fold(
             match {
                 ((s, m), (old, r, inst)) => (Set.insert(s, old), Dict.insert(m, r, inst)),

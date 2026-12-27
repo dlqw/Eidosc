@@ -255,6 +255,10 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
         v := view(idx);
         at := LspParse.start(Array.get(LspFile.words(file), i)?);
         match {
+            (_) if (i > 0 && LspParse.get(LspFile.words(file), i - 1) == "@") => Option.orElse(
+                fn() { ordinary(idx, file, i) },
+                moduleOrMacro(v, file, i, moduleName(file, at), LspParse.get(LspFile.words(file), i))
+            ),
             (Some(LspFields.Field(key, d, _, t, _))) if (public(d)) => Some(
                 Symbol(key, 8, "", None, describe(t), Some(t))
             ),
@@ -280,7 +284,12 @@ moduleOrMacro :: LspAnalysis.View -> LspFile.File -> usize -> Text -> Text -> Op
             Tree.upper(LspParse.get(words, i)) && LspParse.get(words, i + 1) == ".",
             i > 0 && LspParse.get(words, i - 1) == "@"
         )?;
-        (key, item) := Names.lookup(LspAnalysis.names(v), space, prefix, path)?;
+        index := LspAnalysis.names(v);
+        found := Names.lookup(index, space, prefix, path);
+        (key, item) := match {
+            (Names.Value) => Names.macroSymbol(index, path, found),
+            (_) => found,
+        }(space)?;
         owner := LspFile.owner(file);
         match (item) {
             (Names.Symbol(d, n, _)) if (
@@ -288,9 +297,9 @@ moduleOrMacro :: LspAnalysis.View -> LspFile.File -> usize -> Text -> Text -> Op
                     public(d) || (Tree.end(n) == 0 && (owner == "" || owner == Library.owner(d)))
                 )
             ) => Some(Symbol(key, 2, "", None, None, None)),
-            (Names.Symbol(d, n, _)) if (Tree.form(n) == Tree.Macro && public(d)) => Some(
-                Symbol(key, 12, "", None, None, None)
-            ),
+            (Names.Symbol(d, n, _)) if (Tree.form(n) == Tree.Macro && (
+                public(d) || (origin(d) == Library.Meta && Library.moduleName(d) == "#standard")
+            )) => Some(Symbol(key, 12, "", None, None, None)),
             (_) => None,
         }
     },

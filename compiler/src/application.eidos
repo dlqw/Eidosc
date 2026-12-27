@@ -181,8 +181,8 @@ pub quantified :: Solve.Solver -> Edges -> Ty.Type -> Ty.Type -> Array(usize) ->
     ),
 }
 
-pair :: Ty.Bound -> Option((Ty.Type, Ty.Type)) {
-    (Ty.Inclusion(a, b)) => Some((a, b)),
+pair :: Typing.Need -> Option((Ty.Type, Ty.Type)) {
+    (Typing.Need(Ty.Inclusion(a, b), _, _)) => Some((a, b)),
     (_) => None,
 }
 
@@ -202,11 +202,11 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing
     // Only callback constraints need the set of fixed variables. Preserve
     // the original state, including ordinary bounds appended by arguments.
     (Typing.State(s, bs, n, e, f, projections), start, Edges(edges), _, _, _) if (
-        isEmpty(edges) && (start == size(bs) || any(Ty.inclusion, drop(start, bs)) == false)
+        isEmpty(edges) && (start == size(bs) || any(x => Ty.inclusion(Typing.bound(x)), drop(start, bs)) == false)
     ) => Ok(Typing.State(s, bs, n, e, f, projections)),
     (Typing.State(s, bs, n, e, f, projections), start, Edges(edges), out, (scope, state), before) => {
         current := Typing.fixed(scope, state);
-        (saved, plain) := Array.partition(Ty.inclusion, drop(start, bs));
+        (saved, plain) := Array.partition(x => Ty.inclusion(Typing.bound(x)), drop(start, bs));
         all := concat(edges, Array.filterMap(pair, saved));
         items := map(
             match {
@@ -230,7 +230,7 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing
                 _ := bounds(items, fixed)?;
                 deferred := map(
                     match {
-                        ((a, b)) => Ty.Inclusion(a, b),
+                        ((a, b)) => Typing.Need(Ty.Inclusion(a, b), 0, 0),
                     },
                     items
                 );

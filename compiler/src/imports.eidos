@@ -1,6 +1,10 @@
 use Library.{fault, moduleName, origin};
 use Tree.{advance, failure, make, peek, upper, value};
 
+pub macroSymbol :: Names.Index -> Library.Decl -> Text -> Option((Text, Names.Symbol)) {
+    (index, d, name) => Names.macroSymbol(index, name, lookup(index, Names.Value, d, name)),
+}
+
 pub defaults :: () -> Array(Text) {
     () => ["size", "reverse", "append", "contains", "at", "foldLeft", "isEmpty"],
 }

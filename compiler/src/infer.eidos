@@ -137,10 +137,10 @@ operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                                 (true) => "Equatable",
                                 (false) => "Ordered",
                             }(op == "==" || op == "!=");
-                            Ok((Typing.obligations(next, [Ty.Bound(class, t)]), Ty.Name("bool")))
+                            Ok((Typing.obligations(next, node, [Ty.Bound(class, t)]), Ty.Name("bool")))
                         },
                     }(t),
-                    (_) => Ok((Typing.obligations(next, [Ty.Bound("Num", t)]), t)),
+                    (_) => Ok((Typing.obligations(next, node, [Ty.Bound("Num", t)]), t)),
                 }(())
             },
         }(op)
@@ -307,7 +307,8 @@ argument :: Typing.Scope -> Tree.Node -> Option(Ty.Type) -> Call -> Tree.Node ->
     },
 }
 
-// A projection needs a nominal receiver. Pass the callback's fresh arrow
+// Field reads and associated methods both need a nominal receiver.
+// Pass the callback's fresh arrow
 // through the ordinary application constraints first, then check its body
 // once the other arguments have supplied their types. No IR is reordered.
 needsReceiver :: Tree.Node -> bool {
@@ -315,6 +316,7 @@ needsReceiver :: Tree.Node -> bool {
         Tree.unquoted,
         n => match (form(n)) {
             (Tree.FieldRead | Tree.FieldCompletion | Tree.Update) => true,
+            (Tree.MethodCall) => Associated.pending(Tree.value(n)),
             (_) => false,
         },
         node
@@ -405,7 +407,7 @@ associated :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         )?;
         (start, _, _) := count(after);
         known := Array.filterMap(t => t, types);
-        (selected, name) := Associated.selectName(scope, after, callee, known)?;
+        (selected, name) := Associated.selectName(scope, after, callee, known, size(args))?;
         (next, ty) := lookup(scope, callee, selected, name)?;
         (checked, pending) := Array.tryFold2(
             match {
@@ -432,7 +434,7 @@ method :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         temp := Tree.Node(Tree.Variable, Tree.start(base), end(base), key, []);
         local := Typing.define(scope, key, Typing.Mono(receiver));
         (selected, name) := match {
-            (true) => Associated.selectName(scope, first, node, [receiver]),
+            (true) => Associated.selectName(scope, first, node, [receiver], size(parts(node))),
             (false) => Ok((first, Tree.value(node))),
         }(Associated.pending(Tree.value(node)))?;
         (next, callee) := lookup(scope, node, selected, name)?;
@@ -536,10 +538,11 @@ generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> Tree.
                         drop(n, nums)
                     )
                 );
-                required := map(Constraints.resolve(s), drop(b, bs));
+                uses := map(Typing.resolveNeed(s), drop(b, bs));
+                required := map(Typing.bound, uses);
                 frozen := Items.concat(fixed, propagated(s, required, body, f));
                 (scope, vars) := project(s, frozen, required, (inner, []), pattern);
-                shared := filter(x => affected(vars, x) == false, required);
+                shared := filter(x => affected(vars, Typing.bound(x)) == false, uses);
                 (scope, Typing.State(s, Items.concat(take(b, bs), shared), nums, e, f, pending))
             },
         }(effects == Ty.pure())
@@ -866,7 +869,7 @@ intrinsic :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                 all := flatMap(Ty.requires, Catalog.methods(p));
                 needs := map(b => Ty.condition(name, t, Ty.mapBound(Ty.substitute(env), b)), all);
                 obligations := Items.concat([Ty.Bound(name, t)], needs);
-                Ok((Typing.obligations(next, obligations), Ty.applied("dyn", [Ty.Name(name)])))
+                Ok((Typing.obligations(next, node, obligations), Ty.applied("dyn", [Ty.Name(name)])))
             },
         }(Instances.protocolDecl(world, name))
     },
@@ -948,7 +951,7 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
             },
             (Tree.Negate) => {
                 (next, t) := value(scope, state, Kind.child(node, 0))?;
-                Ok((Typing.obligations(next, [Ty.Bound("Num", t)]), t))
+                Ok((Typing.obligations(next, node, [Ty.Bound("Num", t)]), t))
             },
             (Tree.Call) if (
                 form(Kind.child(node, 0)) == Tree.Variable && Associated.pending(

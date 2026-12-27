@@ -129,6 +129,7 @@ observe :: Eval.Context -> Stack -> Frame.Code -> Ir.Block -> Eval.Site -> usize
     (_, stack, _, _, _, _, _, _, _) => stack,
 }
 
+@tailrec
 execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Error, Step) {
     (ctx, state, stack, Frame.Cursor(code, id, i, s)) => {
         b := Ir.block(Frame.body(code), id);
@@ -138,39 +139,46 @@ execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Er
                 site := Eval.Site(Frame.name(code), at);
                 charged := Eval.spend(site, state, 1)?;
                 (after, values) := Frame.take(site, s, args)?;
-                slots := match {
-                    (Ir.Construct(_, Some(cell))) => {
-                        (saved, _) := Frame.read(site, after, cell)?;
-                        Ok(saved)
+                tail := i + 1 == size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst));
+                match (tail && Invoke.repeats(ctx, code, op, size(values))) {
+                    (true) => {
+                        ready := Eval.spend(site, charged, 1)?;
+                        execute(ctx, ready, stack, Frame.restart(code, after, values))
                     },
-                    (_) => Ok(after),
-                }(op)?;
-                cursor := Frame.Cursor(code, id, i + 1, slots);
-                inst := Ir.Instruction(at, dst, op, args, unused);
-                (next, action) := Actions.execute(ctx, site, charged, code, inst, values)?;
-                active := match (ctx) {
-                    (Eval.Context(_, Eval.Test(_), _)) => observe(
-                        ctx,
-                        stack,
-                        code,
-                        b,
-                        site,
-                        dst,
-                        op,
-                        values,
-                        action
-                    ),
-                    (_) => stack,
-                };
-                match {
-                    (Actions.Done(v)) => Ok(
-                        Next(next, Run(Frame.write(cursor, dst, unused, v)), active)
-                    ),
-                    (_) if (i + 1 == size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
-                        Next(next, Act(action), active)
-                    ),
-                    (_) => Ok(Next(next, Act(action), push(active, Store(cursor, dst, unused)))),
-                }(action)
+                    (false) => {
+                        slots := match {
+                            (Ir.Construct(_, Some(cell))) => {
+                                (saved, _) := Frame.read(site, after, cell)?;
+                                Ok(saved)
+                            },
+                            (_) => Ok(after),
+                        }(op)?;
+                        cursor := Frame.Cursor(code, id, i + 1, slots);
+                        inst := Ir.Instruction(at, dst, op, args, unused);
+                        (next, action) := Actions.execute(ctx, site, charged, code, inst, values)?;
+                        active := match (ctx) {
+                            (Eval.Context(_, Eval.Test(_, _), _)) => observe(
+                                ctx,
+                                stack,
+                                code,
+                                b,
+                                site,
+                                dst,
+                                op,
+                                values,
+                                action
+                            ),
+                            (_) => stack,
+                        };
+                        match {
+                            (Actions.Done(v)) => execute(ctx, next, active, Frame.write(cursor, dst, unused, v)),
+                            (_) if (tail) => Ok(
+                                Next(next, Act(action), active)
+                            ),
+                            (_) => Ok(Next(next, Act(action), push(active, Store(cursor, dst, unused)))),
+                        }(action)
+                    },
+                }
             },
         }(Array.get(Ir.code(b), i))
     },
@@ -242,7 +250,7 @@ dispatch :: Eval.Context -> Eval.State -> Stack -> Eval.Site -> Invoke.Destinati
     }(Eval.constant(ctx)),
     (_, state, stack, site, Invoke.Body(key, body, sig, captures, args)) => {
         cursor := Frame.start(site, key, body, sig, captures, args)?;
-        Ok(Next(state, Run(cursor), stack))
+        Ok(Next(Eval.dependency(state, Eval.Function(key)), Run(cursor), stack))
     },
     (_, state, stack, site, Invoke.Builtin(key, _, args)) if (Fusion.original(key) != None) => {
         (kind, _, n) := Option.toResult(Eval.fault(site, "invalid range"), Fusion.original(key))?;
@@ -384,7 +392,7 @@ pub begin :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(E
         target := Value.Lifted(name, Ir.signature(body), Ir.arity(body), [], []);
         call := Actions.Call(Eval.Site(name, Ir.start(body)), target, args);
         stack := match (ctx) {
-            (Eval.Context(_, Eval.Test(_), _)) => push(
+            (Eval.Context(_, Eval.Test(_, _), _)) => push(
                 Stack(0, Nil),
                 TestResult(Eval.Site(name, Ir.start(body)), "returned false")
             ),

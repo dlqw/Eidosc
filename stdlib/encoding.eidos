@@ -1,4 +1,30 @@
 Encoding :: module {
+    // Tie the wire width to the result type even when the input is empty.
+    readInteger :: (Array(u8) -> Option(a)) -> Array(u8) -> usize -> a -> Option(a)
+        where ScalarInteger(a) {
+        (decode, xs, offset, zero) => {
+            count := (Int.width(zero) + 7) / 8;
+            match (offset <= Array.size(xs) && count <= Array.size(xs) - offset) {
+                (true) => decode(Array.slice(xs, offset, offset + count)?),
+                (false) => None,
+            }
+        },
+    }
+    pub readLE :: Array(u8) -> usize -> Option(a) where ScalarInteger(a) {
+        (xs, offset) => readInteger(Int.fromBytesLE, xs, offset, Int.wrapCast(0)),
+    }
+    pub readBE :: Array(u8) -> usize -> Option(a) where ScalarInteger(a) {
+        (xs, offset) => readInteger(Int.fromBytesBE, xs, offset, Int.wrapCast(0)),
+    }
+
+    // These functions append the exact bytes returned by Int.toBytesLE/BE.
+    pub appendLE :: Array(u8) -> a -> Array(u8) where ScalarInteger(a) {
+        (out, value) => Array.concat(out, Int.toBytesLE(value)),
+    }
+    pub appendBE :: Array(u8) -> a -> Array(u8) where ScalarInteger(a) {
+        (out, value) => Array.concat(out, Int.toBytesBE(value)),
+    }
+
     // RFC 4648. The URL-safe alphabet uses unpadded output and input.
     parameters :: Alphabet -> (usize, usize, Array(u8)) {
         (Base16) => (4, 1, Text.bytes("0123456789ABCDEF")),

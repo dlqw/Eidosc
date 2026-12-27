@@ -1,0 +1,159 @@
+// The previous process proved the complete program valid. Only digests and
+// resolved names cross that boundary. Rebuild all bodies reachable from
+// affected callers, including entire recursive groups. There is no disk IR.
+use Library.{key, node};
+
+// Compare expanded bodies after resolving names against today's index.
+// Reuse a source module only if every function still matches. Always
+// rebuild the graph for a changed module, including its unedited peers.
+Row :: union { Row(Library.Decl, bool, Text) }
+Graph :: union { Graph(Dict.Map(Text, Array(Text)), Array(Library.Decl), usize) }
+
+source :: Row -> Text {
+    (Row(Library.Decl(_, Project.Unit(_, _, _, src, _), _, _), _, _)) => src.path,
+}
+
+moduleEdges :: Graph -> (Text, Array(Row)) -> Result((), Graph) {
+    (Graph(graph, changed, hits), (_, rows)) => {
+        reuse := Array.all(match { (Row(_, same, _)) => same }, rows);
+        match (reuse || Array.all(match { (Row(d, _, _)) => CheckStore.independent(d) }, rows)) {
+            (false) => Err(()),
+            (true) => {
+                edges := fold(match {
+                    (m, Row(d, _, proof)) => {
+                        refs := match (reuse) {
+                            (true) => Array.drop(1, Text.split("\t", proof)),
+                            (false) => Groups.references([], [], node(d)),
+                        };
+                        Dict.insert(m, key(d), refs)
+                    },
+                }, graph, rows);
+                dirty := fold(match {
+                    (xs, Row(d, false, _)) => xs.append(d),
+                    (xs, _) => xs,
+                }, changed, rows);
+                Ok(Graph(edges, dirty, match (reuse) { (true) => hits + 1, (false) => hits }))
+            },
+        }
+    },
+}
+
+affected :: Array(Library.Decl) -> Graph -> Array(Library.Decl) -> Option(Array(Library.Decl)) {
+    (functions, Graph(graph, changed, _), local) => {
+        dirty := Components.dependents(graph, map(key, changed));
+        // A selected method can reach a changed helper without a syntactic
+        // edge from its caller. In that case use the complete program.
+        indirect := Array.any(
+            d => Tree.form(node(d)) == Tree.Instance && Array.any(
+                Dict.contains(dirty), Groups.references([], [], node(d))
+            ),
+            local
+        );
+        match (indirect) {
+            (true) => None,
+            (false) => Some(Items.concat(changed, filter(
+                d => Catalog.has(node(d), "host") || Catalog.has(node(d), "noalloc") ||
+                    (Dict.contains(dirty, key(d)) && Catalog.has(node(d), "tailrec")),
+                functions
+            ))),
+        }
+    },
+}
+
+check :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, (Groups.Checked, usize)) {
+    (Resolve.Program(index, decls, pass), roots) => {
+        full := Resolve.Program(index, decls, pass);
+        world := Groups.validate(Catalog.build(full)?, decls)?;
+        // Instance methods may be selected without an explicit function
+        // reference. Include their bodies and helpers on every edit.
+        instances := filter(d => Library.executable(d, false) && Tree.form(node(d)) == Tree.Instance, decls);
+        methods := Array.flatMap(d => Tree.childrenOf(Tree.Function, node(d)), instances);
+        required := Execution.select(world, Items.concat(map(node, roots), methods));
+        names := Items.set(map(key, roots));
+        selected := filter(
+            d => !Library.executable(d, true) || Tree.form(node(d)) != Tree.Function ||
+                Execution.includes(required, d) || Set.contains(names, key(d)),
+            decls
+        );
+        (_, checked) := Groups.analyzeBodies(world, selected, pass, true, Dict.empty(), required)?;
+        Ok((checked, size(decls) - size(selected)))
+    },
+}
+
+// Check changed roots first. A changed signature or resolved edge can
+// affect its callers, but unrelated components remain independent.
+different :: Groups.Checked -> Dict.Map(Text, CheckStore.Certificate) -> Library.Decl -> bool {
+    (Groups.Checked(world, defs), previous, d) if (Dict.contains(defs, key(d))) =>
+        match (Dict.get(previous, key(d))) {
+            (Some(CheckStore.Certificate(_, proof, _, _))) => CheckStore.boundary(world, d) != proof,
+            (None) => true,
+        },
+    (_, _, _) => false,
+}
+
+row :: Evidence.Shapes -> Dict.Map(Text, CheckStore.Certificate) -> (Library.Decl, Text) -> Row {
+    (shapes, old, (d, hash)) => match (Dict.get(old, key(d))) {
+        (Some(CheckStore.Certificate(before, proof, types, stamp))) =>
+            Row(d, hash == before && Evidence.layouts(shapes, types) == stamp, proof),
+        (None) => Row(d, false, ""),
+    },
+}
+
+review :: Resolve.Program -> Array(Library.Decl) -> Graph -> Array(Library.Decl) ->
+    Dict.Map(Text, CheckStore.Certificate) -> Option((Groups.Checked, usize)) {
+    (program, functions, Graph(edges, _, _), roots, previous) => {
+        (checked, hits) := Result.toOption(check(program, roots))?;
+        dirty := map(key, filter(different(checked, previous), functions));
+        match (isEmpty(dirty)) {
+            (true) => Some((checked, hits)),
+            (false) => {
+                affected := Components.dependents(edges, dirty);
+                more := filter(d => Dict.contains(affected, key(d)), functions);
+                Result.toOption(check(program, Items.concat(roots, more)))
+            },
+        }
+    },
+}
+
+explain :: Array(Row) -> Dict.Map(Text, CheckStore.Certificate) -> Evidence.Shapes -> Evidence.Shapes ->{IO} () {
+    (rows, before, old, shapes) => {
+        functions := Items.set(map(match { (Row(d, _, _)) => key(d) }, rows));
+        gone := map(k => Text.concat([k, " removed declaration"]),
+            filter(k => !Set.contains(functions, k), Dict.keys(before)));
+        next := Array.filterMap(match {
+            (Row(_, true, _)) => None,
+            (Row(d, _, _)) => match (Dict.get(before, key(d))) {
+                (None) => Some(Text.concat([key(d), " new function"])),
+                (Some(CheckStore.Certificate(_, _, types, version))) if (
+                    Evidence.layouts(shapes, types) != version
+                ) => Some(Text.concat([key(d), " depends on a changed declaration"])),
+                (_) => Some(Text.concat([key(d), " body or signature changed"])),
+            },
+        }, rows);
+        CheckStore.explain(Items.concat(Evidence.changes(old, shapes), Items.concat(gone, next)))
+    },
+}
+
+pub verify :: bool -> CheckStore.Store -> CheckStore.Plan -> Array(Library.Decl) -> Resolve.Program ->{IO} Option(
+    (Groups.Checked, usize, Dict.Map(Text, CheckStore.Certificate), usize)
+) {
+    (verbose, store, CheckStore.Plan(scope, after, shapes), local, program) => {
+        (before, previous) := CheckStore.prior(store, scope)?;
+        functions := filter(d => Tree.form(node(d)) == Tree.Function, local);
+        rows := map(row(shapes, previous), Array.zip(functions, after));
+        graph := Result.toOption(Array.tryFold(
+            moduleEdges, Graph(Dict.empty(), [], 0), Array.groupBy(source, rows)
+        ))?;
+        match (verbose) {
+            (true) => explain(rows, previous, before, shapes),
+            (false) => (),
+        };
+        roots := affected(functions, graph, local)?;
+        (checked, hits) := review(program, functions, graph, roots, previous)?;
+        _ := Result.toOption(Lower.build(checked))?;
+        match (graph) {
+            (Graph(_, _, reused)) => Some((checked, hits, previous, reused)),
+        }
+    },
+    (_, _, _, _, _) => None,
+}

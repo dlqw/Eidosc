@@ -1,0 +1,395 @@
+// Lengths and tags use canonical six-bit groups. Fixed-size numbers are little-endian.
+Binary :: module {
+    pub Input :: opaque union { Cursor(Array(u8), usize, usize, usize) }
+    pub Reason :: union {
+        Truncated, InvalidTag(usize), InvalidInteger, InvalidText, TrailingData,
+        DepthLimit, ItemLimit, InvalidValue
+    }
+    pub Error :: union { At(usize, Reason) }
+
+    pub start :: Array(u8) -> Input {
+        (bytes) => Cursor(bytes, 0, 256, 16777216),
+    }
+    pub startText :: Text -> Input {
+        (s) => Cursor(Text.bytes(s), 0, 256, 16777216),
+    }
+    pub offset :: Input -> usize { (Cursor(_, i, _, _)) => i }
+    pub done :: Input -> bool { (Cursor(bytes, i, _, _)) => i == Array.size(bytes) }
+
+    // Count nesting separately from the total element budget. An empty
+    // record can consume zero bytes, even in an array of such records.
+    pub enter :: Input -> Result(Error, Input) {
+        (Cursor(_, i, 0, _)) => Err(At(i, DepthLimit)),
+        (Cursor(b, i, d, n)) => Ok(Cursor(b, i, d - 1, n)),
+    }
+    pub leave :: Input -> Input {
+        (Cursor(b, i, d, n)) => Cursor(b, i, saturatingAdd(d, 1), n),
+    }
+    reserve :: Input -> usize -> Result(Error, Input) {
+        (Cursor(b, i, d, n), count) if (count <= n) => Ok(Cursor(b, i, d, n - count)),
+        (input, _) => Err(At(offset(input), ItemLimit)),
+    }
+
+    @tailrec
+    pub putIndex :: Array(u8) -> usize -> Array(u8) {
+        (out, n) if (n < 64) => Array.append(out, Int.wrapCast(n)),
+        (out, n) => putIndex(Array.append(out, Int.wrapCast(64 + n % 64)), n / 64),
+    }
+
+    @tailrec
+    digits :: Array(u8) -> usize -> usize -> usize -> usize -> usize -> Result(Error, (Input, usize)) {
+        (b, i, d, left, shift, n) => match (Array.get(b, i)) {
+            (None) => Err(At(i, Truncated)),
+            (Some(x)) if (x >= 128 || (shift == 60 && x >= 16) || (shift != 0 && x == 0)) =>
+                Err(At(i, InvalidInteger)),
+            (Some(x)) => {
+                part: usize = Int.wrapCast(x % 64);
+                value := n + Int.shiftLeft(part, shift);
+                match (x < 64) {
+                    (true) => Ok((Cursor(b, i + 1, d, left), value)),
+                    (false) => digits(b, i + 1, d, left, shift + 6, value),
+                }
+            },
+        },
+    }
+    pub readIndex :: Input -> Result(Error, (Input, usize)) {
+        (Cursor(b, i, d, n)) => match (Array.get(b, i)) {
+            (Some(x)) if (x < 64) => Ok((Cursor(b, i + 1, d, n), Int.wrapCast(x))),
+            (_) => digits(b, i, d, n, 0, 0),
+        },
+    }
+
+    pub readTag :: Input -> Result(Error, (Input, usize)) {
+        (Cursor(_, i, 0, _)) => Err(At(i, DepthLimit)),
+        (Cursor(b, i, d, n)) => readIndex(Cursor(b, i, d - 1, n)),
+    }
+
+    @tailrec
+    tagStart :: usize -> usize -> usize {
+        (end, n) if (n >= 64) => tagStart(saturatingSub(end, 1), n / 64),
+        (end, _) => saturatingSub(end, 1),
+    }
+    pub unknownTag :: Input -> usize -> Error {
+        (input, tag) => At(tagStart(offset(input), tag), InvalidTag(tag)),
+    }
+
+    pub putText :: Array(u8) -> Text -> Array(u8) {
+        (out, text) => Array.concat(putIndex(out, Text.byteLength(text)), Text.bytes(text)),
+    }
+    pub readText :: Input -> Result(Error, (Input, Text)) {
+        (input) => match (readIndex(input)?) {
+            ((Cursor(b, i, d, left), n)) if (n <= Array.size(b) - i) => {
+                text := Option.andThen(Text.fromBytes, Array.slice(b, i, i + n));
+                Ok((Cursor(b, i + n, d, left), Option.toResult(At(i, InvalidText), text)?))
+            },
+            ((after, _)) => Err(At(offset(after), Truncated)),
+        },
+    }
+
+    pub putBytes :: Array(u8) -> Array(u8) -> Array(u8) {
+        (out, xs) => Array.concat(putIndex(out, Array.size(xs)), xs),
+    }
+    pub readBytes :: Input -> Result(Error, (Input, Array(u8))) {
+        (input) => {
+            (after, n) := readCount(input)?;
+            match (after) {
+                (Cursor(b, i, d, left)) if (n <= Array.size(b) - i) => Ok((
+                    leave(Cursor(b, i + n, d, left)),
+                    Option.toResult(At(i, Truncated), Array.slice(b, i, i + n))?
+                )),
+                (Cursor(b, _, _, _)) => Err(At(Array.size(b), Truncated)),
+            }
+        },
+    }
+
+    // Fixed-width integers use the byte count of the declared type.
+    // Encoding.readLE checks the unused bits in the partial high byte.
+    pub readFixed :: Input -> Result(Error, (Input, a)) where ScalarInteger(a) {
+        (input) => fixed(input, Int.wrapCast(0)),
+    }
+    fixed :: Input -> a -> Result(Error, (Input, a)) where ScalarInteger(a) {
+        (Cursor(b, i, d, left), zero) => {
+            width := Int.width(zero);
+            count := (width + 7) / 8;
+            match (Encoding.readLE(b, i)) {
+                (Some(value)) => Ok((Cursor(b, i + count, d, left), value)),
+                (None) if (count > Array.size(b) - i) => Err(At(i, Truncated)),
+                (None) => Err(At(i, InvalidInteger)),
+            }
+        },
+    }
+    pub readFlag :: Input -> Result(Error, (Input, bool)) {
+        (input) => match (readIndex(input)?) {
+            ((next, 0)) => Ok((next, false)),
+            ((next, 1)) => Ok((next, true)),
+            ((next, tag)) => Err(unknownTag(next, tag)),
+        },
+    }
+    pub putFlag :: Array(u8) -> bool -> Array(u8) {
+        (out, true) => Array.append(out, 1),
+        (out, false) => Array.append(out, 0),
+    }
+
+    pub readCount :: Input -> Result(Error, (Input, usize)) {
+        (input) => {
+            (after, n) := readTag(input)?;
+            Ok((reserve(after, n)?, n))
+        },
+    }
+    pub readArray :: Input -> Result(Error, (Input, Array(a))) where BinaryCodec(a) {
+        (input) => {
+            (after, n) := readCount(input)?;
+            elements(after, n, [])
+        },
+    }
+    @tailrec
+    elements :: Input -> usize -> Array(a) -> Result(Error, (Input, Array(a))) where BinaryCodec(a) {
+        (input, 0, out) => Ok((leave(input), out)),
+        (input, n, out) => {
+            (after, x) := readBinary(input)?;
+            elements(after, n - 1, Array.append(out, x))
+        },
+    }
+    pub writeArray :: Array(u8) -> Array(a) -> Array(u8) where BinaryCodec(a) {
+        (out, xs) => Array.foldLeft(writeBinary, putIndex(out, Array.size(xs)), xs),
+    }
+
+    pub encode :: a -> Array(u8) where BinaryCodec(a) {
+        (x) => writeBinary([], x),
+    }
+    finish :: Input -> Result(Error, a) where BinaryCodec(a) {
+        (input) => {
+            (after, value) := readBinary(input)?;
+            match (done(after)) {
+                (true) => Ok(value),
+                (false) => Err(At(offset(after), TrailingData)),
+            }
+        },
+    }
+    pub decode :: Array(u8) -> Result(Error, a) where BinaryCodec(a) {
+        (bytes) => finish(start(bytes)),
+    }
+    pub decodeWithLimits :: usize -> usize -> Array(u8) -> Result(Error, a) where BinaryCodec(a) {
+        (depth, items, bytes) => finish(Cursor(bytes, 0, depth, items)),
+    }
+
+    // Variable-width elements and codecs supplied by the caller must
+    // consume the input in order, including any padding checks.
+    readList :: Input -> Result(Error, (Input, List(a))) where BinaryCodec(a) {
+        (input) => {
+            (next, xs) := readArray(input)?;
+            Ok((next, List.fromArray(xs)))
+        },
+    }
+
+    // Only the ordinary whole-byte integer codec can take this path.
+    // Check the entire span before allocating nodes, then prepend each
+    // value from the end. The first incomplete element owns the error.
+    readFixedList :: Input -> Result(Error, (Input, List(a))) where ScalarInteger(a) {
+        (input) => fixedList(input, Int.wrapCast(0)),
+    }
+    fixedList :: Input -> a -> Result(Error, (Input, List(a))) where ScalarInteger(a) {
+        (input, zero) => {
+            (Cursor(bytes, start, depth, left), n) := readCount(input)?;
+            stride := Int.width(zero) / 8;
+            available := (Array.size(bytes) - start) / stride;
+            match (n > available) {
+                (true) => Err(At(start + available * stride, Truncated)),
+                (false) => {
+                    end := start + n * stride;
+                    xs := prependWords(bytes, start, end, stride, Nil)?;
+                    Ok((leave(Cursor(bytes, end, depth, left)), xs))
+                },
+            }
+        },
+    }
+    @tailrec
+    prependWords :: Array(u8) -> usize -> usize -> usize -> List(a) ->
+        Result(Error, List(a)) where ScalarInteger(a) {
+        (_, start, end, _, out) if (start == end) => Ok(out),
+        (bytes, start, end, 1, out) => {
+            at := end - 1;
+            match (Array.get(bytes, at)) {
+                (Some(x)) => prependWords(bytes, start, at, 1, Cons(Int.wrapCast(x), out)),
+                (None) => Err(At(at, Truncated)),
+            }
+        },
+        (bytes, start, end, stride, out) => {
+            at := end - stride;
+            match (Encoding.readLE(bytes, at)) {
+                (Some(x)) => prependWords(bytes, start, at, stride, Cons(x, out)),
+                (None) => Err(At(at, InvalidInteger)),
+            }
+        },
+    }
+
+    impl BinaryCodec(List(a)) where BinaryCodec(a) {
+        writeBinary :: (out, xs) => List.foldLeft(writeBinary, putIndex(out, List.size(xs)), xs);
+        readBinary :: (input) => readList(input);
+    }
+}
+
+pub BinaryCodec :: protocol(a: Type) {
+    writeBinary: Array(u8) -> a -> Array(u8);
+    readBinary: Binary.Input -> Result(Binary.Error, (Binary.Input, a));
+}
+
+impl BinaryCodec(usize) {
+    writeBinary :: (out, x) => Binary.putIndex(out, x);
+    readBinary :: (input) => Binary.readIndex(input);
+}
+impl BinaryCodec(bool) {
+    writeBinary :: (out, x) => Binary.putFlag(out, x);
+    readBinary :: (input) => Binary.readFlag(input);
+}
+impl BinaryCodec(Text) {
+    writeBinary :: (out, x) => Binary.putText(out, x);
+    readBinary :: (input) => Binary.readText(input);
+}
+impl BinaryCodec(Int(n)) {
+    writeBinary :: (out, x) => Encoding.appendLE(out, x);
+    readBinary :: (input) => Binary.readFixed(input);
+}
+impl BinaryCodec(UInt(n)) {
+    writeBinary :: (out, x) => Encoding.appendLE(out, x);
+    readBinary :: (input) => Binary.readFixed(input);
+}
+impl BinaryCodec(isize) {
+    writeBinary :: (out, x) => Encoding.appendLE(out, x);
+    readBinary :: (input) => Binary.readFixed(input);
+}
+impl BinaryCodec(f32) {
+    writeBinary :: (out, x) => writeBinary(out, Float.bits32(x));
+    readBinary :: (input) => {
+        (next, bits) := Binary.readFixed(input)?;
+        Ok((next, Float.fromBits32(bits)))
+    };
+}
+impl BinaryCodec(f64) {
+    writeBinary :: (out, x) => writeBinary(out, Float.bits64(x));
+    readBinary :: (input) => {
+        (next, bits) := Binary.readFixed(input)?;
+        Ok((next, Float.fromBits64(bits)))
+    };
+}
+
+impl BinaryCodec(Array(a)) where BinaryCodec(a) {
+    writeBinary :: (out, xs) => Binary.writeArray(out, xs);
+    readBinary :: (input) => Binary.readArray(input);
+}
+impl BinaryCodec(Queue.Queue(a)) where BinaryCodec(a) {
+    writeBinary :: (out, xs) => Queue.foldLeft(writeBinary, Binary.putIndex(out, Queue.size(xs)), xs);
+    readBinary :: (input) => {
+        (next, xs) := Binary.readArray(input)?;
+        Ok((next, Queue.fromArray(xs)))
+    };
+}
+impl BinaryCodec(Option(a)) where BinaryCodec(a) {
+    writeBinary :: match {
+        (out, None) => Array.append(out, 0),
+        (out, Some(x)) => writeBinary(Array.append(out, 1), x),
+    }
+    readBinary :: (input) => match (Binary.readFlag(Binary.enter(input)?)?) {
+        ((next, false)) => Ok((Binary.leave(next), None)),
+        ((next, true)) => {
+            (after, x) := readBinary(next)?;
+            Ok((Binary.leave(after), Some(x)))
+        },
+    };
+}
+impl BinaryCodec(Result(e, a)) where BinaryCodec(e), BinaryCodec(a) {
+    writeBinary :: match {
+        (out, Err(e)) => writeBinary(Array.append(out, 0), e),
+        (out, Ok(x)) => writeBinary(Array.append(out, 1), x),
+    }
+    readBinary :: (input) => match (Binary.readFlag(Binary.enter(input)?)?) {
+        ((next, false)) => {
+            (after, e) := readBinary(next)?;
+            Ok((Binary.leave(after), Err(e)))
+        },
+        ((next, true)) => {
+            (after, x) := readBinary(next)?;
+            Ok((Binary.leave(after), Ok(x)))
+        },
+    };
+}
+impl BinaryCodec(()) {
+    writeBinary :: (out, _) => out;
+    readBinary :: (input) => Ok((input, ()));
+}
+impl BinaryCodec((a, b)) where BinaryCodec(a), BinaryCodec(b) {
+    writeBinary :: match { (out, (x0, x1)) => writeBinary(writeBinary(out, x0), x1), }
+    readBinary :: (input) => {
+        (s0, x0) := readBinary(input)?;
+        (s1, x1) := readBinary(s0)?;
+        Ok((s1, (x0, x1)))
+    };
+}
+impl BinaryCodec((a, b, c)) where BinaryCodec(a), BinaryCodec(b), BinaryCodec(c) {
+    writeBinary :: match { (out, (x0, x1, x2)) => writeBinary(writeBinary(writeBinary(out, x0), x1), x2), }
+    readBinary :: (input) => {
+        (s0, x0) := readBinary(input)?;
+        (s1, x1) := readBinary(s0)?;
+        (s2, x2) := readBinary(s1)?;
+        Ok((s2, (x0, x1, x2)))
+    };
+}
+impl BinaryCodec((a, b, c, d)) where BinaryCodec(a), BinaryCodec(b), BinaryCodec(c), BinaryCodec(d) {
+    writeBinary :: match { (out, (x0, x1, x2, x3)) => writeBinary(writeBinary(writeBinary(writeBinary(out, x0), x1), x2), x3), }
+    readBinary :: (input) => {
+        (s0, x0) := readBinary(input)?;
+        (s1, x1) := readBinary(s0)?;
+        (s2, x2) := readBinary(s1)?;
+        (s3, x3) := readBinary(s2)?;
+        Ok((s3, (x0, x1, x2, x3)))
+    };
+}
+
+Dict :: module {
+    // Decode sorted entries in order, building each balanced node once.
+    // No temporary entry array or repeated root-to-leaf insertion is needed.
+    readOrdered :: Binary.Input -> usize -> Option(k) -> Result(
+        Binary.Error, (Binary.Input, Option(k), Map(k, v))
+    ) where Ordered(k), BinaryCodec(k), BinaryCodec(v) {
+        (input, 0, previous) => Ok((input, previous, empty())),
+        (input, n, previous) => {
+            leftSize := n / 2;
+            (a, last, left) := readOrdered(input, leftSize, previous)?;
+            (b, key) := readBinary(a)?;
+            valid := match (last) {
+                (None) => key == key,
+                (Some(x)) => x < key,
+            };
+            match (valid) {
+                (false) => Err(Binary.At(Binary.offset(a), Binary.InvalidValue)),
+                (true) => {
+                    (c, value) := readBinary(b)?;
+                    (d, finalKey, right) := readOrdered(c, n - leftSize - 1, Some(key))?;
+                    Ok((d, finalKey, node(key, value, left, right)))
+                },
+            }
+        },
+    }
+
+    impl BinaryCodec(Map(k, v)) where Ordered(k), BinaryCodec(k), BinaryCodec(v) {
+        writeBinary :: (out, tree) => foldLeft(
+            fn(b, k, v) { writeBinary(writeBinary(b, k), v) },
+            Binary.putIndex(out, size(tree)), tree
+        );
+        readBinary :: (input) => {
+            (start, n) := Binary.readCount(input)?;
+            (after, _, tree) := readOrdered(start, n, None)?;
+            Ok((Binary.leave(after), tree))
+        };
+    }
+}
+
+Set :: module {
+    impl BinaryCodec(Set(a)) where Ordered(a), BinaryCodec(a) {
+        writeBinary :: match { (out, Keys(tree)) => writeBinary(out, tree), }
+        readBinary :: (input) => {
+            (next, tree) := readBinary(input)?;
+            Ok((next, Keys(tree)))
+        };
+    }
+}

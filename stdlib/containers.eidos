@@ -40,6 +40,16 @@ Queue :: module {
     pub foldLeft :: (s -> a ->{e} s) -> s -> Queue(a) ->{e} s {
         (f, init, Parts(xs, head, _)) => foldFrom(f, init, xs, head),
     }
+    @tailrec
+    tryFrom :: (s -> a ->{e} Result(err, s)) -> s -> Array(a) -> usize ->{e} Result(err, s) {
+        (f, state, xs, i) => match (Array.get(xs, i)) {
+            (None) => Ok(state),
+            (Some(x)) => tryFrom(f, f(state, x)?, xs, i + 1),
+        },
+    }
+    pub tryFold :: (s -> a ->{e} Result(err, s)) -> s -> Queue(a) ->{e} Result(err, s) {
+        (f, init, Parts(xs, head, _)) => tryFrom(f, init, xs, head),
+    }
     pub map :: (a ->{e} b) -> Queue(a) ->{e} Queue(b) {
         (f, Parts(xs, 0, _)) => fromArray(mapEffect(f, xs)),
         (f, Parts(xs, head, _)) => fromArray(
@@ -239,17 +249,43 @@ Dict :: module {
             }
         },
     }
+    // Validate the incoming key only once, including on deep paths.
     pub insert :: Map(k, v) -> k -> v -> Map(k, v) where Ordered(k) {
         (tree, key, _) if (key != key) => tree,
+        (tree, key, value) => insertValid(tree, key, value),
+    }
+    insertValid :: Map(k, v) -> k -> v -> Map(k, v) where Ordered(k) {
         (Empty, key, value) => node(key, value, Empty, Empty),
         (Node(x, _, l, r, h, n), key, value) if (key == x) => Node(x, value, l, r, h, n),
         (tree, key, value) => {
             (root, l, r) := detach(tree);
             match (root) {
-                (Node(x, _, _, _, _, _)) if (key < x) => balance(root, insert(l, key, value), r),
-                (_) => balance(root, l, insert(r, key, value)),
+                (Node(x, _, _, _, _, _)) if (key < x) => balance(root, insertValid(l, key, value), r),
+                (_) => balance(root, l, insertValid(r, key, value)),
             }
         },
+    }
+    // Keep shared paths intact on a hit. Only a new leaf requires
+    // ancestors to be reconstructed and rebalanced.
+    grow :: Map(k, v) -> k -> v -> Option(Map(k, v)) where Ordered(k) {
+        (Empty, key, value) => Some(node(key, value, Empty, Empty)),
+        (Node(x, _, _, _, _, _), key, _) if (key == x) => None,
+        (Node(x, y, l, r, _, _), key, value) if (key < x) => {
+            next := grow(l, key, value)?;
+            Some(balance(node(x, y, Empty, Empty), next, r))
+        },
+        (Node(x, y, l, r, _, _), key, value) => {
+            next := grow(r, key, value)?;
+            Some(balance(node(x, y, Empty, Empty), l, next))
+        },
+    }
+    pub insertIfAbsent :: Map(k, v) -> k -> v -> Map(k, v) where Ordered(k) {
+        (tree, key, value) if (key == key) => grow(tree, key, value) orelse tree,
+        (tree, _, _) => tree,
+    }
+    pub tryInsertIfAbsent :: Map(k, v) -> k -> v -> Result(KeyError, Map(k, v)) where Ordered(k) {
+        (tree, key, value) if (key == key) => Ok(grow(tree, key, value) orelse tree),
+        (_, _, _) => Err(InvalidKey),
     }
     extract :: Map(k, v) -> (Map(k, v), Map(k, v)) {
         (tree) => {
@@ -263,13 +299,16 @@ Dict :: module {
             }
         },
     }
-    pub remove :: Map(k, v) -> k -> Map(k, v) where Ordered(k) {
-        (Empty, _) => Empty,
-        (Node(x, _, l, Empty, _, _), key) if (key == x) => l,
-        (Node(x, _, l, r, _, _), key) if (key == x) => {
+    withoutRoot :: Map(k, v) -> Map(k, v) -> Map(k, v) {
+        (l, Empty) => l,
+        (l, r) => {
             (next, rest) := extract(r);
             balance(next, l, rest)
         },
+    }
+    pub remove :: Map(k, v) -> k -> Map(k, v) where Ordered(k) {
+        (Empty, _) => Empty,
+        (Node(x, _, l, r, _, _), key) if (key == x) => withoutRoot(l, r),
         (tree, key) => {
             (root, l, r) := detach(tree);
             match (root) {
@@ -278,11 +317,81 @@ Dict :: module {
             }
         },
     }
+    // One search owns the path to the entry. Invoke the callback only
+    // at the matching node or at the missing leaf, even across rotations.
+    updateValid :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) ->{e} Map(k, v) where Ordered(k) {
+        (Empty, key, f) => match (f(None)) {
+            (None) => Empty,
+            (Some(y)) => node(key, y, Empty, Empty),
+        },
+        (Node(x, v, l, r, h, n), key, f) if (key == x) => match (f(Some(v))) {
+            (None) => withoutRoot(l, r),
+            (Some(y)) => Node(x, y, l, r, h, n),
+        },
+        (tree, key, f) => {
+            (root, l, r) := detach(tree);
+            match (root) {
+                (Node(x, _, _, _, _, _)) if (key < x) => balance(root, updateValid(l, key, f), r),
+                (_) => balance(root, l, updateValid(r, key, f)),
+            }
+        },
+    }
+    pub update :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) ->{e} Map(k, v) where Ordered(k) {
+        (tree, key, _) if (key != key) => tree,
+        (tree, key, f) => updateValid(tree, key, f),
+    }
+    pub tryUpdate :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) ->{e} Result(KeyError, Map(k, v)) where Ordered(k) {
+        (tree, key, f) if (key == key) => Ok(updateValid(tree, key, f)),
+        (_, _, _) => Err(InvalidKey),
+    }
+    pub tryUpdateWith :: Map(k, v) -> k -> v -> (v ->{e} Option(v)) ->{e} Result(
+        KeyError, Map(k, v)
+    ) where Ordered(k) {
+        (tree, key, initial, f) => tryUpdate(tree, key, old => match (f(old orelse initial)) {
+            (None) => old,
+            (changed) => changed,
+        }),
+    }
+    // The total value callback neither wraps nor deletes the old entry.
+    // Keep its concrete payload and captures through the entire descent.
+    modify :: Map(k, v) -> k -> v -> (v ->{e} v) ->{e} Map(k, v) where Ordered(k) {
+        (Empty, key, initial, f) => node(key, f(initial), Empty, Empty),
+        (Node(x, v, l, r, h, n), key, _, f) if (key == x) => Node(x, f(v), l, r, h, n),
+        (tree, key, initial, f) => {
+            (root, l, r) := detach(tree);
+            match (root) {
+                (Node(x, _, _, _, _, _)) if (key < x) => balance(root, modify(l, key, initial, f), r),
+                (_) => balance(root, l, modify(r, key, initial, f)),
+            }
+        },
+    }
+    pub updateWith :: Map(k, v) -> k -> v -> (v ->{e} v) ->{e} Map(k, v) where Ordered(k) {
+        (tree, key, initial, f) if (key == key) => modify(tree, key, initial, f),
+        (tree, _, _, _) => tree,
+    }
+    Map :: module {
+        pub update :: k -> v -> (v ->{e} v) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
+            (key, initial, f, tree) => Dict.updateWith(tree, key, initial, f),
+        }
+        // A declined edit keeps the previous binding, including absence.
+        pub tryUpdate :: k -> v -> (v ->{e} Option(v)) -> Map(k, v) ->{e} Result(
+            KeyError, Map(k, v)
+        ) where Ordered(k) {
+            (key, initial, f, tree) => Dict.tryUpdateWith(tree, key, initial, f),
+        }
+    }
     pub foldLeft :: (s -> k -> v ->{e} s) -> s -> Map(k, v) ->{e} s {
         (_, state, Empty) => state,
         (f, state, Node(x, v, l, r, _, _)) => {
             before := foldLeft(f, state, l);
             foldLeft(f, f(before, x, v), r)
+        },
+    }
+    pub tryFold :: (s -> k -> v ->{e} Result(err, s)) -> s -> Map(k, v) ->{e} Result(err, s) {
+        (_, state, Empty) => Ok(state),
+        (f, state, Node(x, v, l, r, _, _)) => {
+            before := tryFold(f, state, l)?;
+            tryFold(f, f(before, x, v)?, r)
         },
     }
     pub isEmpty :: Map(k, v) -> bool {
@@ -300,7 +409,7 @@ Dict :: module {
         (_, _) => Err(InvalidKey),
     }
     pub tryInsert :: Map(k, v) -> k -> v -> Result(KeyError, Map(k, v)) where Ordered(k) {
-        (tree, key, value) if (key == key) => Ok(insert(tree, key, value)),
+        (tree, key, value) if (key == key) => Ok(insertValid(tree, key, value)),
         (_, _, _) => Err(InvalidKey),
     }
     pub tryRemove :: Map(k, v) -> k -> Result(KeyError, Map(k, v)) where Ordered(k) {
@@ -366,26 +475,66 @@ Dict :: module {
             },
         },
     }
+    // Split one search path into two balanced trees and an optional
+    // singleton. A shared snapshot keeps its original edges. The stored
+    // key is retained on equality, including the sign of a floating zero.
+    divide :: Map(k, v) -> k -> (Map(k, v), Map(k, v), Map(k, v)) where Ordered(k) {
+        (Empty, _) => (Empty, Empty, Empty),
+        (tree, key) => {
+            (root, l, r) := detach(tree);
+            match (root) {
+                (Node(x, _, _, _, _, _)) if (key == x) => (l, root, r),
+                (Node(x, _, _, _, _, _)) if (key < x) => {
+                    (before, found, after) := divide(l, key);
+                    (before, found, join(root, after, r))
+                },
+                (_) => {
+                    (before, found, after) := divide(r, key);
+                    (join(root, l, before), found, after)
+                },
+            }
+        },
+    }
+    // Empty subtrees skip whole intervals. Visit collisions in ascending
+    // key order even for an effectful combining function.
     pub unionWith :: (v -> v ->{e} v) -> Map(k, v) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
-        (combine, left, right) => foldLeft(
-            fn(out, k, v) {
-                match {
-                    (None) => insert(out, k, v),
-                    (Some(old)) => insert(out, k, combine(old, v)),
-                }(get(out, k))
-            },
-            left,
-            right
-        ),
+        (_, left, Empty) => left,
+        (_, Empty, right) => right,
+        (combine, left, Node(k, v, a, b, _, _)) => {
+            (lo, center, hi) := divide(left, k);
+            l := unionWith(combine, lo, a);
+            root := match (center) {
+                (Empty) => Node(k, v, Empty, Empty, 1, 1),
+                (Node(x, old, _, _, _, _)) => Node(x, combine(old, v), Empty, Empty, 1, 1),
+            };
+            join(root, l, unionWith(combine, hi, b))
+        },
     }
     pub unite :: Map(k, v) -> Map(k, v) -> Map(k, v) where Ordered(k) {
+        (left, Node(k, v, Empty, Empty, _, _)) => insertValid(left, k, v),
         (left, right) => unionWith(fn(_, v) { v }, left, right),
     }
     pub intersection :: Map(k, v) -> Map(k, w) -> Map(k, v) where Ordered(k) {
-        (left, right) => filter(fn(k, _) { contains(right, k) }, left),
+        (Empty, _) => Empty,
+        (_, Empty) => Empty,
+        (left, Node(k, _, a, b, _, _)) => {
+            (lo, center, hi) := divide(left, k);
+            l := intersection(lo, a);
+            r := intersection(hi, b);
+            match (center) {
+                (Empty) => concat(l, r),
+                (_) => join(center, l, r),
+            }
+        },
     }
     pub difference :: Map(k, v) -> Map(k, w) -> Map(k, v) where Ordered(k) {
-        (left, right) => foldLeft(fn(out, k, _) { remove(out, k) }, left, right),
+        (Empty, _) => Empty,
+        (left, Empty) => left,
+        (left, Node(k, _, Empty, Empty, _, _)) => remove(left, k),
+        (left, Node(k, _, a, b, _, _)) => {
+            (lo, _, hi) := divide(left, k);
+            concat(difference(lo, a), difference(hi, b))
+        },
     }
     pub mapEntries :: (k -> v ->{e} a) -> Map(k, v) ->{e} Array(a) {
         (f, tree) => foldLeft(fn(xs, key, value) { Array.append(xs, f(key, value)) }, [], tree),
@@ -444,6 +593,9 @@ Set :: module {
     }
     pub foldLeft :: (s -> a ->{e} s) -> s -> Set(a) ->{e} s {
         (f, init, Keys(tree)) => Dict.foldLeft(fn(acc, x, _) { f(acc, x) }, init, tree),
+    }
+    pub tryFold :: (s -> a ->{e} Result(err, s)) -> s -> Set(a) ->{e} Result(err, s) {
+        (f, init, Keys(tree)) => Dict.tryFold(fn(acc, x, _) { f(acc, x) }, init, tree),
     }
     pub toArray :: Set(a) -> Array(a) {
         (Keys(tree)) => Dict.foldLeft(fn(xs, x, _) { Array.append(xs, x) }, [], tree),

@@ -247,7 +247,7 @@ signature :: List(Ty.Type) -> Ir.Instruction -> List(Ty.Type) {
 
 pub index :: NativePlan.Plan -> Result(Ir.Error, Context) {
     (p) => {
-        storage := Storage.Context(
+        storage := Storage.cold(
             Layout.prepare(Ir.world(NativePlan.program(p))),
             NativePlan.tables(p)
         );

@@ -114,6 +114,88 @@ File :: module {
         (path, false, client) => File.tryWithWrite(path, file => protect(bytes => File.tryWriteBytes(file, bytes), client)),
     }
 
+    // Find complete lines in the new chunk only. A long unterminated
+    // line must not rescan all previous chunks on every read.
+    @tailrec
+    complete :: Array(u8) -> usize -> usize {
+        (_, 0) => 0,
+        (bytes, n) if (Array.get(bytes, n - 1) == Some(10)) => n,
+        (bytes, n) => complete(bytes, n - 1),
+    }
+
+    lines :: (s -> Text ->{e} Result(Error, s)) -> s -> Text ->{e} Result(Error, s) {
+        (step, initial, text) => Text.foldLines(match {
+            (Ok(s), line) => step(s, line),
+            (Err(e), _) => Err(e),
+        }, Ok(initial), text),
+    }
+
+    // Completed lines before a malformed scalar still reach the callback.
+    // Errors from those callbacks win, independently of the chunk size.
+    prefixLines :: (s -> Text ->{e} Result(Error, s)) -> s -> Array(u8) -> usize -> usize ->
+        {e} Result(Error, s) {
+        (step, state, bytes, end, start) => {
+            text := match (Text.fromBytes(bytes)) {
+                (Some(valid)) => Text.slice(valid, 0, end),
+                (None) => Text.fromBytes(Array.take(end, bytes)),
+            };
+            match (text) {
+                (Some(value)) => lines(step, state, value),
+                (None) => {
+                    bad := Unicode.validPrefix(bytes);
+                    stop := complete(bytes, bad);
+                    before := Text.fromBytes(Array.take(stop, bytes)) orelse "";
+                    _ := lines(step, state, before)?;
+                    Err(InvalidUtf8(start + bad))
+                },
+            }
+        },
+    }
+
+    lineChunk :: (s -> Text ->{e} Result(Error, s)) -> (s, Array(u8), usize) -> Array(u8) ->
+        {e} Result(Error, (s, Array(u8), usize)) {
+        (step, (state, carry, start), bytes) => {
+            stop := complete(bytes, Array.size(bytes));
+            left := Array.size(carry);
+            chunk := match (left) {
+                (0) => bytes,
+                (_) => fold(Array.append, carry, bytes),
+            };
+            match (stop) {
+                (0) => Ok((state, chunk, start)),
+                (_) => {
+                    end := left + stop;
+                    next := prefixLines(step, state, chunk, end, start)?;
+                    Ok((next, Array.drop(end, chunk), start + end))
+                },
+            }
+        },
+    }
+
+    pub tryFoldLinesSized :: Text -> usize -> (s -> Text ->{e} Result(Error, s)) -> s ->
+        {IO.FileRead, ..e} Result(Error, s) {
+        (_, 0, _, _) => Err(InvalidCount),
+        (path, count, step, initial) => File.tryWithRead(path, fn(file) {
+            (state, tail, start) := File.tryFoldBytes(file, count, lineChunk(step), (initial, [], 0))?;
+            match (Array.size(tail)) {
+                (0) => Ok(state),
+                (_) => match (Text.fromBytes(tail)) {
+                    (Some(line)) => step(state, line),
+                    (None) => Err(InvalidUtf8(start + Unicode.validPrefix(tail))),
+                },
+            }
+        }),
+    }
+
+    pub tryFoldLines :: Text -> (s -> Text ->{e} Result(Error, s)) -> s ->
+        {IO.FileRead, ..e} Result(Error, s) {
+        (path, step, initial) => tryFoldLinesSized(path, 65536, step, initial),
+    }
+
+    pub foldLines :: Text -> (s -> Text ->{e} s) -> s ->{IO.FileRead, ..e} Result(Error, s) {
+        (path, step, initial) => tryFoldLines(path, fn(s, line) { Ok(step(s, line)) }, initial),
+    }
+
     pub readAllText :: Text ->{IO.FileRead} Result(Error, Text) {
         (path) => File.tryWithRead(path, file => File.tryReadText(file)),
     }

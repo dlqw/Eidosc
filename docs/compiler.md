@@ -1,10 +1,12 @@
-# 如何使用 eidosc 1.7.0
+# 如何使用 eidosc 1.10.0
 
-项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
+独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
 
 ## 我们怎样使用独立工具包
 
-我们先解压适用于本机的工具包，然后在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
+我们先从 [Eidos 1.10.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。
+
+如果我们使用 Windows，就可以在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
 
 如果我们使用 Linux，就会在解压目录中运行下面的命令。我们启用了工具包后，就可以在当前终端中切换到项目目录，再运行 `eidosc help` 或 `eidosc learn`。即使我们还没有安装 LLVM，解释器也能运行这些练习。
 
@@ -14,7 +16,7 @@ export PATH="$PWD/bin:$PATH"
 eidosc doctor
 ```
 
-我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。因为工具包只包含独立运行时，所以我们在构建应用程序时需要指定 `--standalone`。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
+我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。当程序没有通过 `--link` 添加外部文件，并且没有启用检测器时，LLVM 后端会默认使用独立运行时。我们也可以用 `--standalone` 显式选择这个模式。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
 
 ```powershell
 & .\bin\eidosc.exe check compiler --locked --offline
@@ -47,7 +49,9 @@ eidosc doctor
 
 接下来，我们可以用 `eidosc doctor` 核对标准库和运行时的路径。只要其中一项检查失败，编译器就会返回退出码 1。该命令不会运行项目中的代码，也不会检查外部的 LLVM 工具。
 
-我们使用 Eidos 1.6.0 时，可以运行 `eidosc doctor --check-native`。默认检查通过后，编译器会使用内置的最小程序验证本机的编译和链接环境。编译器会显示 `OPT`、`LLC` 和链接器的配置，并且会在临时目录中生成独立程序。检查结束后，编译器会清理文件。整个过程不会加载当前项目，也不会运行生成的程序。
+我们可以运行 `eidosc doctor --check-native` 来检查普通的编译和链接环境。工具包通过检查后，编译器会显示 `OPT`、`LLC` 和链接器的配置，然后在临时目录中编译并链接一个内置的小程序。编译器会跳过构建缓存，并且会在检查后清理临时文件。这个过程不会加载当前项目，也不会运行生成的程序。
+
+这项检查不会验证调试信息。我们在 Linux 上使用 `--debug` 或 `-g` 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 `opt` 仍会在 `#dbg_value` 处报告 `expected instruction opcode`。如果系统中安装了多个版本，我们可以把 `OPT` 和 `LLC` 分别指向同一版本的 `opt` 和 `llc`。调试构建不能同时启用 `--incremental`。
 
 如果检查报告找不到工具，我们将先核对 `PATH` 中的工具名称以及上述环境变量。至于链接器，Windows 会读取 `LLD_LINK`，Linux 会读取 `LD_LLD`。如果 Windows 上的链接器报告缺少 `kernel32.lib` 等导入库，我们还需要核对 `LIB` 是否包含 Windows SDK 的 x64 库目录。
 
@@ -91,37 +95,32 @@ twice(21)
 | `eidosc doc Array.reverse --source --json` | 编译器还会在 `source` 中返回声明的源代码。 |
 | `eidosc check . --json` | 编译器会输出含有 `ok` 和 `diagnostics` 的单行 JSON。源码诊断会把 UTF-8 字节范围记录在 `startByte` 和 `endByte` 中。范围会包含起点并且排除终点。 |
 
-检查成功时，编译器会返回退出码 0，并且会列出警告。检查失败时，编译器会返回退出码 1，并且会报告遇到的第一个错误。我们可以把 `--json` 与 `--locked` 或 `--offline` 一起使用。如果我们要收集耗时或进行增量检查，就需要另行使用 `--timings` 或 `--incremental`。
+检查成功时，编译器会返回退出码 0，并且会列出警告。检查失败时，编译器会返回退出码 1，并且可以一次报告多处相互独立的错误。如果一项声明有误，编译器可能无法继续检查依赖它的代码。因此，我们修复了这些错误后还需要再次检查。`--json` 不能与 `--timings` 或 `--incremental` 同时使用。
+
+#### 我们怎样查看和应用修复建议
+
+```sh
+eidosc check . --offline --json
+eidosc check . --offline --fix --json
+```
+
+第一条命令会保留源码原样。如果编译器可以给出修复建议，诊断中就会包含 `fix`。其中的 `title` 会说明修改内容，`replacement` 会给出替换文本，`automatic` 会说明编译器是否可以自动修改。编辑器需要用 `fix` 内的 `startByte` 和 `endByte` 确定替换范围。这个范围会包含起点并且排除终点。诊断本身可能指向下一个词，所以两处范围可能不同。
+
+第二条命令会修改项目的源文件。编译器只会补上缺失的分号，或者在文件末尾补上缺失的右括号。编译器会先确认整个文件已经能够解析，再写入修改并重新检查项目。如果编译器修改了文件，报告就会在 `fixedFiles` 中列出这些文件。如果程序仍有类型错误，命令仍会返回退出码 1。对于 IO 效应名称的拼写等其他问题，开发者需要先审阅建议，再决定是否采用。我们还可以在 VS Code 的诊断位置选择快速修复，或者对当前文档运行 **Fix All Safe Syntax Errors**。
 
 ## 我们怎样用 Eidos 重建编译器
 
-我们使用 1.3.1 工具包时，需要先在 Windows x64 上运行[隔离自举脚本](../scripts/bootstrap/selfhost.py)。我们将把 `$sdk` 设为已解压的工具包目录，再把 `$out` 设为尚未创建的输出目录。脚本会先用旧标准库构建过渡编译器。随后，过渡编译器会读取 1.4.0 的内建表和标准库，并且会为各个目标重新构建运行时。如果我们已经使用了 1.4.0 工具包，就可以直接执行后面的重建命令。
+我们可以在仓库根目录使用 Python 3.11 或更高版本运行[原生构建脚本](../scripts/bootstrap/native_stages.py)。我们将先选择适用于本机的 Eidos 1.7、1.8、1.9 或 1.10 工具包。在 Windows x64 上，我们将把 `$sdk` 设为工具包的目录，把 `$out` 设为尚不存在的输出目录。系统需要能从搜索路径中找到 LLVM 的 `opt`、`llc` 和 `lld-link`，并且要能通过 `LIB` 找到 Windows SDK 的导入库。
 
 ```powershell
-python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
+$seed = Join-Path $sdk "bin/eidosc.exe"
+python -B scripts/bootstrap/native_stages.py $seed win64 $out
+& "$out/stage3/eidosc.exe" --version
 ```
 
+在 Linux 上，我们将使用 `bin/eidosc`，并且会按照本机架构把 `win64` 换成 `linux-x64` 或 `linux-arm64`。系统还需要提供 `ld.lld`。如果旧版本需要过渡编译器，脚本就会先在临时目录中生成它。脚本会在每轮构建时重新生成运行时对象，然后核对第二轮和第三轮的产物，再检查编译器项目。Linux 上生成的编译器位于 `stage3/eidosc`。
 
-如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。编译器会从 `EIDOS_SYSROOT` 读取标准库、LLVM 片段和 Rust 运行时源码。工具包已经包含了 `--emit rust` 所需的源码模板。如果我们要执行生成的 Rust 程序，我们还需要安装 `rustc`。
-
-我们在 Windows x64 上重建[运行时](../runtime/native/win64/Eidos.toml)和编译器时，会先把 `$seed` 设为独立编译器的完整路径，再把 `$out` 设为新的输出目录。因为旧版运行时没有提供[终端查询函数](../runtime/native/host.eidos)，所以我们会先重建运行时对象，再用它链接编译器。下面的命令会在源码仓库的根目录中执行。系统的搜索路径中需要有 `opt`、`llc` 和 `lld-link`，并且 `LIB` 需要包含 Windows SDK 的系统导入库目录。
-
-```powershell
-New-Item -ItemType Directory -Path $out
-$env:EIDOS_SYSROOT = (Get-Location).Path
-$flags = @("--offline", "--locked", "--no-cache", "--target", "x86_64-pc-windows-msvc")
-& $seed build runtime/native/win64 @flags --freestanding --emit runtime -o "$out/runtime.o"
-if ($LASTEXITCODE) { throw "Runtime build failed" }
-& $seed build compiler @flags --standalone --runtime-object "$out/runtime.o" -o "$out/eidosc.exe"
-if ($LASTEXITCODE) { throw "Compiler build failed" }
-& "$out/eidosc.exe" check compiler --offline --locked
-```
-
-Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。
-
-## 我们怎样复现已弃用的 Rust 种子编译器
-
-如果维护者需要复现历史行为，就可以在仓库根目录运行 `cargo build --release --locked`。Cargo 将根据 [Cargo.lock](../Cargo.lock) 构建旧版编译器。历史测试曾经使用过 Windows x86_64、MSVC、Rust 1.95.0 和 Clang 22。
+使用新编译器时，我们需要把 `EIDOS_SYSROOT` 设为仓库根目录，并把 `EIDOS_RUNTIME_ROOT` 设为构建输出目录下的 `runtime` 目录。脚本已经在这个目录中保存了本机的运行时对象和清单。我们可以用新编译器运行 `doctor` 来检查这两个路径。
 
 ## 从源文件运行程序
 
@@ -160,7 +159,7 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 | `lock` | 编译器会重新选择符合条件的版本，并且会在项目通过检查后更新锁文件。开发者可以用 `--offline` 限制编译器只读取本地文件。 |
 | `emit` | 编译器默认会输出 LLVM IR。`build` 和 `emit` 都接受 `--emit`。 |
 
-运行入口会接收一个 `()` 参数。默认入口是 `main`。如果返回值的类型是 `()`，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，`E102` 表示分支没有覆盖所有输入，`E304` 表示效果不匹配。我们已经在[诊断测试](../tests/diagnostics.rs)中保存了对应的反例。
+运行入口会接收一个 `()` 参数。默认入口是 `main`。如果返回值的类型是 `()`，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，`E102` 表示分支没有覆盖所有输入，`E304` 表示效果不匹配。我们已经在诊断测试中保存了对应的反例。
 
 ## 怎样逐步显示宏的展开结果
 
@@ -168,9 +167,11 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 我们加上 `--json` 后，[报告程序](../compiler/src/expansion_report.eidos)会返回 `ok`、`entry`、`expanded`、`steps` 和 `diagnostics`。每个步骤都会记录所属声明、宏名、调用位置、定义位置和嵌套宏展开前的结果。源码范围会使用 UTF-8 字节偏移量，并且会包含起点、排除终点。如果编译器无法确定具体的模板，它就会在能够找到宏声明时标出该声明。类型检查失败后，编译器会返回退出码 `1`，并且会保留已经完成的步骤。诊断信息还会指出引入错误的宏模板。
 
+增量检查时，如果输入、作用域中的名称和宏读取的依赖都没有变化，编译器就可以复用宏展开结果。辅助函数、被反射的类型或文本资源发生变化时，编译器可能需要重新展开相关的宏。使用磁盘缓存时，如果编译器进入了展开阶段，`--cache-stats` 就可以通过 `reusedExpansions` 和 `executedExpansions` 分别报告复用和重新执行的次数。如果编译器直接复用了整个检查结果，就不需要再次展开宏。我们还可以用 `--explain-cache` 调查没有复用的原因。
+
 ## 如何检查执行能力和重复检查的开销
 
-这一节介绍了 1.7.0 的[自举编译器](../compiler/src/main.eidos)。我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会返回状态码 `2`，因为 `--no-cache` 控制的是原生构建的对象缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
+这一节介绍了 1.10.0 的[自举编译器](../compiler/src/main.eidos)。我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会执行完整的检查，并且不会读写磁盘缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
 
 [解释器](../compiler/src/runtime.eidos)在执行入口函数之前，会沿直接调用和无条件跳转检查裸机操作和外部函数。因此，即使程序先写文件再通过辅助函数执行裸机指令，解释器也会在写入前报告错误。至于条件分支和间接调用，[执行器](../compiler/src/machine.eidos)会在程序实际选中操作时检查权限。编译期求值仍然会拒绝带有外部效果的调用。
 
@@ -184,7 +185,20 @@ eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
 
 单次检查会把各阶段的纳秒数和输入数量写到标准错误。`project` 会统计项目文件，`parse` 和 `library` 会分别统计用户声明和标准库声明。`resolve` 会统计两组声明，`expand` 会统计用户声明，`solve` 与 `ir` 会统计函数定义。`ir` 还包含了[完整检查](../design/language.md#编译器会在哪个阶段检查每项约束)中的分配和尾调用分析。
 
-在 1.7.0 中，编译器还会复用未改动文件的解析结果。在名称和接口保持一致时，编译器可以复用已经解析的声明和各个优化阶段的中间结果。因为字段读取函数的参数类型可能取决于调用方，所以调用方的变化也会触发相关字段的检查。
+我们可以在同一个项目目录中连续运行以下两条命令。每条命令都会启动一个新的编译器进程。
+
+```sh
+eidosc check . --offline --cache-stats
+eidosc check . --offline --cache-stats
+```
+
+如果输入没有变化，第二个进程就可以报告 `unchanged`。开发者修改声明后，编译器会检查哪些函数实际使用了这个声明。只要调用方依赖的类型、约束和调用关系仍然适用，编译器就可以复用这些函数的检查结果。更改类型别名、数据布局或协议实例时，编译器会重新检查受影响的声明。需要从调用方推断字段类型等情况仍然可能触发完整检查。检查失败时，编译器会保留上次成功的结果。
+
+我们可以给 `check`、`build` 或 `run` 加上 `--explain-cache`。编译器会在标准错误流中说明本次复用了哪些结果，或者指出哪些声明和依赖项已经发生了变化。因为系统工具、编译选项和缓存文件也会影响复用，所以部分原因只会涉及构建配置或整个项目。
+
+局部修改后，如果编译器可以沿用已有的依赖关系，`--cache-stats` 就会用 `reusedDependencyModules` 显示复用了依赖分析结果的源文件数。编译器仍然会检查受影响的函数，所以这个数字和 `reusedFunctions` 的含义不同。
+
+编译器会在当前用户的缓存目录中保存结果。开发者可以用 `--cache-dir DIR` 选择可信目录，也可以用 `--no-cache` 停用磁盘缓存。编译器会把 `--cache-stats` 的统计结果写入标准错误流，因此 `--json` 的标准输出仍然只包含诊断报告。单独使用 `--timings` 时，编译器会按阶段统计完整检查的时间。开发者同时使用 `--cache-stats` 时，编译器会报告包含缓存读写的总时间。
 
 如果单次检查需要执行宏，[计时程序](../compiler/src/main.eidos)还会输出以 `expand library=` 开头的一行。下表中的前三项已经计入了 `check expand`，所以计算总时间时只需要累加以 `check` 开头的各行。`@eval` 的求值时间会计入 `solve`。
 
@@ -204,18 +218,112 @@ eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
 | --- | --- |
 | `miss` | 编译器已经检查了输入并重新生成了原始中间表示。 |
 | `unchanged` | 编译器已经核对了项目摘要、输入路径和标准库内容，并复用了上次成功检查的结果。 |
-| `partial` | 编译器已经重新求解了受影响的函数组，复用了其他函数的类型结果和原始中间表示，并且重新检查了整个模块的分配与尾调用约束。 |
+| `partial` | 编译器已经复用了部分函数的检查结果，并且重新检查了受影响的代码。 |
 | `error` | 本次检查已经失败了，编译器会保留上一次成功的快照。 |
 
-[增量检查](../compiler/src/incremental.eidos)的缓存只在当前进程内有效。因为进程已经固定了编译器、项目和选项，所以调用方切换这些条件时需要启动新的进程。构建命令不会读取这份缓存。函数体或签名发生变化时，编译器将沿[函数之间的引用关系](../compiler/src/components.eidos)找到所有调用方和相互递归的函数，并重新求解这些函数。编译器还会重新检查借用规则，重新处理宏和常量，并把复用的结果绑定到当前源码。因为新增名称、联合类型的布局或协议实例的变化可能影响其他函数的解析结果，所以编译器在这些情况下会放弃整组函数的缓存。
+在 `--incremental` 会话中，编译器还会在内存中复用解析结果和中间表示。即使开发者使用了 `--no-cache`，同一进程仍然可以复用这些结果。构建命令会使用单独的目标文件缓存。
 
-至于所有权，`--explain-ownership` 会在函数的中间表示后列出基本块、寄存器和源码位置。遇到复制时，报告会指出下一次读取、闭包捕获、部分应用或者基本块出口。`--no-node-reuse` 会关闭这次报告中的节点复用。因为中间表示中的复制可能只会增加引用计数，所以我们还需要通过[分配计数测试](../tests/direct_llvm.rs)测量实际的分配与释放次数。
+开发者还可以给 `type`、`interpret` 和 `expand` 加上 `--timings`。编译器会把命令的总耗时写入标准错误流，并且会使用纳秒作为单位。对于 `interpret`，`prepare` 会记录加载和检查程序的耗时，并且 `execute` 会记录执行程序和格式化结果的耗时。[测试命令](projects.md)还会分别报告各个测试的耗时。
+
+程序统计行数、字段数或字素簇数量时，如果编译器已经省去了中间数组，`--memory-report` 就会显示 `fused count`。如果 `fused loop` 后面标有 `one text at a time`，归约函数就会逐段接收文本，并且可以把当前文本保存在返回值中。如果报告中出现了 `byte lengths only`，原生程序就会直接使用每段文本的字节数，并且会省去构造各段文本的开销。
+
+当程序还会在其他地方使用分段数组时，编译器仍然可以保留该数组。开发者可以在[文本操作](text.md)中查看分段规则。
 
 [原生后端](../compiler/src/memory_report.eidos)在启用 `--memory-report` 后会列出源文件、行列、基本块和寄存器。我们可以先运行下面的命令，再比较两份报告。报告会说明被调用的函数是否只借用参数，以及数组的所有后续路径是否都会在读取前覆盖同一下标。如果数组在执行时仍有其他所有者，程序就可能需要复制元素。报告只描述静态判断，实际分配次数仍需由运行时测量。
 
 ```sh
 eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
+```
+
+## 编辑器和构建工具怎样共用编译器进程
+
+我们可以在可信的工作目录中启动 `eidosc serve`。客户端随后就能使用同一份项目检查结果来检查源码、运行测试和构建程序。服务会依次读取标准输入中的请求。每一行都需要包含一条带 `id` 的 JSON-RPC 2.0 请求。客户端需要使用 UTF-8 编码，每行在结尾的 LF 之前最多可以包含 1 MiB 的数据。服务会将每条响应单独写入标准输出的一行。客户端还需要单独读取标准错误流，以便接收构建工具的消息、耗时和缓存报告。
+
+我们可以先运行 `eidosc new demo --with-tests`，再在同一目录启动服务，然后向标准输入发送下面五行内容。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"eidos/check","params":{"path":"demo","args":["--offline"]}}
+{"jsonrpc":"2.0","id":2,"method":"eidos/test","params":{"path":"demo","args":["--offline","--changed"]}}
+{"jsonrpc":"2.0","id":3,"method":"eidos/build","params":{"path":"demo","output":"demo.exe","args":["--offline","--standalone","--incremental"]}}
+{"jsonrpc":"2.0","id":4,"method":"eidos/clear"}
+{"jsonrpc":"2.0","id":5,"method":"shutdown"}
+```
+
+| 方法 | 服务会返回的结果 |
+| --- | --- |
+| `eidos/check` | 服务会检查当前源码，并且会通过 `status` 和 `diagnostics` 返回状态与诊断。 |
+| `eidos/test` | 服务会在 `report` 中列出测试或返回运行结果。客户端可以用 `--changed` 跳过之前已经通过并且依赖没有变化的纯测试。 |
+| `eidos/build` | 客户端需要提供 `output`。服务会在构建成功后返回原生产物的路径。 |
+| `eidos/clear` | 服务会清除内存中的项目快照并且返回 `null`。磁盘上的文件会保持原样。 |
+| `shutdown` | 服务会返回 `null` 并退出。客户端也可以关闭标准输入来结束服务。 |
+
+客户端可以用 `path` 指定目录、项目清单或源文件，并且需要把每个选项和参数作为独立字符串放入 `args`。服务会以启动目录为基准解析相对路径。测试客户端还可以用 `cwd` 指明所需的工作目录。如果这个目录与启动目录不同，并且选中的测试带有效应，服务就可能在执行测试前将 `requiresProcess` 设为 `true`。此时，客户端可以在指定目录单独运行 `eidosc test`。如果连接意外中断，客户端就无法据此判断测试是否已经执行了。
+
+如果请求格式有误，服务会返回 JSON-RPC 的 `error`。如果程序有误，服务就会在 `result` 中返回非零的 `status`。即使客户端请求了测试或构建，`cache` 和 `reusedFunctions` 也只会描述项目检查的复用情况。`reusedExpansions` 和 `executedExpansions` 会分别统计本次检查复用和重新执行的宏展开次数。如果项目没有变化，这两个数字都可能为零。服务可以计时时，`elapsedNanos` 会给出请求耗时。
+
+可信的编辑器可以在初始化语言服务器时把 `initializationOptions.compilerService` 设为 `true`，再检查 `capabilities.experimental.eidosCompilerService` 是否已经启用。编辑器通过语言服务器调用上述四个 `eidos/*` 方法时，仍需按照 LSP 的方式传输消息。检查和测试发现可以使用尚未保存的缓冲区。构建程序和执行测试前，我们需要先保存已经修改的项目源码。
+
+## 怎样加快同一项目的重复构建
+
+开发者可以在仓库根目录连续运行两次 `eidosc build examples/inventory --offline --cache-stats`。编译器默认会把项目的目标文件保存在 `target/eidos-cache` 中。开发者编译单个文件时，可以用 `--cache-dir DIR` 指定可信目录。开发者也可以用 `--no-cache` 执行完整构建。
+
+构建成功后，编译器可以在当前用户的缓存目录中保存一份摘要。如果源码、资源、工具包、目标平台、代码生成选项和 LLVM 工具都没有变化，编译器就可以直接校验并复用目标文件。生成可执行文件时，编译器仍然会使用本次指定的运行时和链接输入重新链接。如果摘要缺失或损坏，编译器会按正常流程编译。
+
+`LLVM cache hit` 表示编译器已经复用了目标文件。即使编译器重新生成了 LLVM 代码，只要生成的内容相同，目标文件缓存也可能命中。当程序有警告或需要验证 SIMD 指令时，编译器仍然会执行相应的检查。开发者要求生成调试信息、启用检测工具或输出分析报告时，编译器也会重新处理源码。
+
+## 怎样在局部编辑后复用模块
+
+开发者反复修改多模块项目时，可以在 `build` 或 `run` 命令中加上 `--incremental`。这两条命令每次都会执行一次构建。开发者需要安装与 `opt` 和 `llc` 配套的 `llvm-extract`，并且可以用环境变量 `LLVM_EXTRACT` 指定它的路径。
+
+```sh
+eidosc build examples/inventory --offline --incremental --cache-stats --timings
+eidosc run examples/inventory --offline --incremental --cache-stats
+```
+
+开发者在使用 `build`、`run` 或 `emit` 进行原生构建时，可以加上 `--timings`。编译器会把各个阶段的耗时写入标准错误流，单位为纳秒。例如，`build solve 12000000 ns` 表示类型检查用了 12 毫秒。`total` 会统计整个构建过程的耗时。使用 `run` 时，编译器会在启动程序之前结束计时。编译器命中目标文件缓存后，可能会跳过部分阶段。
+
+当构建复用了原生代码时，`nativeReuse` 会包含 `nativeOptimize`、`nativePlan` 和 `nativeReplay` 的时间。`verify` 也会包含本次执行的指纹计算、目标文件检查、代码输出和 LLVM 校验。因为这些计时会嵌套，所以我们可以直接查看 `total` 来了解总耗时。
+
+我们可以通过 `nativeClosures` 查看回调特化阶段的耗时。如果函数、引用的回调和相关声明都没有变化，编译器就可以在下次增量构建时复用分析结果，即使上次编译的进程已经退出。我们可以用 `eidosc ir . --optimized` 查看哪些调用已经变成了直接调用。
+
+开发者修改源码后，编译器会检查当前的声明。对于没有变化的函数，编译器可以复用类型信息。对于相互递归的函数，编译器会将它们作为一组处理。如果推断出的接口、宏展开结果或类型布局发生了变化，编译器可能会扩大检查范围。编译器会在使用之前验证从缓存中读回的中间表示。因为错误诊断依赖源码位置，所以即使开发者只修改了空格，编译器也可能会重新生成这个文件的中间表示。
+
+如果特化后的函数和调用约定仍然兼容，编译器还可以复用已经生成的 LLVM 代码。如果缓存缺失或损坏，编译器会重新执行受影响的工作。开发者可以用 `--no-cache` 停用这些磁盘缓存，同时保留分模块构建的方式。
+
+开发者使用 `--cache-stats` 时，编译器可能会报告下表中的统计字段。如果编译器跳过了某个阶段，或者相应的缓存不可用，输出中就可能没有对应的字段。
+
+| 统计字段 | 字段的含义 |
+| --- | --- |
+| `irModules` | 编译器按源文件统计了含有函数体的模块，其中包括用到的标准库文件。 |
+| `reusedIrModules` | 编译器已经从缓存中恢复并验证了这些模块的中间表示。 |
+| `reusedIrChecks` | 编译器已经为这些模块复用了上一次的验证结果。只有声明、类型和缓存内容都符合上次验证的条件时，编译器才会跳过重复的检查。 |
+| `loweredIrModules` | 编译器已经为这些模块重新生成了中间表示。 |
+| `typeFunctions`、`reusedTypeFunctions`、`inferredTypeFunctions` | 这三个字段会分别显示有多少个函数参与了类型缓存、复用了类型信息和重新执行了类型推断。 |
+| `saturationCandidates`、`reusedSaturations` | 这两个字段会分别显示编译器为多少个函数分析了调用改写的条件，以及其中有多少个函数复用了已有的分析结果。 |
+| `closureCandidates`、`reusedClosures` | 编译器会分别报告参与回调特化分析的函数数量，以及其中复用了上次分析结果的函数数量。如果上次分析保留了间接调用，编译器也可以复用这个决定。 |
+| `plannedInstances`、`reusedInstances` | 编译器分别统计了特化方案中的函数实例数和已经复用的实例数。 |
+| `llvmFunctions`、`reusedLlvmFunctions`、`generatedLlvmFunctions` | 这三个字段会分别显示有多少个函数实例参与了 LLVM 代码缓存、复用了代码和重新生成了代码。 |
+| `skippedExtractions` | 编译器已经核对了生成的代码和目标文件，因此省去了相应的 `llvm-extract` 调用。 |
+
+当我们给私有函数增加一个参数时，编译器会重新检查调用这个函数的代码，并且可以复用其他函数的类型信息和原生代码。如果我们把原来一次接收两个参数的函数改成先接收一个参数，再返回一个闭包，那么函数的类型签名可能保持不变，但是调用方式已经改变了。我们可以在连续两次构建中加上 `--incremental --cache-stats`，查看 `reusedIrChecks` 和 `generatedLlvmFunctions` 的变化。
+
+在生成机器码时，编译器会按源文件分别进行优化。编译器会把公共代码放在共享单元中，并且会为字符串常量单独生成目标文件。在大型程序中，编译器还可能会把自动生成的辅助函数分到多个单元中。因此，`modules` 会计入这些单元，`reusedModules` 和 `compiledModules` 会分别列出本次复用和重新编译的单元数。`LLVM cache partial` 表示编译器只复用了部分目标文件。因为类型布局、泛型实例或共享常量也可能发生变化，所以修改一个文件可能会触发多个单元的重新编译。
+
+我们可以在修改源码前、修改后和撤销修改后分别用 `--incremental --cache-stats` 构建项目。撤销修改后，如果源码与依赖已经恢复原样，构建选项与工具没有变化，并且缓存中的目标文件都通过了校验，编译器就可以复用第一次构建的目标文件。此时，输出中的 `LLVM cache hit` 和 `compiledModules=0` 表示编译器没有重新生成机器码。编译器仍然会链接可执行文件。
+
+如果我们撤销修改后又编辑了另一个函数，编译器可以接着复用已恢复版本的类型信息和 LLVM 代码。我们可以查看 `inferredTypeFunctions` 和 `generatedLlvmFunctions`，了解编译器这次重新推断了多少个函数，并且重新生成了多少个函数实例的代码。
+
+对于同一个项目的同一种构建配置，编译器最多会保留两份完整的目标文件清单。因此，如果我们连续修改并构建了多个版本，然后再恢复最初的源码，编译器仍然可能需要重新编译部分模块。
+
+默认情况下，`build` 会一起优化整个程序。对于启用了磁盘缓存的多文件项目，`run` 会自动选择构建方式。我们可以给 `build` 加上 `--adaptive` 来使用同样的选择方式。编译器会分别记录局部修改和大范围修改后的成功构建耗时，并且会比较近期耗时的中位数。计时会在程序开始运行前结束。因为首次构建还没有可供比较的历史记录，所以编译器会先根据项目大小选择构建方式。如果系统中缺少 `llvm-extract`，自动选择时就会改用全程序构建。
+
+如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与调试信息、检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
+
+```sh
+eidosc check examples/inventory --offline --explain-cache
+eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
+eidosc run examples/inventory --offline --no-incremental
 ```
 
 ## 如何检查生成的机器指令
@@ -230,21 +338,149 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
 ```
 
-[向量示例](../examples/simd.eidos)中的 `affine4` 会对四个单精度浮点数分别进行乘法和加法。我们已经在本机生成的 LLVM IR 中看到了 `fmul <4 x float>` 和 `fadd <4 x float>`，并且在 `ed_affine4` 的汇编中找到了 `mulps` 和 `addps`。`--native` 会启用当前处理器支持的指令集。其他机器可能无法运行这种构建产物。
+[向量示例](../examples/simd.eidos)中的 `affine4` 会对四个单精度浮点数分别进行乘法和加法。我们可以在 LLVM 中间代码中查找 `fmul <4 x float>` 和 `fadd <4 x float>`，并且可以在 x86-64 目标的 `ed_affine4` 汇编中查找 `mulps` 和 `addps`。`--native` 会启用当前处理器支持的指令集。其他机器可能无法运行这种构建产物。
 
 在 Windows 和 Linux 的 x86-64 平台上，默认的 LLVM 构建可以为部分整数归约生成两份循环代码。首次处理短数组时，程序可以直接执行基础版本。处理较长的数组时，程序会检查处理器和操作系统是否支持 AVX2，并且会保存检查结果。如果两者都支持 AVX2，程序就会选择允许使用 AVX2 的版本。其他机器会执行基础版本。因此，同一个可执行文件可以在两类机器上运行，但是文件可能会稍大。`--native` 会直接针对本机生成代码。`--scalar` 和 `--debug` 都会关闭这项自动选择。
 
 `--scalar` 会关闭 LLVM 的循环向量化和基本块向量化。因为示例要求使用 SIMD，所以运行 `& $compiler run examples/simd.eidos --scalar` 时，编译器将会报告 `E602`。独立后端遇到 `@requireSimd` 时，会调用 `llvm-objdump` 检查实际生成或者从缓存恢复的目标文件。用户可以用环境变量 `LLVM_OBJDUMP` 指定工具路径。输出汇编时，编译器会直接检查生成的汇编。如果同一条返回路径上多次出现运算符、类型和有序操作数都相同的向量表达式，检查器就会将这些表达式计为一次计算。其他路径仍会独立接受检查。`check` 和 `--emit rust` 都不会执行汇编检查。
 
-[路径检查器](../src/simd/paths.rs)会先从带类型的中间表示中统计每条正常返回路径上的向量运算、元素类型和次数，再沿着目标函数中的跳转和顺序执行路径检查实际指令。每条机器代码的返回路径都必须满足至少一组源码要求，并且每组要求都必须有对应的返回路径。因为优化器可能把两个分支都改成无条件计算，所以同一条机器路径可以满足多组要求。检查器不会将互斥分支中的指令相加，也不会计入无条件跳转跳过的指令。
+[路径检查器](../compiler/src/simd_machine.eidos)会先从带类型的中间表示中统计每条正常返回路径上的向量运算、元素类型和次数，再沿着目标函数中的跳转和顺序执行路径检查实际指令。每条机器代码的返回路径都必须满足至少一组源码要求，并且每组要求都必须有对应的返回路径。因为优化器可能把两个分支都改成无条件计算，所以同一条机器路径可以满足多组要求。检查器不会将互斥分支中的指令相加，也不会计入无条件跳转跳过的指令。
 
 程序仍然可以在向量运算后用标量处理剩余元素。如果某条源码返回路径完全没有可核对的向量运算，或者检查器无法解析跳转目标，那么编译器会报告 `E602`。为了限制复杂控制流的检查成本，两次分析各自最多会访问 131,072 个不同的位置与计数组合。超过限制时，编译器同样会报告 `E602`。因为检查器核对的是指令种类和次数，所以它无法证明每条指令与源码表达式的操作数一一对应。优化器消除重复计算时，检查器也可能因为指令数量不足而拒绝程序。
 
 ## 编译器怎样检查堆分配
 
-[类型检查阶段](../src/ir/contracts.rs)会追踪 `@noalloc` 函数的直接调用、回调和结构比较。[独立 LLVM 后端](../src/llvm/noalloc.rs)随后会从每个实际生成的入口出发，检查共享调用表、运行时辅助函数、失败分支和释放引用时调用的析构函数。遇到分配器、调整堆存储大小的操作或者无法确定目标的调用时，编译器会报告 `E601`，并且会列出调用路径。
+我们可以给函数加上 `@noalloc`，让编译器检查它是否可能使用堆存储。[分配检查器](../compiler/src/allocation.eidos)会从这个函数出发，在中间表示中追踪直接调用、已知的回调和协议实现。检查器也会检查结构比较是否需要临时存储。如果检查器无法排除分配，例如无法确定间接调用的目标，编译器就会报告 `E601` 并且说明原因。对于能够追踪的调用，诊断还会列出调用路径。
 
-[构建脚本](../build.rs)还会为每个随编译器提供的目标生成运行时的 LLVM IR。[运行时检查器](../runtime/noalloc.rs)会从文本匹配、字符计数和 UTF-8 校验三个入口追踪实际调用。如果其中任意一个入口可能调用未获验证的函数，运行时构建就会失败。这项检查依赖编译器的内建指令以及宿主提供的基本内存操作和终止函数遵守约定。用户自行替换的外部运行时不在验证范围内。
+例如，`Array.foldLeft` 或 `List.foldLeft` 的回调可以直接读取外层的整数。只要折叠过程和回调都不需要分配，检查就能通过。如果回调创建了数组，`E601` 会指出数组存储的位置。即使 `buildArray` 的回调可以直接调用，输出数组仍然需要存储空间。
+
+这项检查会采用内建操作和平台服务的既定行为。编译器无法据此判断自行替换的外部运行时是否分配了内存。至于程序实际执行了多少次分配，我们仍然需要在目标平台上测量。
+
+## 我们怎样定位表达式的运行开销
+
+如果我们希望知道一段代码还会在哪些位置创建数组、复制数据或重复遍历集合，就可以先查看性能报告。以下命令会分析[库存程序](../examples/inventory/src/ledger.eidos)，并且会把报告写入标准错误流。
+
+```sh
+eidosc emit examples/inventory --offline --entry main --performance-report -o inventory.ll
+eidosc emit examples/inventory --offline --entry main --performance-json -o inventory.ll 2> performance.json
+```
+
+| 报告中的编号 | 我们可以从中了解什么 |
+| --- | --- |
+| `P101` 至 `P105` | 编译器会标出分配或装箱、可能的分配、条件复制、闭包存储和间接调用的位置。 |
+| `P106` | 编译器会把这个值写入栈上的临时空间，以便直接调用的函数读取它。 |
+| `P201` 与 `P202` | 报告会标出中间集合和同一条执行路径上可能重复的遍历。 |
+| `P301` 至 `P304` | 报告会说明编译器已经合并的遍历和按键操作，也会标出可能复用的节点和可以直接调用的回调。 |
+| `P305` | 编译器会根据输入长度或包含不同整数键的范围，为哈希表选择初始容量。 |
+| `P306` | 回调只会借用字节块。如果程序仍然独占这块内存，下一次读取就可以复用它。 |
+| `P307` | 编译器会指出数组构建器第一次执行 `push` 时可以为多少个元素预留空间。 |
+| `P308` | 函数会按地址读取大型参数或嵌套字段，也可以把结果直接写入调用方的存储空间。数组追加操作也可以按地址读取元素。 |
+| `P309` | 编译器会减少调用时传递的字段。报告还会指出哪些递归调用可以从原记录读取未变化的字段，并且单独传递更新后的字段。 |
+| `P310` | 编译器会复用栈上的存储空间。循环也可以保留原记录，并且单独传递变化的字段。 |
+| `P311` | 程序可以只写入变化的字段，也可以把更新后的记录直接写入数组。 |
+
+当我们用 `counts.update(word, 0, n => n + 1)` 统计词频时，`P302` 表示程序只需查找一次 `word` 就能完成这次更新。即使编译器已经内联了 `Dict` 或 `HashMap` 的更新函数，报告仍然可以标出调用位置。哈希表扩容时仍然需要搬移已有的条目。
+
+例如，库存程序只会把 `Text.lines(input)` 的结果交给 `fold`。编译器可以逐行调用 `step`，所以程序无需先保存所有行。
+
+[库存示例的输出函数](../examples/inventory/src/main.eidos)会把 `report` 交给 `File.withCreate` 的回调。因为这段代码只在创建文件时使用回调，所以原生编译器可以直接传入 `report`。性能报告中的 `P304` 表示编译器已经省去了这个回调的闭包堆分配。文件操作本身仍然可能分配内存。
+
+[分块复制示例](../examples/file_results.eidos)在打开两个文件后会调用 `File.tryFoldBytes`。编译器可以直接调用内层的处理函数。即使程序把某一块字节保存了下来，后续读取也不会覆盖这些字节。如果程序把回调存入容器或者返回给调用者，编译器就可能需要单独保存它捕获的值。
+
+[库存示例的解析函数](../examples/inventory/movement/parse.eidos)会用 `[id, item, quantity]` 匹配 `Text.split("|", line).map(Text.trim)` 的结果。因为程序需要拒绝多出一个字段的输入，所以编译器会统计所有字段，并且只会保留前三个字段的内容。此时，`P301` 的说明中会出现 `counts all fields`。如果程序只读取第一个字段，编译器就可以提前停止扫描。此时，报告中会出现 `stops after the last requested field`。
+
+原生编译器可以为 `Text.lines`、`Text.split` 和 `Unicode.graphemes` 省去中间数组。当程序只查询长度或按下标取值时，这项优化一次最多会合并 32 个下标。编译器会合并对同一个常量或同一个变量的重复读取。如果下标数量超出这个范围，或者程序在分段之后才计算出下标，编译器就会保留数组和原来的求值顺序。程序需要返回整个数组时，编译器仍然可以先用 `Text.trim` 去掉首尾的空白，再把结果存入数组。
+
+至于节点复用，程序运行时还会检查旧值是否被共享，以及原来的存储空间是否足够。报告描述的是 LLVM 优化前项目代码中的静态位置，因此报告条数不能代表程序运行时的分配次数或耗时。
+
+`build`、`run` 和 `emit` 的 LLVM 后端都支持这两种报告。程序需要解析结果时，可以单独使用 `--performance-json`。报告中的 `sites` 会列出每个位置的文件路径、函数、编号、分类和说明。行号和按 Unicode 标量计算的列号都会从一开始，`startByte` 会从零开始计算 UTF-8 的字节偏移。报告中的 `diagnostics` 会保留编译警告。其他输出选项和程序自身也可能使用标准错误流。
+
+我们可以运行 `eidosc ir examples/inventory --offline --optimized --explain-ownership`，查看编译器合并链表遍历和特化回调之后的中间表示及所有权决策。我们省略 `--optimized` 后，就能查看较早阶段的中间表示。生成原生代码时，编译器还可能继续优化程序。
+
+## 我们怎样查看大型记录的传递和更新
+
+我们可以把窗口样式作为参数传给函数，并且用 `with` 更新字段。我们先把下面的代码保存为 `style.eidos`，然后运行 `eidosc run style.eidos --offline --performance-report`。
+
+```eidos
+Style :: union {
+    Style(x: i32, y: i32, width: i32, height: i32,
+        padding: i32, border: i32, radius: i32, opacity: i32)
+}
+
+shift :: Style -> i32 -> Style {
+    (style, dx) => style with { x = style.x + dx }
+}
+
+main :: () {
+    original := Style(10, 20, 320, 180, 8, 1, 4, 100);
+    first := shift(original, 2);
+    last := shift(first, 3);
+    (original.x, last.x)
+}
+```
+
+程序会输出 `(10, 15)`。因为程序最后还会读取 `original.x`，所以第一次更新必须保留原值。第二次调用 `shift` 时，程序会最后一次读取 `first`。这次调用处的 `P310` 表示编译器会把 `last` 写入 `first` 占用的栈空间。
+
+如果我们把最后一行表达式改成 `(original.x, first.x, last.x)`，程序就会输出 `(10, 12, 15)`。因为程序还要读取 `first.x`，所以第二次调用处的 `P310` 会消失。`with` 表达式处仍然会出现 `P311`。它只说明当结果能够覆盖输入时，程序可以只写入发生变化的字段。
+
+调试构建可能会为局部变量保留单独的空间。因为性能报告显示的是 LLVM 优化前的决定，所以我们无法根据报告条数推算最终的栈帧大小。
+
+### 我们怎样检查历史记录的复制
+
+我们先在 `style.eidos` 中保留 `Style` 和 `shift`，用下面的代码替换 `main`，然后再次运行 `eidosc run style.eidos --offline --performance-report`。
+
+```eidos
+@tailrec
+history :: Style -> i32 -> Array(Style) -> Array(Style) {
+    (_, 0, saved) => saved,
+    (s, n, saved) => history(shift(s, 2), n - 1, saved.append(s)),
+}
+
+main :: () {
+    original := Style(10, 20, 320, 180, 8, 1, 4, 100);
+    saved := history(original, 3, []);
+    (map(s => s.x, saved), original.x)
+}
+```
+
+程序会输出 `([10, 12, 14], 10)`。因为 `saved.append(s)` 保存的是本次移动之前的样式，所以数组保留了三个不同的位置，并且 `original.x` 仍然等于 `10`。
+
+我们可以查看 `history` 递归调用所在行的四条说明。`P310` 表示循环会保留原记录，并且单独传递变化的 `x`。`P308` 表示 `append` 会从原记录的地址读取数据。`P311` 表示程序会把每次保存的样式直接写入数组，省去一条完整的临时记录。
+
+数组仍然需要为每个样式保留独立的存储空间。`P103` 提醒我们，如果数组仍被其他代码共享，或者容量已经用完，追加操作就可能复制数组或为它扩容。
+
+我们也可以把更新直接写在递归调用里。下面这行代码与上面的分支会产生相同的输出和四条性能说明。把 `saved.append(s)` 换成 `Array.append(saved, s)` 也会得到相同的结果。
+
+```eidos
+    (s, n, saved) => history(s with { x = s.x + 2 }, n - 1, saved.append(s)),
+```
+
+如果我们还用 `match` 在当前样式和另一个样式之间做选择，循环就可能需要保留完整的当前样式。当 `P310` 提示循环会复用一个私有存储位置时，程序会先复制一次初始样式，随后只在这个位置写入变化的字段。
+
+### 我们怎样检查递归调用中的字段传递
+
+我们接下来将用同一个样式计算嵌套控件的右边界。我们先在 `style.eidos` 中保留 `Style` 定义，用下面的代码替换其他定义，然后再次运行 `eidosc run style.eidos --offline --performance-report`。
+
+```eidos
+rightEdge :: Style -> usize -> i32 {
+    (s, 0) => s.x + s.width,
+    (s, depth) => {
+        child := rightEdge(s with { x = s.x + s.padding }, depth - 1);
+        child + s.border
+    },
+}
+
+main :: () {
+    original := Style(10, 20, 320, 180, 8, 1, 4, 100);
+    (rightEdge(original, 2), original.x)
+}
+```
+
+程序会输出 `(348, 10)`。因为每一层只改变了 `x`，所以递归调用处的 `P309` 会说明编译器将单独传递更新后的字段。程序会从原样式读取 `width`、`padding` 和 `border`。
+
+如果我们把更新表达式改成 `s with { x = s.x + s.padding, padding = s.padding + 1 }`，程序就会输出 `(349, 10)`。报告仍然会标出 `P309`，但是这次它只会说明递归调用保留了计算或管理所有权所需的字段。
+
+因为 `rightEdge` 还要在递归调用返回后加上边框宽度，所以每层调用仍然会占用栈空间。如果控件树的深度没有上限，我们就需要限制输入深度，或者改用显式的栈来遍历控件。
 
 ## 如何定位闭包分配和节点复用
 
@@ -256,9 +492,9 @@ Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
 Select-String -Path target/memory.txt,target/copy.txt -Pattern 'bumpHead|reuse candidate|heap node'
 ```
 
-[代码生成器](../src/llvm/memory.rs)会按构造器生成释放函数，并且会把函数地址保存在节点头部。当程序复用独占节点时，[分配函数](../src/llvm/rc.ll)会先调用旧的释放函数，再写入新构造器的释放函数。因为共享节点还可能被其他调用方读取，所以程序会保留原节点的头部，并且会另外分配新节点。只有物理类型相同的节点才会参与复用。
+[代码生成器](../compiler/src/ownership.eidos)会按构造器生成释放函数，并且会把函数地址保存在节点头部。当程序复用独占节点时，[分配函数](../src/llvm/rc.ll)会先调用旧的释放函数，再写入新构造器的释放函数。因为共享节点还可能被其他调用方读取，所以程序会保留原节点的头部，并且会另外分配新节点。只有物理类型相同的节点才会参与复用。不同构造器的字段可能占用不同大小的空间，所以即使节点由当前调用方独占，程序也会检查新值能否放进原来的空间。如果空间不足，程序就会另外分配节点。
 
-[报告生成器](../src/llvm/report.rs)会把每个函数实例的源码位置、基本块和寄存器写到标准错误流。行号和字节列号会从一开始计算。调用方也可以在 Rust 接口中把项目传给 `LlvmOptions.memory_sources`，随后读取 `LlvmUnit.memory_report`。
+[报告生成器](../compiler/src/memory_report.eidos)会把每个函数实例的源码位置、基本块和寄存器写到标准错误流。行号和字节列号会从一开始计算。
 
 | 报告中的操作 | 编译器已经确定了什么 |
 | --- | --- |
@@ -267,10 +503,10 @@ Select-String -Path target/memory.txt,target/copy.txt -Pattern 'bumpHead|reuse c
 | `heap environment` | 程序会为闭包保存捕获值。报告还会列出捕获字段和调用表入口的数量。 |
 | `stack context` | 并行调用会在调用方的栈上保存工作线程的回调和结果。回调本身仍然可能持有堆上环境。 |
 | `retain` 和 `release` | 后端已经为这个值生成了引用复制或者释放操作。一个复合值可能包含多个引用。 |
-| `reuse candidate` | 构造器会先检查原节点是否独占。共享节点仍然需要重新分配。 |
+| `reuse candidate` | 构造器会检查节点是否独占以及容量是否足够。共享节点或容量不足的节点仍然需要重新分配。 |
 | `array update` | 数组操作会在输入共享时复制数据。即使数组独占，追加元素时也可能需要扩大存储空间。 |
 
-因为报告记录了 LLVM 优化前的静态操作位置，所以报告行数无法表示程序执行时的分配次数。运行时辅助函数内部的操作也可能没有单独的源码位置。开发者可以结合[分配计数与反汇编实验](benchmarks.md)核对实际行为。[回归测试](../tests/debug.rs)已经检查了开启报告前后的 LLVM 输出以及目标文件缓存命中后的报告。
+因为报告记录了 LLVM 优化前的静态操作位置，所以报告行数无法表示程序执行时的分配次数。运行时辅助函数内部的操作也可能没有单独的源码位置。开发者可以对照生成的汇编代码核对实际行为。
 
 ## 如何查询循环没有被向量化的原因
 
@@ -297,7 +533,7 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 & $compiler build examples/ffi/layout.eidos --emit lib -o target/layout.lib
 ```
 
-`--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
+`--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了面向 Linux 的可执行文件和静态库的构建示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
 
 ## 应用程序怎样选择链接范围
 
@@ -307,7 +543,7 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 ## 应用程序怎样引用原生回调
 
-在 LLVM 后端中，开发者可以为同一模块内具有具体签名的 `@export` 函数声明私有地址函数。编译器会检查参数、返回值和效应，并且会引用导出的 C 包装函数。[窗口测试](../tests/fixtures/grafo_window.eidos)已经演示了窗口类的注册、消息处理和注销。
+在 LLVM 后端中，开发者可以为同一模块内具有具体签名的 `@export` 函数声明私有地址函数。编译器会检查参数、返回值和效应，并且会引用导出的 C 包装函数。[窗口示例](../tests/fixtures/grafo_window.eidos)已经演示了窗口类的注册、消息处理和注销。
 
 ```eidos
 @export pub step :: i32 -> i32 { (x) => x + 1 }
@@ -324,9 +560,9 @@ Windows 上的 LLVM 程序会先在内存中格式化每次输出，再将完整
 
 ## 怎样构建独立程序
 
-在独立和裸机模式下，[LLVM 后端](../src/llvm/division.rs)会为浮点取余生成内部函数。因为目标平台上的 LLVM 可能会把取余指令转换为对 `fmod` 或 `fmodf` 的调用，所以内部函数会直接计算每个标量或向量元素的余数。[独立程序测试](../tests/standalone.rs)会将极小值、负零、无穷大和无效输入的结果与解释器进行比较，并且会检查可执行文件的导入项。
+在独立和裸机模式下，[LLVM 后端](../compiler/src/llvm_numeric.eidos)会为浮点取余生成内部函数。因为目标平台上的 LLVM 可能会把取余指令转换为对 `fmod` 或 `fmodf` 的调用，所以内部函数会直接计算每个标量或向量元素的余数。
 
-在这两种模式下，[融合乘加的实现](../src/llvm/fma.ll)会用 128 位整数保存单精度或双精度浮点数的精确乘积。它会对齐加数，并且会保留被移出部分是否非零的信息。它在完成加法后才会舍入一次，因此程序无需链接数学库的 `fma` 和 `fmaf`。[测试用例](../tests/fixtures/standalone_fma.eidos)已经覆盖了乘积溢出后与加数抵消的情况。
+在这两种模式下，[融合乘加的实现](../src/llvm/fma.ll)会用 128 位整数保存单精度或双精度浮点数的精确乘积。它会对齐加数，并且会保留被移出部分是否非零的信息。它在完成加法后才会舍入一次，因此程序无需链接数学库的 `fma` 和 `fmaf`。即使单独计算乘积会溢出，乘积与加数抵消之后的结果仍然可能是有限值。
 
 编译器会检查类型和权限，并且会根据目标架构选择指令。[平台模块](system.md)会封装系统调用、原生句柄和资源的生命周期。[Windows 图形示例](../examples/triangle/README.md)已经可以直接链接 Windows SDK 的导入库。[Linux 示例](../examples/freestanding/linux/process.eidos)会在独立模式下直接调用内核。
 
@@ -343,7 +579,7 @@ llvm-readobj --coff-imports target/datagram.exe
 
 | 模式 | 编译器会怎样提供运行时服务 |
 | --- | --- |
-| 默认模式 | 编译器会保留原有的宿主启动方式和运行库依赖。 |
+| 默认模式 | 普通的 LLVM 可执行文件会使用独立运行时。通过 `--link` 添加文件时，如果我们没有指定 `--standalone` 或 `--runtime-object`，编译器就会改用宿主的启动代码。启用检测器也需要宿主的启动代码。 |
 | `--standalone` | LLVM 后端会将[独立运行时](../runtime/native)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
 | `--freestanding` | 编译器会将服务交给调用方提供，适合[裸机映像](freestanding.md)和自定义启动代码。 |
 
@@ -358,11 +594,13 @@ llvm-readobj --needed-libs --program-headers target/standalone-arm64
 
 ### 如何启动裸机程序
 
-我们接下来会使用 Clang 的汇编器和 LLD 生成 [AArch64 串口示例](../examples/freestanding/virt/main.eidos)的映像。启动代码会设置栈指针，随后 Eidos 会向串口写入 `Eidos` 和换行符。虚拟机等待中断时，我们可以按下 `Ctrl+C` 结束模拟。
+裸机目标需要显式指定 `--freestanding`。我们接下来会使用 Clang 的汇编器和 LLD 生成 [AArch64 串口示例](../examples/freestanding/virt/main.eidos)的映像。启动代码会设置栈指针，随后 Eidos 会向串口写入 `Eidos` 和换行符。虚拟机等待中断时，我们可以按下 `Ctrl+C` 结束模拟。
 
 ```powershell
+New-Item -ItemType Directory -Force -Path target | Out-Null
 $board = "examples/freestanding/virt"
-& $compiler emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+$compiler = "eidosc"
+& $compiler emit "$board/main.eidos" --freestanding --emit obj --target aarch64-none-elf -o target/boot.o
 clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
 ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
 llvm-nm --undefined-only target/virt.elf
@@ -371,23 +609,18 @@ qemu-system-aarch64 -M virt -cpu cortex-a53 -display none -monitor none -serial 
 
 ### 如何验证中断返回
 
-[定时器测试](../tests/freestanding.rs)会分别构建两种架构的映像。我们设置了模拟器的路径后，测试还会启动对应的虚拟机。两个任务会在三次定时器中断中交替运行，并且会检查恢复后的寄存器和栈。
+[定时器示例](../examples/freestanding/timer/schedule.eidos)会在一个虚拟处理器上运行两个任务。第一次中断会启动第二个任务，接下来的两次中断会依次恢复两个任务。示例会检查恢复后的寄存器和栈，并且会在检查成功时输出 `OK`。
 
-```powershell
-$env:QEMU_SYSTEM_AARCH64 = (Get-Command qemu-system-aarch64).Source
-$env:QEMU_SYSTEM_X86_64 = (Get-Command qemu-system-x86_64).Source
-cargo test --locked --test freestanding
-```
-
-### 如何使用 Eidos 提供内存服务
+### 程序怎样提供内存服务
 
 [单线程分配器](../examples/freestanding/arena.eidos)已经通过 `@host` 提供了[动态数组示例](../examples/freestanding/managed.eidos)所需的内存服务。我们将会把两个目标文件链接到一起，再检查未解析的符号。这次链接只会验证依赖关系。程序要在裸机上启动，还需要[启动代码和内存布局](freestanding.md)。
 
 ```powershell
+New-Item -ItemType Directory -Force -Path target | Out-Null
 $target = "x86_64-unknown-none-elf"
-$compiler = Join-Path $sdk "bin/eidosc.exe"
-& $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
-& $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
+$compiler = "eidosc"
+& $compiler emit examples/freestanding/managed.eidos --freestanding --emit obj --target $target -o target/managed.o
+& $compiler emit examples/freestanding/arena.eidos --freestanding --emit obj --target $target -o target/arena.o
 ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
 llvm-nm --undefined-only target/managed.elf
 ```
@@ -410,19 +643,6 @@ llvm-nm --undefined-only target/managed.elf
 | [数组](../examples/arrays.eidos) | 程序会用二分查找确定重复值的范围，并且会在发现第一个负数时返回错误。 |
 | [链表](../examples/lists.eidos) | 程序会比较共享和独占路径的结果，并且遍历一百万个节点。 |
 
-## 如何在 Rust 项目中使用编译器
-
-调用者可以通过 [CheckedProgram](../src/lib.rs) 复用一次分析的结果。我们可以把 `compile_llvm(Some("main"), None)` 返回的编译单元交给 [Build::write_llvm](../src/llvm/build.rs) 来生成文件。第一个参数会指定入口，生成库时可以传入 `None`。第二个参数会指定目标平台，省略目标时编译器将会采用本机配置。
-
-```rust
-let source = "add :: (x, y) => x + y; main :: () => add(40)(2);";
-let program = eidosc::CheckedProgram::analyze(source)?;
-assert_eq!(program.interpret("main")?.trim(), "42");
-let unit = program.compile_llvm(Some("main"), None)?;
-```
-
-[解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。
-
 ## 如何运行测试
 
 我们可以用下面的命令创建一个包含测试的项目，然后查看测试名称并运行测试。
@@ -435,17 +655,28 @@ eidosc test demo --locked --offline
 
 如果我们只需要运行一个测试，就可以把 `--exact` 和上一步得到的测试名称传给 `eidosc test`。自动化工具可以用 `--json` 读取每个测试的结果和失败原因。
 
+### 我们怎样只运行受影响的测试
+
+```sh
+eidosc test demo --changed --offline --cache-stats
+eidosc test demo --changed --offline --explain-cache --json
+```
+
+第一次使用空缓存时，运行器会执行选中的测试。如果某个纯测试上次已经通过，并且它的代码和依赖都没有变化，运行器这次就可以跳过它。辅助函数、协议实例、数据布局或宏资源的变化都可能让测试重新执行。运行器仍会执行上次失败的测试、尚未通过的测试和带有效应的测试。如果相应的缓存条目缺失或无法读取，运行器就会重新执行受影响的测试。
+
+我们可以将 `--changed` 与 `--exact` 或 `--filter` 一起使用来缩小范围，也可以加上 `--list` 预览待运行的测试。预览不会记录新的通过结果。JSON 报告会用 `unchanged` 统计沿用的结果，用 `skipped` 统计首次失败后没有执行的测试。`--cache-stats` 会统计匹配和复用的数量。`--explain-cache` 最多会列出 32 项测试需要执行的原因。我们可以用 `--cache-dir DIR` 选择可信的测试缓存目录。这三个缓存选项都需要与 `--changed` 一起使用。如果我们需要重新执行所有选中的测试，就可以同时省略 `--changed` 和这些缓存选项。
+
 ## 程序入口如何确定类型
 
-如果入口函数直接返回 `Process.status(17)`，程序将会在释放作用域内的资源后向操作系统返回退出码 `17`，并且会保留程序主动写出的内容。这个接口会接受一个 `u8`。普通整数的返回行为没有改变，例如 `main :: () => 17;` 仍然会打印 `17` 并且返回退出码 `0`。调用方还可以使用 [`CheckedProgram::interpret_with_status`](../src/lib.rs) 在 Rust 进程内同时取得解释器的输出和退出码。
+如果入口函数直接返回 `Process.status(17)`，程序将会在释放作用域内的资源后向操作系统返回退出码 `17`，并且会保留程序主动写出的内容。这个接口会接受一个 `u8`。普通整数的返回行为没有改变，例如 `main :: () => 17;` 仍然会打印 `17` 并且返回退出码 `0`。
 
-编译器会先保留函数签名中可以推广的变量。因为可执行程序的入口没有调用者提供类型实参，所以[入口检查器](../src/kind.rs)会为剩余的无约束值类型选用 `()`，并且会将未指定的效果行尾设为空行。局部表达式中无法再获得类型信息的单态变量也会使用这个规则。例如 `@typeName(None)` 在没有其他上下文时将会返回 `"Option(())"`。如果编译器仍然需要选择具体的协议实例，入口检查器将会报告 `E303`。
+编译器会先保留函数签名中可以推广的变量。因为可执行程序的入口没有调用者提供类型实参，所以[入口检查器](../compiler/src/kind.eidos)会为剩余的无约束值类型选用 `()`，并且会将未指定的效果行尾设为空行。局部表达式中无法再获得类型信息的单态变量也会使用这个规则。例如 `@typeName(None)` 在没有其他上下文时将会返回 `"Option(())"`。如果编译器仍然需要选择具体的协议实例，入口检查器将会报告 `E303`。
 
-[局部类型推断器](../src/check/local.rs)会一起检查同一个解构模式引入的名字。对于已经证明具有空效果行的右侧表达式，检查器会推广没有被外层环境或数值字面量限定的变量。函数和数据都已经支持这种推广。如果所有使用位置都要求同一个具体类型，编译器会直接采用这个类型。程序员可以在[局部值示例](control-flow.md#编译器怎样传递多态数据)中查看不同类型的使用方式。
+[局部类型推断器](../compiler/src/infer.eidos)会一起检查同一个解构模式引入的名字。对于已经证明具有空效果行的右侧表达式，检查器会推广没有被外层环境或数值字面量限定的变量。函数和数据都已经支持这种推广。如果所有使用位置都要求同一个具体类型，编译器会直接采用这个类型。程序员可以在[局部值示例](control-flow.md#编译器怎样传递多态数据)中查看不同类型的使用方式。
 
 ## 泛型函数如何比较值
 
-[类型检查器](../src/world/comparison.rs)已经可以从比较表达式推断约束。显式签名需要列出相应的约束。因为两个向量的逐通道比较会返回掩码，所以返回布尔值的通用比较函数不能直接接收向量。
+[类型检查器](../compiler/src/constraints.eidos)已经可以从比较表达式推断约束。显式签名需要列出相应的约束。因为两个向量的逐通道比较会返回掩码，所以返回布尔值的通用比较函数不能直接接收向量。
 
 ```text
 same :: a -> a -> bool where Equatable(a) { (x,y) => x == y }
@@ -455,8 +686,7 @@ equalArrays :: Array(a) -> Array(a) -> bool where StructuralEq(a) { (xs,ys) => s
 
 数值、文本和布尔值已经支持 `Ordered`。这个约束也会满足 `Equatable` 的要求。数组、元组和代数数据类型的相等比较会检查当前值中实际存在的字段。字段类型需要满足 `StructuralEq`。当字段本身是向量时，只有所有通道都相等，字段比较才会返回真。
 
-至于相互调用的函数，[递归组的推断器](../src/check/groups.rs)会先检查整个递归组，再统一确定数值字面量的类型，并且检查每个函数公开的约束。这样一来，调用者从任何一个函数进入递归组时，检查器都会核对组内用到的约束。
-
+至于相互调用的函数，[递归组的推断器](../compiler/src/groups.eidos)会先检查整个递归组，再统一确定数值字面量的类型，并且检查每个函数公开的约束。这样一来，调用者从任何一个函数进入递归组时，检查器都会核对组内用到的约束。
 
 ## 多个回调怎样共享效果行
 
@@ -481,4 +711,4 @@ main :: () {
 
 说到返回函数的模式分支，[类型检查器](../compiler/src/join.eidos)会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 `IO`，所以调用者只能传入纯回调。数组元素和 `orelse` 两侧的函数值也会按照这条规则确定共同的函数类型。
 
-至于嵌套的 `forall`，[特化测试](../tests/specialization.rs)已经覆盖了内外层量化参数同名的情况。当部分应用的结果被用于不同类型时，[原生后端](../src/llvm/partial.rs)会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。
+至于嵌套的 `forall`，如果内外两层使用了同一个类型参数名，内层的参数就会在自己的作用域中遮蔽外层的同名参数。当部分应用的结果被用于不同类型时，[原生后端](../compiler/src/llvm_calls.eidos)会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。

@@ -1,57 +1,260 @@
-// The compiler can lower aggregate moves to these symbols. Volatile
-// bytes stop loop idiom recognition from making them call themselves.
+// Keep transfers volatile so LLVM never replaces these loops with
+// calls to the functions they implement. All wide accesses may be
+// unaligned. Each one lies inside the requested byte range.
 @platform
 extern "C" eidos_volatile_read: usize ->{FFI} u8;
 
 @platform
 extern "C" eidos_volatile_write: usize -> u8 ->{FFI} ();
 
+@platform
+extern "C" eidos_bits_cttz64: u64 ->{FFI} usize;
+
+@platform
+extern "C" eidos_volatile_read16: usize ->{FFI} u16;
+
+@platform
+extern "C" eidos_volatile_read32: usize ->{FFI} u32;
+
+@platform
+extern "C" eidos_volatile_read64: usize ->{FFI} u64;
+
+@platform
+extern "C" eidos_volatile_write64: usize -> u64 ->{FFI} ();
+
+@platform
+extern "C" eidos_volatile_copy16: usize -> usize ->{FFI} ();
+
+@platform
+extern "C" eidos_volatile_fill16: usize -> u8 ->{FFI} ();
+
+// Read the complete word before writing any part of it. Source
+// and destination may overlap by less than a word in memmove.
+word :: usize -> usize ->{FFI} () {
+    (dst, src) => unsafe { eidos_volatile_write64(dst, eidos_volatile_read64(src)) },
+}
+
 @tailrec
-transfer :: usize -> usize -> usize -> bool ->{FFI} () {
-    (_, _, 0, _) => (),
-    (dst, src, n, true) => unsafe {
-        eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
-        transfer(dst, src, n - 1, true)
-    },
-    (dst, src, n, false) => unsafe {
+tailForward :: usize -> usize -> usize -> usize ->{FFI} usize {
+    (base, _, _, 0) => base,
+    (base, dst, src, n) => unsafe {
         eidos_volatile_write(dst, eidos_volatile_read(src));
-        transfer(dst + 1, src + 1, n - 1, false)
+        tailForward(base, dst + 1, src + 1, n - 1)
     },
+}
+
+@tailrec
+forward :: usize -> usize -> usize -> usize ->{FFI} usize {
+    (base, _, _, 0) => base,
+    (base, dst, src, n) if (n >= 64) => unsafe {
+        eidos_volatile_copy16(dst, src);
+        eidos_volatile_copy16(dst + 16, src + 16);
+        eidos_volatile_copy16(dst + 32, src + 32);
+        eidos_volatile_copy16(dst + 48, src + 48);
+        forward(base, dst + 64, src + 64, n - 64)
+    },
+    (base, dst, src, n) if (n >= 16) => unsafe {
+        eidos_volatile_copy16(dst, src);
+        forward(base, dst + 16, src + 16, n - 16)
+    },
+    (base, dst, src, n) if (n >= 8) => unsafe {
+        word(dst, src);
+        forward(base, dst + 8, src + 8, n - 8)
+    },
+    (base, dst, src, n) => tailForward(base, dst, src, n),
+}
+
+@tailrec
+tailBackward :: usize -> usize -> usize ->{FFI} usize {
+    (dst, _, 0) => dst,
+    (dst, src, n) => unsafe {
+        eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
+        tailBackward(dst, src, n - 1)
+    },
+}
+
+@tailrec
+backward :: usize -> usize -> usize ->{FFI} usize {
+    (dst, _, 0) => dst,
+    (dst, src, n) if (n >= 64) => unsafe {
+        eidos_volatile_copy16(dst + (n - 16), src + (n - 16));
+        eidos_volatile_copy16(dst + (n - 32), src + (n - 32));
+        eidos_volatile_copy16(dst + (n - 48), src + (n - 48));
+        eidos_volatile_copy16(dst + (n - 64), src + (n - 64));
+        backward(dst, src, n - 64)
+    },
+    (dst, src, n) if (n >= 16) => unsafe {
+        eidos_volatile_copy16(dst + (n - 16), src + (n - 16));
+        backward(dst, src, n - 16)
+    },
+    (dst, src, n) if (n >= 8) => unsafe {
+        word(dst + (n - 8), src + (n - 8));
+        backward(dst, src, n - 8)
+    },
+    (dst, src, n) => tailBackward(dst, src, n),
 }
 
 @export
 @noalloc
 pub memcpy :: usize -> usize -> usize ->{FFI} usize {
-    (dst, src, n) => {
-        transfer(dst, src, n, false);
-        dst
-    },
+    (dst, src, n) => forward(dst, dst, src, n),
 }
 
 @export
 @noalloc
 pub memmove :: usize -> usize -> usize ->{FFI} usize {
-    (dst, src, n) => {
-        transfer(dst, src, n, dst > src);
-        dst
+    (dst, src, n) if (n < 8) => match (dst > src) {
+        (true) => tailBackward(dst, src, n),
+        (false) => tailForward(dst, dst, src, n),
+    },
+    (dst, src, _) if (dst == src) => dst,
+    (dst, src, n) if (dst > src && dst - src < n) => backward(dst, src, n),
+    (dst, src, n) => forward(dst, dst, src, n),
+}
+
+@tailrec
+tailFill :: usize -> usize -> u8 -> usize ->{FFI} usize {
+    (base, _, _, 0) => base,
+    (base, dst, b, n) => unsafe {
+        eidos_volatile_write(dst, b);
+        tailFill(base, dst + 1, b, n - 1)
     },
 }
 
 @tailrec
-fill :: usize -> u8 -> usize ->{FFI} () {
-    (_, _, 0) => (),
-    (dst, b, n) => unsafe {
-        eidos_volatile_write(dst, b);
-        fill(dst + 1, b, n - 1)
+fill :: usize -> usize -> u8 -> u64 -> usize ->{FFI} usize {
+    (base, _, _, _, 0) => base,
+    (base, dst, b, pattern, n) if (n >= 64) => unsafe {
+        eidos_volatile_fill16(dst, b);
+        eidos_volatile_fill16(dst + 16, b);
+        eidos_volatile_fill16(dst + 32, b);
+        eidos_volatile_fill16(dst + 48, b);
+        fill(base, dst + 64, b, pattern, n - 64)
     },
+    (base, dst, b, pattern, n) if (n >= 16) => unsafe {
+        eidos_volatile_fill16(dst, b);
+        fill(base, dst + 16, b, pattern, n - 16)
+    },
+    (base, dst, b, pattern, n) if (n >= 8) => unsafe {
+        eidos_volatile_write64(dst, pattern);
+        fill(base, dst + 8, b, pattern, n - 8)
+    },
+    (base, dst, b, _, n) => tailFill(base, dst, b, n),
 }
 
 @export
 @noalloc
 pub memset :: usize -> i32 -> usize ->{FFI} usize {
+    (dst, b, n) if (n < 8) => tailFill(dst, dst, Int.wrapCast(b), n),
     (dst, b, n) => {
-        fill(dst, Int.wrapCast(b), n);
-        dst
+        byte: u8 = Int.wrapCast(b);
+        wide: u64 = Int.wrapCast(byte);
+        // Repeat the low byte in every lane of a 64-bit word.
+        fill(dst, dst, byte, wide * 72340172838076673, n)
+    },
+}
+
+// This helper receives at least eight bytes. Overlap the final loads
+// instead of reading past the end, even by a single byte.
+@tailrec
+wordsEqual :: usize -> usize -> usize ->{FFI} bool {
+    (a, b, n) if (n >= 24) => unsafe {
+        x := Int.bitXor(eidos_volatile_read64(a), eidos_volatile_read64(b));
+        y := Int.bitXor(eidos_volatile_read64(a + 8), eidos_volatile_read64(b + 8));
+        match (Int.bitOr(x, y) == 0) {
+            (true) => wordsEqual(a + 16, b + 16, n - 16),
+            (false) => false,
+        }
+    },
+    (a, b, n) => unsafe {
+        match (eidos_volatile_read64(a) == eidos_volatile_read64(b)) {
+            (false) => false,
+            (true) if (n > 16) => wordsEqual(a + 8, b + 8, n - 8),
+            (true) => eidos_volatile_read64(a + (n - 8)) == eidos_volatile_read64(b + (n - 8)),
+        }
+    },
+}
+
+pub equal :: usize -> usize -> usize ->{FFI} bool {
+    (_, _, 0) => true,
+    (a, b, 1) => unsafe { eidos_volatile_read(a) == eidos_volatile_read(b) },
+    (a, b, n) if (n < 4) => unsafe {
+        x := Int.bitXor(eidos_volatile_read16(a), eidos_volatile_read16(b));
+        y := Int.bitXor(eidos_volatile_read16(a + (n - 2)), eidos_volatile_read16(b + (n - 2)));
+        Int.bitOr(x, y) == 0
+    },
+    (a, b, n) if (n < 8) => unsafe {
+        x := Int.bitXor(eidos_volatile_read32(a), eidos_volatile_read32(b));
+        y := Int.bitXor(eidos_volatile_read32(a + (n - 4)), eidos_volatile_read32(b + (n - 4)));
+        Int.bitOr(x, y) == 0
+    },
+    (a, b, n) => wordsEqual(a, b, n),
+}
+
+pub prefix :: usize -> usize -> usize ->{FFI} bool {
+    (_, _, 0) => true,
+    (a, b, n) => unsafe {
+        eidos_volatile_read(a) == eidos_volatile_read(b) && (n == 1 || equal(a, b, n))
+    },
+}
+
+// XOR produces a zero in every matching byte. Adding 0x7f to
+// seven-bit lanes cannot carry into another byte.
+markers :: u64 -> u64 {
+    (x) => {
+        low := Int.bitAnd(x, 9187201950435737471);
+        nonzero := Int.bitOr(x, low + 9187201950435737471);
+        Int.bitAnd(Int.bitNot(nonzero), 9259542123273814144)
+    },
+}
+
+// Native targets are little-endian. The first set bit belongs
+// to the first matching byte. The zero mask yields eight.
+offset :: u64 ->{FFI} usize {
+    (bits) => unsafe { Int.shiftRight(eidos_bits_cttz64(bits), 3) },
+}
+
+// Each of the eight possible starts has both bytes in range.
+pub candidate :: usize -> usize -> u64 -> u64 ->{FFI} usize {
+    (p, q, a, b) => unsafe {
+        first := Int.bitXor(eidos_volatile_read64(p), a);
+        other := Int.bitXor(eidos_volatile_read64(q), b);
+        offset(markers(Int.bitOr(first, other)))
+    },
+}
+
+@tailrec
+seek :: usize -> usize -> u64 ->{FFI} usize {
+    (p, end, _) if (p >= end) => end,
+    (p, end, k) if (end - p >= 8) => unsafe {
+        match (markers(Int.bitXor(eidos_volatile_read64(p), k))) {
+            (0) => seek(p + 8, end, k),
+            (hits) => p + offset(hits),
+        }
+    },
+    (p, end, k) => match (unsafe { eidos_volatile_read(p) } == Int.wrapCast(k)) {
+        (true) => p,
+        (false) => seek(p + 1, end, k),
+    },
+}
+
+pub findByte :: usize -> usize -> u8 ->{FFI} usize {
+    (p, end, c) => seek(p, end, Int.wrapCast(c) * 72340172838076673),
+}
+
+// If the ends match, prefer an interior byte different from the
+// first. Runs of the same byte can be skipped a word at a time.
+@tailrec
+pub probe :: usize -> usize -> u64 ->{FFI} usize {
+    (_, 0, _) => 0,
+    (pat, i, key) => unsafe {
+        match (eidos_volatile_read(pat + i) == Int.wrapCast(key)) {
+            (false) => i,
+            (true) => match (i >= 8 && eidos_volatile_read64(pat + (i - 7)) == key) {
+                (true) => probe(pat, i - 8, key),
+                (false) => probe(pat, i - 1, key),
+            },
+        }
     },
 }
 
@@ -59,21 +262,82 @@ diff :: u8 -> u8 -> i32 {
     (a, b) => Int.wrapCast(a) - Int.wrapCast(b),
 }
 
+// Compare short inputs in byte order. A comparison returns the exact
+// difference between the first pair of unequal unsigned bytes.
+@tailrec
+lead :: usize -> usize -> usize ->{FFI} i32 {
+    (_, _, 0) => 0,
+    (a, b, n) => match (unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }) {
+        (0) => lead(a + 1, b + 1, n - 1),
+        (d) => d,
+    },
+}
+
+// A nonzero XOR identifies the differing byte on little-endian targets.
+wordDiff :: usize -> usize -> u64 ->{FFI} i32 {
+    (a, b, different) => unsafe {
+        i := offset(different);
+        diff(eidos_volatile_read(a + i), eidos_volatile_read(b + i))
+    },
+}
+
+// Leave one to eight bytes after the last equal word. An earlier
+// mismatch stops at the start of its word.
+@tailrec
+skipWords :: usize -> usize -> usize -> usize ->{FFI} usize {
+    (a, b, n, i) if (n - i > 16) => unsafe {
+        match (eidos_volatile_read64(a + i) == eidos_volatile_read64(b + i)) {
+            (false) => i,
+            (true) => match (eidos_volatile_read64(a + i + 8) == eidos_volatile_read64(b + i + 8)) {
+                (false) => i + 8,
+                (true) => skipWords(a, b, n, i + 16),
+            },
+        }
+    },
+    (a, b, n, i) if (n - i > 8) => unsafe {
+        match (eidos_volatile_read64(a + i) == eidos_volatile_read64(b + i)) {
+            (true) => i + 8,
+            (false) => i,
+        }
+    },
+    (_, _, _, i) => i,
+}
+
+// The caller compared byte zero. The final word ends inside both
+// inputs and overlaps only bytes already known to be equal.
+checkedOrder :: usize -> usize -> usize ->{FFI} i32 {
+    (a, b, n) if (n < 8) => lead(a + 1, b + 1, n - 1),
+    (a, b, n) => unsafe {
+        i := skipWords(a, b, n, 0);
+        j := match (i > n - 8) { (true) => n - 8, (false) => i };
+        x := Int.bitXor(eidos_volatile_read64(a + j), eidos_volatile_read64(b + j));
+        match (x) {
+            (0) => 0,
+            (_) => wordDiff(a + j, b + j, x),
+        }
+    },
+}
+
+// Keep the first byte check in both entry points. This avoids an extra
+// jump for a mismatch without duplicating the comparison loop.
 @export
 @noalloc
-@tailrec
 pub memcmp :: usize -> usize -> usize ->{FFI} i32 {
     (_, _, 0) => 0,
-    (a, b, n) => match {
-        (0) => memcmp(a + 1, b + 1, n - 1),
+    (a, b, n) => match (unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }) {
+        (0) => checkedOrder(a, b, n),
         (d) => d,
-    }(unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }),
+    },
 }
 
 @export
 @noalloc
 pub bcmp :: usize -> usize -> usize ->{FFI} i32 {
-    (a, b, n) => memcmp(a, b, n),
+    (_, _, 0) => 0,
+    (a, b, n) => match (unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }) {
+        (0) => checkedOrder(a, b, n),
+        (d) => d,
+    },
 }
 
 @tailrec

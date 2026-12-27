@@ -6,6 +6,14 @@ width :: Ty.Type -> usize {
     (_) => 0,
 }
 
+floatBits :: Eval.Site -> Text -> Value.Data -> Result(Eval.Error, Value.Data) {
+    (_, "Float.bits32", Value.Single(x)) => Ok(Value.Small(Int.wrapCast(Float.bits32(x)))),
+    (_, "Float.bits64", Value.Real(x)) => Ok(Value.Small(Int.wrapCast(Float.bits64(x)))),
+    (_, "Float.fromBits32", Value.Small(n)) => Ok(Value.Single(Float.fromBits32(Int.wrapCast(n)))),
+    (_, "Float.fromBits64", Value.Small(n)) => Ok(Value.Real(Float.fromBits64(Int.wrapCast(n)))),
+    (site, name, _) => Err(Eval.fault(site, Text.concat(["invalid bit conversion ", name]))),
+}
+
 pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(Value.Data) -> Result(
     Eval.Error,
     (Eval.State, Value.Data)
@@ -31,6 +39,7 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
             (_) if (startsWith("Graph.", name)) => Ok(
                 (state, Result.mapError(Eval.fault(site), graph(name, a, b, c))?)
             ),
+            (_) if (startsWith("Float.", name)) => Ok((state, floatBits(site, name, a)?)),
             (_) if (startsWith("Int.", name)) => Scalar.call(
                 site,
                 state,

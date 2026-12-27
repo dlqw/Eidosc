@@ -9,7 +9,9 @@ pub enter :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Llvm.Code {
             "<generated>",
             ""
         );
-        withTrace(code, MemoryTrace.enter(Llvm.trace(code), source, key, Llvm.name(f)))
+        withTrace(code, MemoryTrace.enter(
+            Llvm.trace(code), source, key, Llvm.name(f), Llvm.world(context(f)), Llvm.body(f)
+        ))
     },
 }
 
@@ -48,8 +50,50 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
         }(physical(f, r) == physical(f, d))
     },
     (_, code, d, k, xs) if (
-        contains(k, ["Array.append", "Array.replace", "#graph.append", "#graph.replace"])
+        contains(k, ["Array.append", "Array.concat", "Encoding.appendLE", "Encoding.appendBE", "Array.replace", "#graph.append", "#graph.replace"])
     ) => update(code, d, k, arg(xs, 0)),
+    (_, code, d, "HashMap.emptyRange", _) => record(code, d, "table capacity", "distinct range keys"),
+    (_, code, d, "HashMap.emptyFor", _) => record(code, d, "table capacity", "bounded input length"),
+    (_, code, d, k, _) if (TextFields.collect(k) != None) => {
+        source := TextFields.collect(k) orelse k;
+        note := record(code, d, "fused loop", concat([source, " trims each field before copying it into the result."]));
+        record(note, d, "heap array", "trimmed text fields")
+    },
+    (f, code, d, k, _) if (TextFields.scan(k) != None) => {
+        (source, trim, prefix) := TextFields.scan(k) orelse (k, false, false);
+        match (physical(f, d)) {
+            (Ty.Tuple([_])) => record(code, d, "fused count", concat([source, " counts the fields without copying them."])),
+            (_) => {
+                action := match (trim) { (true) => " reads and trims", (false) => " reads" };
+                finish := match (prefix) {
+                    (true) => " and stops after the last requested field",
+                    (false) => " and counts all fields",
+                };
+                record(code, d, "fused loop", concat([source, action, " the selected fields",
+                    finish, " without an intermediate array."]))
+            },
+        }
+    },
+    (_, code, d, k, _) if (TextParts.nativeLengths(k)) => record(
+        code, d, "fused loop", concat([Text.slice(k, 1, Text.byteLength(k) - 6) orelse k, " (byte lengths only)"])
+    ),
+    (_, code, d, k, _) if (TextParts.reduces(k)) => record(
+        code, d, "fused loop", concat([Text.slice(k, 1, Text.byteLength(k)) orelse k, " (one text at a time)"])
+    ),
+    (_, code, d, k, _) if (TextParts.counts(k)) => record(
+        code, d, "fused count", Text.slice(k, 1, Text.byteLength(k)) orelse k
+    ),
+    (_, code, d, k, _) if (contains(k, [
+        "Array.tryFoldRange", "Array.foldRightRange", "Array.mapIndexedRange", "Array.tryForEachRange",
+        "Array.tryMapRange", "Array.findRange", "Array.anyRange", "Array.allRange", "Array.sizeRange"
+    ])) => {
+        action := Text.slice(k, 6, Text.byteLength(k) - 5) orelse k;
+        next := record(code, d, "fused loop", concat(["range + ", action]));
+        match (k) {
+            ("Array.mapIndexedRange" | "Array.tryMapRange") => record(next, d, "heap array", action),
+            (_) => next,
+        }
+    },
     (_, code, d, k, _) if (contains(k, ["#map.range", "#filter.range", "#fold.range"])) => {
         name := Array.get(Text.split(".", k), 0) orelse k;
         action := Text.slice(name, 1, Text.byteLength(name)) orelse name;
@@ -80,12 +124,8 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
             ]
         )
     ) => record(code, d, "heap array", k),
-    (_, code, d, k, _) if (k == "File.foldBytes" || k == "File.tryFoldBytes") => record(
-        code,
-        d,
-        "file buffer",
-        concat([k, " (transfer each chunk)"])
-    ),
+    (_, code, d, k, _) if (k == "File.foldBytes" || k == "File.tryFoldBytes") =>
+        chunks(code, d, k, false),
     (_, code, d, k, _) if (
         contains(
             k,
@@ -161,6 +201,81 @@ closure :: Llvm.Code -> usize -> usize -> Llvm.Code {
     },
 }
 
+// For a known callback, LlvmLoop.direct supplies the actual loan decision
+// after selecting the entry point. An indirect callback owns each chunk.
+pub chunks :: Llvm.Code -> usize -> Text -> bool -> Llvm.Code {
+    (code, _, _, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (code, d, key, false) => record(code, d, "file buffer", concat([key, " (transfer each chunk)"])),
+    (code, d, key, true) => {
+        start := record(code, d, "file buffer", concat([key, " (lend each chunk)"]));
+        record(start, d, "buffer reuse", "The next read can reuse this chunk while it remains unshared.")
+    },
+}
+
+// Record the actual lowering decision. A stack slot in the emitted
+// code is not a measurement of the final machine frame.
+value :: Llvm.Frame -> Llvm.Code -> usize -> Ir.Op -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, d, _, _) if (Llvm.values(f).backs.contains(d) && Llvm.values(f).pending != None) => {
+        message := match (Llvm.values(f).pending) {
+            (Some(RecordPatch.Pending(_, _, true))) =>
+                "The loop keeps the original record and passes the changed fields separately.",
+            (_) => "The loop reuses one private slot after reading the previous value.",
+        };
+        record(code, d, "stack reuse", message)
+    },
+    (f, code, d, _, _) if (RecordPatch.deferred(Llvm.values(f).pending, d)) => {
+        message := match (Llvm.values(f).pending) {
+            (Some(RecordPatch.Pending(_, _, true))) =>
+                "The loop writes each snapshot directly into array storage without a temporary record.",
+            (_) => "The loop copies the initial record once and writes only changed fields on later turns.",
+        };
+        record(code, d, "record update", message)
+    },
+    (f, code, d, _, xs) if (Llvm.values(f).backs.contains(d)) => {
+        p := Llvm.values(f);
+        match (Array.any(v => p.addresses.contains(Ir.reg(v)) && !p.inputs.contains(Ir.reg(v)), xs)) {
+            (true) => record(code, d, "stack reuse",
+                "The loop alternates two slots to preserve the previous value until this iteration ends."),
+            (false) => record(code, d, "value address",
+                "The loop forwards the original value addresses to its next iteration."),
+        }
+    },
+    (f, code, d, _, _) if (Llvm.values(f).appends.contains(d)) => record(code, d, "value address",
+        "The array append reads the record from its existing slot."),
+    (f, code, d, _, xs) => {
+        p := Llvm.values(f);
+        stored := match {
+            (_) if (p.stores.contains(d)) => record(code, d, "value store",
+                "The compiler stores this value in a stack slot for use by a direct call."),
+            (_) if (p.slots.views.contains(d)) => record(code, d, "value address",
+                "The nested value uses its original address."),
+            (_) => code,
+        }(d);
+        assigned := match (p.slots.reuse.contains(d)) {
+            (true) => record(stored, d, "stack reuse",
+                "The previous value and its views need no separate slot after this operation."),
+            (false) => stored,
+        };
+        match (p.calls.contains(d)) {
+            (true) => {
+                input := match (Array.any(v => p.addresses.contains(Ir.reg(v)), xs)) {
+                    (true) => record(assigned, d, "value address",
+                        "The call passes large arguments by address."),
+                    (false) => assigned,
+                };
+                match (p.forwarded.contains(d), p.addresses.contains(d)) {
+                    (true, _) => record(input, d, "value address",
+                        "The call writes directly to the enclosing function's result slot."),
+                    (_, true) => record(input, d, "value address",
+                        "The call writes its result directly into a slot in the caller."),
+                    (_, _) => input,
+                }
+            },
+            (false) => assigned,
+        }
+    },
+}
+
 pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruction) -> Llvm.Code -> Ir.Instruction -> Llvm.Code {
     (_, _, _, code, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
     (f, moves, reducers, start, Ir.Instruction(at, d, op, xs, unused)) => {
@@ -176,7 +291,7 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                     concat([show(i), " ", reg(arg(xs, i)), " (callee does not consume)"])
                 )
             },
-            located,
+            value(f, located, d, op, xs),
             NativeLoans.call(Llvm.info(f), d)
         );
         x := arg(xs, 0);
@@ -191,8 +306,27 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                 xs,
                 unused
             ),
+            (Ir.Direct(c)) if (
+                Ir.key(c) == "File.withExclusive" && Dict.contains(reducers, Folds.register(c, xs))
+            ) => record(code, d, "may allocate", "File.withExclusive path and lock"),
+            (Ir.Direct(c)) if (
+                (Ir.key(c) == "File.foldBytes" || Ir.key(c) == "File.tryFoldBytes") &&
+                Folds.loop(c) != None && Dict.contains(reducers, Folds.register(c, xs))
+            ) => code,
+            (Ir.Direct(c)) if (Ir.key(c) == "Collections.append" && count == 2) =>
+                match (ArrayForward.append(Llvm.world(context(f)), c, (x, arg(xs, 1)))) {
+                    (Some((array, _))) => update(code, d, "Array.append", array),
+                    (None) => code,
+                },
             (Ir.Direct(c)) => builtin(f, code, d, Ir.key(c), xs),
             (Ir.Apply) => record(code, d, "indirect call", "allocation depends on target"),
+            (Ir.Invoke(local, _)) if (Text.contains("$lambdaFields.", local)) => record(
+                code, d, "record fields",
+                match (Text.endsWith(".base", local)) {
+                    (true) => "The call reads unchanged fields from the original record and passes updated fields separately.",
+                    (false) => "The call carries only the fields needed for computation or ownership.",
+                }
+            ),
             (Ir.Invoke(local, _)) => {
                 inner := Dict.get(Ir.bodies(Llvm.moduleOf(context(f))), local);
                 arity := Option.map(Ir.arity, inner) orelse count;
@@ -207,7 +341,7 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                 code,
                 d,
                 "inline environment",
-                concat(["array callback captures=", show(count)])
+                concat(["callback captures=", show(count)])
             ),
             (Ir.Closure(_)) => closure(code, d, count),
             (Ir.Partial(c)) => closure(
@@ -221,6 +355,10 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                 count
             ),
             (Ir.Elements) => record(code, d, "heap array", Ty.render(t)),
+            (Ir.Construct(_, _)) if (Llvm.values(f).patches.contains(d)) => record(
+                code, d, "record update",
+                "When the result can replace the input, this update writes only the changed fields."
+            ),
             (Ir.Construct(_, reuse)) if (repr(f, d) == "ptr") => match {
                 (_) if (count == 0) => record(code, d, "static node", Ty.render(t)),
                 (Some(Ir.Take(parent))) if (physical(f, parent) == t) => record(

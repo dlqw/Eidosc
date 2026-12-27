@@ -28,7 +28,9 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
     (locals, edges, node) => {
         name := value(node);
         match {
-            (Tree.Quote) => edges,
+            // The template is inert, but its splices read values in this
+            // lexical scope, including those captured by a nested arm.
+            (Tree.Quote) => Items.concat(edges, filter(x => !contains(x, locals), Quotes.names(node))),
             (kind) if (
                 (kind == Tree.Variable || kind == Tree.MethodCall) && Associated.pending(name)
             ) => fold(
@@ -78,11 +80,16 @@ pub order :: Array(Library.Decl) -> Array(Array(Text)) {
             },
             table
         );
+        ordered(edges, map(Library.key, filter(contextual, decls)))
+    },
+}
+
+pub ordered :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Array(Array(Text)) {
+    (edges, seeds) => {
         groups := Components.order(edges);
         // Infer independent dependencies before a projection asks its
         // callers for evidence. This is a stable topological partition:
         // no unmarked component can refer to a marked component.
-        seeds := map(Library.key, filter(contextual, decls));
         match (isEmpty(seeds)) {
             (true) => groups,
             (false) => {
@@ -360,7 +367,7 @@ propagationError :: Library.Decl -> Array(Typing.Fact) -> Solve.Solver -> Number
 }
 
 requirements :: (Definition, Typing.State) -> Array(Ty.Bound) {
-    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _, _))) => Items.concat(bs, required),
+    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _, _))) => Items.concat(bs, map(Typing.bound, required)),
 }
 
 publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.State) -> Result(
@@ -371,23 +378,15 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
         s,
         requirements,
         Checked(world, types),
-        (Definition(d, t, bs, vars), Typing.State(_, _, _, _, facts, _))
+        (Definition(d, t, bs, vars), Typing.State(_, uses, _, _, facts, _))
     ) => {
         node := Library.node(d);
         scope := Typing.start(world, d, vars);
         Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(s, vars))?;
         ty := Solve.resolve(s, t);
         (rows, needs) := Array.partition(Ty.inclusion, requirements);
-        bounds := Result.mapError(
-            Typing.report(scope, node),
-            Constraints.infer(
-                world,
-                s,
-                ty,
-                bs,
-                Array.sortBy(Ty.describe, needs),
-                Ty.signature(node) != None
-            )
+        bounds := Typing.constraints(
+            scope, node, s, ty, bs, Array.sortBy(Ty.describe, needs), Ty.signature(node) != None, uses
         )?;
         next := Catalog.define(
             world,
@@ -404,7 +403,7 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
     },
 }
 
-component :: Array(Library.Decl) -> (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+pub component :: Array(Library.Decl) -> (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
     (functions, (pass, Checked(world, types)), keys) => {
         decls := filterMap(key => Option.map(Catalog.decl, Catalog.get(world, key)), keys);
         group := fold(prepare, Group(world, Solve.empty(), []), decls);
@@ -436,7 +435,10 @@ pub checkProgram :: Resolve.Program -> bool -> Result(Driver.Failure, Checked) {
 }
 
 pub staged :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Checked)) {
-    (input, withLibrary) => cached(input, withLibrary, Dict.empty()),
+    (input, withLibrary) => {
+        (pass, checked, _) := cached(input, withLibrary, Dict.empty())?;
+        Ok((pass, checked))
+    },
 }
 
 pub Saved :: union { Saved(Catalog.Scheme, Typed.Definition) }
@@ -450,40 +452,57 @@ restore :: Dict.Map(Text, Saved) -> Checked -> Text -> Result(Driver.Failure, Ch
         );
         Regions.validate(world, d)?;
         match {
-            (Some(Saved(scheme, Typed.Definition(_, node, ty, bs, facts, values)))) => Ok(
-                Checked(
-                    Catalog.define(world, d, scheme),
-                    Dict.insert(items, key, Typed.Definition(Expand.body(d, node), node, ty, bs, facts, values))
-                )
-            ),
+            (Some(Saved(scheme, Typed.Definition(_, node, ty, bs, facts, values)))) => {
+                current := Expand.body(d, node);
+                Ok(Checked(
+                    Catalog.define(world, current, scheme),
+                    Dict.insert(items, key, Typed.Definition(current, node, ty, bs, facts, values))
+                ))
+            },
             (None) => Err(Driver.Failure(1, "missing cached definition")),
         }(Dict.get(previous, key))
     },
 }
 
-reuseGroup :: Array(Library.Decl) -> Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> Result(
-    Driver.Failure,
-    (Expand.Pass, Checked)
-) {
-    (_, previous, (pass, state), keys) if (all(Dict.contains(previous), keys)) => {
-        next := tryFold(restore(previous), state, keys)?;
-        Ok((pass, next))
+// Track whole components, including otherwise unchanged members forced
+// through inference by a changed peer. Only restored rows may be republished.
+inferGroup :: Array(Library.Decl) -> (Expand.Pass, Checked, Set.Set(Text)) -> Array(Text) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (functions, (pass, state, reused), keys) => {
+        (after, next) := Result.mapError(
+            Expand.annotate(pass),
+            component(functions, (pass, state), keys)
+        )?;
+        Ok((after, next, reused))
     },
-    (functions, _, (pass, state), keys) => Result.mapError(
-        Expand.annotate(pass),
-        component(functions, (pass, state), keys)
-    ),
+}
+
+// The dependency check sees all inferred predecessors and the candidate
+// schemes of this entire recursive component. A failed proof discards
+// the speculative world before inferring any member of the group.
+reuseGroup :: Array(Library.Decl) -> Dict.Map(Text, Saved) -> (Catalog.World -> Text -> bool) ->
+    (Expand.Pass, Checked, Set.Set(Text)) -> Array(Text) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (functions, previous, valid, (pass, state, reused), keys) if (all(Dict.contains(previous), keys)) => {
+        next := tryFold(restore(previous), state, keys)?;
+        match (next) {
+            (Checked(world, _)) if (all(valid(world), keys)) =>
+                Ok((pass, next, fold(Set.insert, reused, keys))),
+            (_) => inferGroup(functions, (pass, state, reused), keys),
+        }
+    },
+    (functions, _, _, input, keys) => inferGroup(functions, input, keys),
 }
 
 pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
     Driver.Failure,
-    (Expand.Pass, Checked)
+    (Expand.Pass, Checked, Set.Set(Text))
 ) {
     (Resolve.Program(index, decls, pass), withLibrary, previous) => {
         world := validate(Catalog.build(Resolve.Program(index, decls, pass))?, decls)?;
         Result.mapError(
             Expand.annotate(pass),
-            analyzeBodies(world, decls, pass, withLibrary, previous, Execution.All)
+            analyzeReuse(world, decls, pass, withLibrary, previous, Execution.All, None)
         )
     },
 }
@@ -501,25 +520,71 @@ pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool
     Saved
 ) -> Execution.Plan -> Result(Driver.Failure, (Expand.Pass, Checked)) {
     (world, decls, pass, withLibrary, previous, plan) => {
+        (done, checked, _) := analyzeReuse(world, decls, pass, withLibrary, previous, plan, None)?;
+        Ok((done, checked))
+    },
+}
+
+pub analyzeReuse :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool -> Dict.Map(Text, Saved) ->
+    Execution.Plan -> Option(Array(Array(Text))) -> Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, decls, pass, withLibrary, previous, plan, components) =>
+        certified(world, decls, pass, withLibrary, previous, plan, components, fn(_, _) { true }),
+}
+
+@tailrec
+walk :: Array(Library.Decl) -> Dict.Map(Text, Saved) -> (Catalog.World -> Text -> bool) ->
+    Array(Array(Text)) -> usize -> (Expand.Pass, Checked, Set.Set(Text)) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (functions, previous, valid, groups, i, state) => match (groups.at(i)) {
+        (None) => Ok(state),
+        (Some(keys)) => match (reuseGroup(functions, previous, valid, state, keys)) {
+            (Ok(next)) => walk(functions, previous, valid, groups, i + 1, next),
+            (Err(e)) if (any(d => Library.origin(d) == Library.Prepared, functions)) => Err(e),
+            (Err(e)) => {
+                (pass, checked, _) := state;
+                Err(Diagnostics.resume(functions, groups, i, pass, checked, e))
+            },
+        },
+    },
+}
+
+pub certified :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool -> Dict.Map(Text, Saved) ->
+    Execution.Plan -> Option(Array(Array(Text))) -> (Catalog.World -> Text -> bool) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, decls, pass, withLibrary, previous, plan, components, valid) => {
         needs := any(
             d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
             decls
         );
         includeLibrary := withLibrary || needs;
-        active := fn(d) {
-            Library.executable(d, false) || (
-                Library.executable(d, includeLibrary) && Execution.includes(plan, d)
-            )
-        };
+        active := Execution.active(plan, includeLibrary);
         functions := filter(d => Tree.form(Library.node(d)) == Tree.Function && active(d), decls);
-        (after, checked) := tryFold(
-            reuseGroup(functions, previous),
-            (pass, Checked(world, Dict.empty())),
-            order(functions)
+        groups := components orelse order(functions);
+        solved(world, functions, pass, previous, groups, active, valid, needs, withLibrary)
+    },
+}
+
+// Recheck has validated that no user constant needs library execution.
+pub local :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Text, Saved) ->
+    Array(Array(Text)) -> Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, functions, pass, previous, groups) => solved(
+        world, functions, pass, previous, groups, Execution.active(Execution.All, false), fn(_, _) { true }, false, false
+    ),
+}
+
+solved :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Text, Saved) ->
+    Array(Array(Text)) -> (Library.Decl -> bool) -> (Catalog.World -> Text -> bool) -> bool -> bool ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, functions, pass, previous, groups, active, valid, needs, withLibrary) => {
+        (after, checked, reused) := walk(
+            functions, previous, valid, groups, 0, (pass, Checked(world, Dict.empty()), Set.empty())
         )?;
         match {
             (Checked(resolved, items)) => {
-                (done, methods) := Methods.validate(after, resolved, active)?;
+                (done, methods) := Result.mapError(
+                    e => Diagnostics.resume(functions, [], 0, after, checked, e),
+                    Methods.validate(after, resolved, active)
+                )?;
                 defs := fold(
                     match {
                         (m, (key, d)) => Dict.insert(m, key, d),
@@ -529,8 +594,8 @@ pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool
                 );
                 result := Checked(resolved, defs);
                 match {
-                    (true) => Ok((done, Constants.materialize(result, withLibrary)?)),
-                    (false) => Ok((done, result)),
+                    (true) => Ok((done, Constants.materialize(result, withLibrary)?, reused)),
+                    (false) => Ok((done, result, reused)),
                 }(needs)
             },
         }(checked)

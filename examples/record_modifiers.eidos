@@ -1,0 +1,11 @@
+@derive(Modifiers)
+Item :: union { Item(name: Text, stock: i32) }
+
+receive :: Item -> i32 -> Item {
+    (item, amount) => Item.modifyStock(item, n => n + amount),
+}
+
+main :: () {
+    original := Item("tea", 8);
+    (original, receive(original, 5))
+}

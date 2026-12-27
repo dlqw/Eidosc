@@ -3,6 +3,7 @@ use Text.concat;
 
 // Names in a signature are lexical binders. Inference variables are
 // numbered separately so instantiation never captures a source binder.
+@derive(Binary)
 pub Type :: union {
     Hole,
     Var(usize),
@@ -14,6 +15,7 @@ pub Type :: union {
     Row(Array(Text), Array(Type))
 }
 
+@derive(Binary)
 pub Bound :: union { Bound(Text, Type), Conditional(Text, Type, Text, Type), Inclusion(Type, Type) }
 
 pub unit :: () -> Type {

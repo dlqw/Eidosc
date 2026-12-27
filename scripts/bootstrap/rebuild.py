@@ -109,6 +109,8 @@ def native_expectations(seed_results):
     before = "literal 1 cannot inhabit bool"
     after = "expected bool, found numeric literal 1"
     message = "type-error.eidos:1:15 [E202] " + before + "\nmain :: () => 1 + true;\n              ^\n"
+    if case["stderr"] == message.replace(before, after):
+        return seed_results
     require_equal("seed numeric diagnostic", message, case["stderr"])
     return {**seed_results, "type-error": {**case, "stderr": message.replace(before, after)}}
 

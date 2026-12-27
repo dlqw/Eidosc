@@ -87,10 +87,11 @@ permission :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
     (Context(world, d, _, false), node, name) => match {
         (Some(Catalog.Symbol(decl, target, _))) => {
             foreign := form(target) == Tree.Foreign && origin(decl) == Library.User;
-            restricted := any(
-                Catalog.has(target),
-                ["host", "storage", "linkAddress", "callbackAddress", "utf8z", "utf16z"]
-            );
+            restricted := any(match {
+                (Tree.Node(Tree.Attribute, _, _,
+                    "host" | "storage" | "linkAddress" | "callbackAddress" | "utf8z" | "utf16z", _)) => true,
+                (_) => false,
+            }, parts(target));
             match {
                 (_) if (
                     restricted || name == "Memory.withView" || name == "Memory.region" || name == "Memory.value" || name == "Memory.functionValue" || (
@@ -284,28 +285,21 @@ parameter :: Context -> Tree.Node -> bool {
     (_, _) => false,
 }
 
-forward :: Context -> Text -> usize -> (usize, Tree.Node) -> Result(Driver.Failure, ()) {
-    (Context(world, d, env, allow), name, count, (index, arg)) => {
-        ctx := Context(world, d, env, allow);
-        match {
-            (Tree.Variable, Some(Borrowed(Block))) => match {
-                (true) => Ok(()),
-                (false) => Err(
-                    fault(
-                        d,
-                        arg,
-                        "E402",
-                        Text.concat(
-                            [
-                                "cannot prove a synchronous read-only use of the scoped block by ",
-                                name
-                            ]
-                        )
-                    )
-                ),
-            }(readOnly(world, name, index, count, [])),
-            (_, _) => visit(ctx, arg),
-        }(form(arg), Dict.get(env, value(arg)))
+// Visit the original call vector in order. Index zero is the callee.
+// A borrowed block can only flow into the corresponding formal.
+forward :: Context -> Text -> usize -> usize -> Tree.Node -> Result(Driver.Failure, usize) {
+    (_, _, _, 0, _) => Ok(1),
+    (Context(world, d, env, _), name, count, i, arg) if (
+        form(arg) == Tree.Variable && Dict.get(env, value(arg)) == Some(Borrowed(Block))
+    ) => match (readOnly(world, name, i - 1, count, [])) {
+        (true) => Ok(i + 1),
+        (false) => Err(fault(d, arg, "E402", Text.concat([
+            "cannot prove a synchronous read-only use of the scoped block by ", name
+        ]))),
+    },
+    (ctx, _, _, i, arg) => {
+        visit(ctx, arg)?;
+        Ok(i + 1)
     },
 }
 
@@ -320,11 +314,11 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
         children(ctx, parts(Kind.child(node, 1)))
     },
     (ctx, node, name) => {
-        args := drop(1, parts(node));
+        items := parts(node);
         permission(ctx, Kind.child(node, 0), name)?;
         match {
-            (Some((cap, n)), _) if (size(args) == n + 1) => {
-                init := take(n, args);
+            (Some((cap, n)), _) if (size(items) == n + 2) => {
+                init := take(n, drop(1, items));
                 match {
                     ("Net.withAccepted") => {
                         require(ctx, Listener, Kind.child(node, 1))?;
@@ -334,7 +328,7 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 }(name)?;
                 callback(ctx, cap, Kind.child(node, n + 1))
             },
-            (_, Some((cap, n))) if (size(args) == n + 1) => {
+            (_, Some((cap, n))) if (size(items) == n + 2) => {
                 handle := Kind.child(node, 1);
                 match {
                     (true) => Ok(()),
@@ -350,10 +344,13 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                         visit(ctx, Kind.child(node, 4))?;
                         children(ctx, parts(reducer))
                     },
-                    (false) => children(ctx, drop(1, args)),
+                    (false) => children(ctx, drop(2, items)),
                 }(synchronous)
             },
-            (None, None) => { tryForEach(forward(ctx, name, size(args)), Items.indexed(args)) },
+            (None, None) => {
+                _ := Array.tryFold(forward(ctx, name, size(items) - 1), 0, items)?;
+                Ok(())
+            },
             (_, _) => Err(fail(ctx, node)),
         }(open(name), action(name))
     },
@@ -362,12 +359,23 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
 visit :: Context -> Tree.Node -> Result(Driver.Failure, ()) {
     (Context(world, d, env, allow), node) => {
         ctx := Context(world, d, env, allow);
-        first := Kind.child(node, 0);
         name := value(node);
         match {
-            (Tree.Call) if (
-                form(first) == Tree.Variable && Dict.contains(env, value(first)) == false
-            ) => call(ctx, node, value(first)),
+            // Lower.call and Lower.returned enter the arms directly for a
+            // saturated lambda, including a match expression. Its arguments
+            // and branches stay in the caller's region. A partial application
+            // or a lambda produced by an arm still goes through capture.
+            (Tree.Call) => {
+                first := Kind.child(node, 0);
+                match (form(first)) {
+                    (Tree.Lambda) if (Catalog.arity(first) + 1 == size(parts(node))) => {
+                        children(ctx, drop(1, parts(node)))?;
+                        children(ctx, parts(first))
+                    },
+                    (Tree.Variable) if (!Dict.contains(env, value(first))) => call(ctx, node, value(first)),
+                    (_) => children(ctx, parts(node)),
+                }
+            },
             (Tree.Variable) => match {
                 (Some(Local)) => Ok(()),
                 (Some(_)) => Err(fail(ctx, node)),
@@ -379,7 +387,7 @@ visit :: Context -> Tree.Node -> Result(Driver.Failure, ()) {
                 _ := Array.tryFold(statement, ctx, parts(node))?;
                 Ok(())
             },
-            (Tree.Branch) => children(shadow(ctx, first), drop(1, parts(node))),
+            (Tree.Branch) => children(shadow(ctx, Kind.child(node, 0)), drop(1, parts(node))),
             (Tree.Lambda) => children(
                 Context(world, d, Dict.mapValues(capture, env), allow),
                 parts(node)

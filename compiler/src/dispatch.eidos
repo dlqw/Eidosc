@@ -1,9 +1,38 @@
 use Tree.value;
 
+// Only the prelude guarantees the same codec, cursor limits and error
+// positions for these pairs of readers and writers.
+bulk :: Catalog.World -> Text -> Text -> Text {
+    (w, base, fast) => match (Catalog.get(w, base), Catalog.get(w, fast)) {
+        (Some(b), Some(f)) if (
+            Library.origin(Catalog.decl(b)) == Library.Prelude &&
+            Library.origin(Catalog.decl(f)) == Library.Prelude
+        ) => fast,
+        (_, _) => base,
+    },
+}
+
+// usize has a variable-length index codec. Other integers with padding
+// must check the spare bits in order, and abstract widths are unresolved.
+wholeBytes :: Ty.Type -> bool {
+    (item) if (Constraints.integer(item) && Ty.root(item) != "usize") => {
+        width := Integers.width(item);
+        width > 0 && width % 8 == 0
+    },
+    (_) => false,
+}
+
 // The default Sized predicate counts every element. Only the prelude
 // implementation on the built-in list can use the constructor test.
 // Resolve again after type substitution for generic callers and closures.
 pub implementation :: Catalog.World -> Text -> Ty.Type -> Text {
+    (world, "Binary.writeArray", Ty.Arrow(_, _, Ty.Arrow(Ty.Apply(Ty.Name("Array"), Ty.Name("u8")), _, _))) =>
+        bulk(world, "Binary.writeArray", "Binary.putBytes"),
+    (world, "Binary.readArray", Ty.Arrow(_, _, Ty.Apply(_, Ty.Tuple([_, Ty.Apply(Ty.Name("Array"), Ty.Name("u8"))])))) =>
+        bulk(world, "Binary.readArray", "Binary.readBytes"),
+    (world, "Binary.readList", Ty.Arrow(_, _, Ty.Apply(_, Ty.Tuple([_, Ty.Apply(Ty.Name("List"), item)])))) if (
+        wholeBytes(item)
+    ) => bulk(world, "Binary.readList", "Binary.readFixedList"),
     (world, "Collections.isEmpty", Ty.Arrow(Ty.Apply(Ty.Name("List"), _), _, Ty.Name("bool"))) =>
         match {
             (Some(base), Some(direct), Some(list)) if (

@@ -1,7 +1,6 @@
 frequencies :: Array(Text) -> Result(Dict.KeyError, HashMap.Map(Text, usize)) {
     (words) => Array.tryFold(fn(counts, word) {
-        old := HashMap.get(counts, word) orelse 0;
-        HashMap.tryInsert(counts, word, old + 1)
+        HashMap.tryUpdate(counts, word, old => Some((old orelse 0) + 1))
     }, HashMap.empty(), words),
 }
 

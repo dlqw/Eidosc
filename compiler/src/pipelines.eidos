@@ -1,0 +1,248 @@
+use Ir.{reg, ty};
+use Items.concat;
+
+pub Plan :: union {
+    Plan(Text, Ir.Body, Array(Ty.Type), Array(usize), Array(Ir.Instruction))
+}
+
+Step :: union { Step(usize, bool, Callbacks.Call) }
+Source :: union { Source(Ty.Type, Array(Ir.Operand)) }
+Chain :: union { Chain(Source, Array(usize), Array(Step)) }
+End :: union { Reduce(Callbacks.Call, Ir.Operand, Ty.Type), Count, Collect }
+
+pub stage :: Ir.Callee -> bool {
+    (Ir.Callee("map", _, Ir.Static("#map_array"))) => true,
+    (Ir.Callee("#map.range" | "#filter.range" | "filter", _, Ir.Ordinary)) => true,
+    (_) => false,
+}
+
+pub sizeCall :: Ir.Callee -> bool {
+    (Ir.Callee("Array.size", _, Ir.Ordinary)) => true,
+    (Ir.Callee("Collections.size", _, Ir.Static("#impl.Collections.Sized(Array(a)).size"))) => true,
+    (_) => false,
+}
+
+pub folding :: Ir.Callee -> bool {
+    (Ir.Callee("fold" | "Array.foldLeft", _, Ir.Ordinary)) => true,
+    (Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft"))) => true,
+    (_) => false,
+}
+
+steps :: Callbacks.Site -> Ir.Instruction -> Option((Array(usize), Array(Step), Array(Ir.Operand))) {
+    (site, Ir.Instruction(pos, d, Ir.Direct(c), args, false)) if (stage(c)) => {
+        key := Ir.key(c);
+        keep := key == "filter" || key == "#filter.range";
+        (removed, calls) := Callbacks.chain(site, Array.get(args, 0)?)?;
+        chain := Array.mapIndexed(fn(i, f) { Step(pos, keep && i + 1 == size(calls), f) }, calls);
+        Some((removed.append(d), chain, Array.drop(1, args)))
+    },
+    (_, _) => None,
+}
+
+// Stop at every shared result, unknown callback or possible trap. The
+// prefix is then evaluated exactly as written and supplies the next loop.
+@tailrec
+trace :: Callbacks.Site -> Array(Ir.Operand) -> Array(usize) -> Array(Step) -> Option(Chain) {
+    (site, [xs], removed, chain) => {
+        part := Option.andThen(steps(site), Callbacks.definition(site, xs));
+        match (part) {
+            (Some((ids, more, source))) => trace(site, source, concat(removed, ids), concat(more, chain)),
+            (None) => match (site) {
+                (Callbacks.Site(_, b, _, _)) => match (ty(b, reg(xs))) {
+                    (Ty.Apply(Ty.Name("Array"), t)) if (!isEmpty(chain)) =>
+                        Some(Chain(Source(t, [xs]), removed, chain)),
+                    (_) => None,
+                },
+            },
+        }
+    },
+    (_, [lo, hi], removed, chain) if (!isEmpty(chain)) =>
+        Some(Chain(Source(Ty.Name("i32"), [lo, hi]), removed, chain)),
+    (_, _, _, _) => None,
+}
+
+seed :: Callbacks.Site -> Ir.Instruction -> Option((End, Chain)) {
+    (site, Ir.Instruction(_, _, Ir.Direct(c), [cb, init, xs], _)) if (folding(c)) => {
+        finish := Callbacks.resolve(site, cb, false)?;
+        fx := match (site) {
+            (Callbacks.Site(_, b, _, _)) => match (ty(b, reg(cb))) {
+                (Ty.Arrow(_, _, Ty.Arrow(_, effect, _))) => Some(effect),
+                (_) => None,
+            },
+        }?;
+        Some((Reduce(finish, init, fx), trace(site, [xs], [reg(cb)], [])?))
+    },
+    (site, Ir.Instruction(_, _, Ir.Direct(c), [xs], _)) if (sizeCall(c)) =>
+        Some((Count, trace(site, [xs], [], [])?)),
+    (site, Ir.Instruction(pos, d, Ir.Direct(c), args, false)) if (stage(c)) => {
+        (ids, part, src) := steps(site, Ir.Instruction(pos, d, Ir.Direct(c), args, false))?;
+        chain := trace(site, src, filter(i => i != d, ids), part)?;
+        match (chain) {
+            (Chain(_, _, actions)) if (size(actions) > 1) => Some((Collect, chain)),
+            (_) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+pub environment :: Array(Callbacks.Call) -> Array(usize) {
+    (calls) => Items.sortedUnique(Array.flatMap(Callbacks.captures, calls)),
+}
+
+step :: Dict.Map(usize, usize) -> usize -> Option((Emit.State, usize)) -> Step ->
+    Option((Emit.State, usize)) {
+    (env, s, Some((st, x)), Step(pos, filterItem, f)) => {
+        (next, r) := Callbacks.apply(st, pos, env, f, [x])?;
+        match (filterItem) {
+            (false) => Some((next, r)),
+            (true) => {
+                (a, keep) := Emit.reserve(next);
+                (b, omit) := Emit.reserve(a);
+                test := Emit.end(b, Ir.Branch(Ir.True, Ir.Take(r), Ir.edge(keep, []), Ir.edge(omit, [])));
+                no := Emit.end(Emit.enter(test, omit), Ir.Return(Ir.Take(s)));
+                Some((Emit.enter(no, keep), x))
+            },
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+finish :: End -> Dict.Map(usize, usize) -> Emit.State -> usize -> usize -> usize -> Ty.Type ->
+    Option((Emit.State, usize)) {
+    (Reduce(call, _, _), env, st, pos, s, x, _) => Callbacks.apply(st, pos, env, call, [s, x]),
+    (Count, _, st, pos, s, _, t) => {
+        (a, one) := Emit.op(st, pos, t, Ir.Literal("1"), []);
+        Some(Emit.op(a, pos, t, Ir.Binary("+"), [s, one]))
+    },
+    (Collect, _, st, pos, s, x, t) => {
+        sig := Ty.function([t, Emit.typeOf(st, x)], t);
+        Some(Emit.op(st, pos, t, Ir.Direct(Ir.Callee("Array.append", sig, Ir.Ordinary)), [s, x]))
+    },
+}
+
+worker :: Ir.Body -> usize -> Ty.Type -> Ty.Type -> End -> Array(Step) ->
+    Option((Ir.Body, Array(usize))) {
+    (b, pos, acc, input, last, steps) => {
+        (calls, fx) := match (last) {
+            (Reduce(f, _, e)) => ([f], e),
+            (_) => ([], Ty.pure()),
+        };
+        fields := environment(fold(match {
+            (out, Step(_, _, f)) => out.append(f),
+        }, calls, steps));
+        (a, ps) := Emit.parameters(Emit.empty(), map(ty(b), fields));
+        env := Callbacks.bindings(fields, ps);
+        (c, s) := Emit.parameter(a, acc);
+        (d, x) := Emit.parameter(c, input);
+        (e, y) := fold(step(env, s), Some((d, x)), steps)?;
+        (f, value) := finish(last, env, e, pos, s, y, acc)?;
+        sig := Ty.Arrow(acc, Ty.pure(), Ty.Arrow(input, fx, acc));
+        body := Emit.body(Emit.end(f, Ir.Return(Ir.Take(value))), pos, sig, 2, acc);
+        Some((body, fields))
+    },
+}
+
+pub signature :: Ty.Type -> Ty.Type -> Ty.Type -> Option(Ty.Type) {
+    (cb, input, acc) => match (cb) {
+        (Ty.Arrow(_, _, Ty.Arrow(_, fx, _))) =>
+            Some(Ty.Arrow(cb, Ty.pure(), Ty.Arrow(acc, Ty.pure(), Ty.Arrow(input, fx, acc)))),
+        (_) => None,
+    },
+}
+
+// Reuse the latest removed SSA slot for the fused callback. All captures
+// dominate that point, including locals introduced after the first stage.
+pub slots :: Array(Ir.Instruction) -> Array(usize) -> Array(usize) {
+    (ops, removed) => reverse(Array.filterMap(match {
+        (Ir.Instruction(_, r, _, _, _)) if (contains(r, removed)) => Some(r),
+        (_) => None,
+    }, ops)),
+}
+
+initial :: End -> Array(usize) -> Array(Ty.Type) -> Ty.Type -> usize ->
+    Option((Ir.Operand, Array(Ir.Instruction), Array(Ty.Type))) {
+    (Reduce(_, value, _), _, ts, _, _) => Some((value, [], ts)),
+    (last, ids, ts, acc, pos) => {
+        r := Array.get(ids, 1)?;
+        op := match (last) {
+            (Count) => Ir.Literal("0"),
+            (_) => Ir.Elements,
+        };
+        Some((Ir.Take(r), [Ir.Instruction(pos, r, op, [], false)], Array.replace(ts, r, acc)?))
+    },
+}
+
+loop :: Callbacks.Site -> Ty.Type -> Ty.Type -> usize -> usize -> Array(Ir.Operand) -> bool ->
+    Option((Array(usize), Ir.Instruction)) {
+    (Callbacks.Site(m, _, counts, ops), cb, acc, pos, d, [f, init, lo, hi], u) => {
+        sig := signature(cb, Ty.applied("Array", [Ty.Name("i32")]), acc)?;
+        callee := Ir.Callee("#fold.range", Fusion.signature(true, sig, 3)?, Ir.Ordinary);
+        Some(([], Ir.Instruction(pos, d, Ir.Direct(callee), [f, init, lo, hi], u)))
+    },
+    (Callbacks.Site(m, b, counts, ops), cb, acc, pos, d, [f, init, xs], u) => {
+        sig := signature(cb, ty(b, reg(xs)), acc)?;
+        call := Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary));
+        inst := Ir.Instruction(pos, d, call, [f, init, xs], u);
+        match (TextParts.fusion(m, counts, ops, inst)) {
+            (Some((source, next))) => Some(([source], next)),
+            (_) => Some(([], inst)),
+        }
+    },
+    (_, _, _, _, _, _, _) => None,
+}
+
+// A chain of maps has an exact output length. Keep the native map
+// primitive so it can reserve once or overwrite a uniquely owned array.
+maps :: Text -> Ir.Body -> usize -> usize -> Source -> Array(usize) -> Array(Step) -> Option(Plan) {
+    (name, b, pos, d, Source(input, source), ids, steps) => {
+        fields := environment(map(match { (Step(_, _, f)) => f }, steps));
+        (start, ps) := Emit.parameters(Emit.empty(), map(ty(b), fields));
+        (next, x) := Emit.parameter(start, input);
+        env := Callbacks.bindings(fields, ps);
+        (st, y) := fold(step(env, x), Some((next, x)), steps)?;
+        out := Emit.typeOf(st, y);
+        cb := Ty.function([input], out);
+        body := Emit.body(Emit.end(st, Ir.Return(Ir.Take(y))), pos, cb, 1, out);
+        key := Text.concat([name, "$lambdaPipeline", show(d)]);
+        r := Array.get(ids, 0)?;
+        closure := Ir.Instruction(pos, r, Ir.Closure(key), map(Ir.Take, fields), false);
+        sig := Ty.function([cb, Ty.applied("Array", [input])], ty(b, d));
+        op := match (size(source)) {
+            (2) => Some(Ir.Direct(Ir.Callee("#map.range", Fusion.signature(true, sig, 2)?, Ir.Ordinary))),
+            (_) => Some(Ir.Direct(Ir.Callee("map", sig, Ir.Static("#map_array")))),
+        }?;
+        call := Ir.Instruction(pos, d, op, concat([Ir.Take(r)], source), false);
+        Some(Plan(key, body, Array.replace(Ir.types(b), r, cb)?, Array.drop(1, ids), [closure, call]))
+    },
+}
+
+pub plan :: Text -> Ir.Module -> Ir.Body -> Fusion.Counts -> Array(Ir.Instruction) ->
+    Ir.Instruction -> Option(Plan) {
+    (name, m, b, counts, ops, Ir.Instruction(pos, d, Ir.Direct(c), args, u)) if (
+        stage(c) || ((folding(c) || sizeCall(c)) && ArrayForward.permits(Ir.world(m), c))
+    ) => {
+        site := Callbacks.Site(m, b, counts, Callbacks.index(ops));
+        (last, chain) := seed(site, Ir.Instruction(pos, d, Ir.Direct(c), args, u))?;
+        match (chain) {
+            (Chain(src, removed, steps)) if (
+                last == Collect && Array.all(match { (Step(_, keep, _)) => !keep }, steps)
+            ) => maps(name, b, pos, d, src, slots(ops, removed), steps),
+            (Chain(Source(input, source), removed, steps)) => {
+                acc := ty(b, d);
+                (body, env) := worker(b, pos, acc, input, last, steps)?;
+                key := Text.concat([name, "$lambdaPipeline", show(d)]);
+                ids := slots(ops, removed);
+                r := Array.get(ids, 0)?;
+                sig := Ir.signature(body);
+                ts := Array.replace(Ir.types(b), r, sig)?;
+                (z, extra, types) := initial(last, ids, ts, acc, pos)?;
+                values := concat([Ir.Take(r), z], source);
+                (discard, next) := loop(site, sig, acc, pos, d, values, u)?;
+                closure := Ir.Instruction(pos, r, Ir.Closure(key), map(Ir.Take, env), false);
+                drop := concat(discard, Array.drop(size(extra) + 1, ids));
+                Some(Plan(key, body, types, drop, extra.append(closure).append(next)))
+            },
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}

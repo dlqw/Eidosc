@@ -68,7 +68,7 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
         Ok(item)
     },
     (ctx, at, path, t) => match {
-        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+        (Some(d)) if (Layout.record(Storage.of(ctx), t)) => {
             v := Option.toResult(
                 Ir.Invalid(at, "record lacks fields"),
                 Array.get(Layout.variants(d), 0)
@@ -111,6 +111,19 @@ pub of :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
     },
 }
 
+pub describe :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, (Layout.Kind, Text)) {
+    (ctx, at, t) => match (Storage.named(ctx, t)) {
+        (Some(item)) => Ok((item.kind, item.abi)),
+        (None) => {
+            kind := of(ctx, at, t)?;
+            Ok((kind, render(kind)))
+        },
+    },
+}
+
 pub ty :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
-    (ctx, at, t) => Ok(render(of(ctx, at, t)?)),
+    (ctx, at, t) => match (Storage.named(ctx, t)) {
+        (Some(item)) => Ok(item.abi),
+        (None) => Ok(render(of(ctx, at, t)?)),
+    },
 }

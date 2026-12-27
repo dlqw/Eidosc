@@ -100,10 +100,20 @@ inlineBody :: Context -> Text -> Ty.Type -> Array(usize) -> usize -> Option(Ir.B
     // The interpreter handles these calls with scoped service values.
     // Inlining would expose the private transport operation instead.
     (_, key, _, _, _) if (Sockets.handles(key)) => None,
+    // Keep the scanner call and the callback in the same block. Inlining
+    // the portable fallback first can hide a captured reducer at a join.
+    (Context(m, _, _, _), key, _, _, _) if (
+        TextParts.operation(key) && CollectionFusion.standard(m, key)
+    ) => None,
+    // Leave a generic grouping call intact until the key determines
+    // whether the native integer table can replace the ordered index.
+    (Context(m, _, _, _), key, Ty.Arrow(Ty.Arrow(_, _, k), _, _), _, _) if (
+        (key == "Array.foldPairs" || key == "Array.reducePairs" || key == "Array.foldPairsRange" ||
+            key == "Array.reducePairsRange") && CollectionFusion.standard(m, key) &&
+            (Ty.hasVariables(k) || NativePlan.indexKey(k))
+    ) => None,
     (Context(m, owner, b, true), key, sig, rs, n) if (owner != key && Ty.quantified(sig) == false) => {
         target := Dict.get(bodies(m), key)?;
-        ops := TailCalls.code(target);
-        args := map(ty(b), rs);
         match {
             (Some(sym)) if (
                 Catalog.has(Catalog.node(sym), "tailrec") || Catalog.has(
@@ -112,14 +122,17 @@ inlineBody :: Context -> Text -> Ty.Type -> Array(usize) -> usize -> Option(Ir.B
                 )
             ) => None,
             (_) if (
-                size(ops) > 64 || all(eligible(key), ops) == false || size(rs) != size(
-                    params(Ir.block(target, 0))
-                )
+                size(rs) != size(params(Ir.block(target, 0))) ||
+                fold(fn(n, block) { n + size(Ir.code(block)) }, 0, Ir.blocks(target)) > 64 ||
+                Ir.anyInstruction(op => !eligible(key, op), target)
             ) => None,
-            (_) => match {
-                (Ok(child)) if (map(ty(child), params(Ir.block(child, 0))) == args) => Some(child),
-                (_) => None,
-            }(Specialize.body(m, target, sig, take(n, args))),
+            (_) => {
+                args := map(ty(b), rs);
+                match (Specialize.body(m, target, sig, take(n, args))) {
+                    (Ok(child)) if (map(ty(child), params(Ir.block(child, 0))) == args) => Some(child),
+                    (_) => None,
+                }
+            },
         }(Catalog.get(Ir.world(m), key))
     },
     (_, _, _, _, _) => None,
@@ -202,8 +215,11 @@ record :: Context -> usize -> (Pass, Array(Ir.Instruction)) -> Ir.Instruction ->
     ) => {
         raw := Ir.Instruction(at, d, op, args, u);
         ctx := Context(m, key, b, allow && plan == None);
-        head := lookup(vs, reg(Array.get(args, 0) orelse Ir.Take(0)));
-        (next, child) := expand(ctx, vs, raw, head);
+        (next, child) := match (op) {
+            (Ir.Apply) => expand(ctx, vs, raw, lookup(vs, reg(Array.get(args, 0) orelse Ir.Take(0)))),
+            (Ir.Direct(_)) if (allow && plan == None && !Dict.isEmpty(vs)) => expand(ctx, vs, raw, None),
+            (_) => (raw, None),
+        };
         request := match {
             (Some(body)) => Some(Expand(i, size(out), next, body)),
             (None) => plan,
@@ -284,7 +300,7 @@ remove :: Array(usize) -> Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body)
                 );
                 remove(order, erasable, Ir.replace(scheduled, parts))
             },
-        }(Set.isEmpty(dropped) && all(keep(erasable), TailCalls.code(scheduled)))
+        }(Set.isEmpty(dropped) && !Ir.anyInstruction(op => !keep(erasable, op), scheduled))
     },
 }
 
@@ -303,21 +319,31 @@ unchanged :: Ir.Body -> Dict.Map(usize, Ir.Block) -> Set.Set(usize) -> usize -> 
     },
 }
 
+// A splice can expose another call, including a newly resolved method.
+// Record every candidate before each rewrite, even if inlining fails.
+// The module stays immutable for the complete saturation pass.
+observe :: Option(Set.Set(Text)) -> Ir.Body -> Option(Set.Set(Text)) {
+    (None, _) => None,
+    (Some(deps), b) => Some(fold(Set.insert, deps, Array.filterMap(TailCalls.target, TailCalls.code(b)))),
+}
+
 @tailrec
-rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir.Body) {
-    (input, m, key, b, budget) => {
+rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Option(Set.Set(Text)) ->
+    Result(Ir.Error, (Ir.Body, Option(Set.Set(Text)), bool)) {
+    (input, m, key, b, budget, tracked) => {
+        reads := observe(tracked, b);
         fresh := Pass(Dict.empty(), Set.empty(), None, Dict.empty());
         order := Flow.order(b)?;
         match {
             (Pass(_, erasable, None, bs)) if (
-                input == Verified && all(unchanged(b, bs, erasable), order) && Fusion.fuse(b) == None
-            ) => Ok(b),
+                input == Verified && all(unchanged(b, bs, erasable), order) && Fusion.fuse(Ir.world(m), b) == None
+            ) => Ok((b, reads, false)),
             (Pass(_, erasable, plan, bs)) => {
                 body := Ir.replace(b, Dict.values(bs));
                 match {
                     (Some(Expand(i, j, inst, child))) => {
                         next := Inline.splice(body, i, j, inst, child)?;
-                        rewrite(Recheck, m, key, next, budget - 1)
+                        rewrite(Recheck, m, key, next, budget - 1, reads)
                     },
                     (None) => {
                         // Removing dead values and fusing ranges leave block
@@ -326,9 +352,9 @@ rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir
                         final := match {
                             (None) => Ok(next),
                             (Some(fused)) => Ownership.ordered(fused, order),
-                        }(Fusion.fuse(next))?;
+                        }(Fusion.fuse(Ir.world(m), next))?;
                         Verify.ordered(m, final, order)?;
-                        Ok(final)
+                        Ok((final, reads, true))
                     },
                 }(plan)
             },
@@ -336,18 +362,31 @@ rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir
     },
 }
 
-candidate :: Ir.Instruction -> bool {
+// The native pass can introduce a known callback after ordinary
+// saturation. Keep recursive workers closed during specialization.
+pub direct :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (m, key, b) => {
+        (next, _, _) := rewrite(Recheck, m, key, b, 0, None)?;
+        Ok(next)
+    },
+}
+
+pub introduced :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (m, key, b) => {
+        (next, _, _) := rewrite(Recheck, m, key, b, 8, None)?;
+        Ok(next)
+    },
+}
+
+pub candidate :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Closure(_), _, _)) => true,
     (Ir.Instruction(_, _, Ir.Partial(_), _, _)) => true,
     (_) => false,
 }
 
-one :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) -> (
-    Text,
-    Ir.Body
-) -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
-    (input, m, defs, bs, (k, b)) if (any(candidate, TailCalls.code(b))) => {
-        next := Result.mapError(
+pub transform :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Ir.Body ->
+    Option(Set.Set(Text)) -> Result(Driver.Failure, (Ir.Body, Option(Set.Set(Text)), bool)) {
+    (input, m, defs, k, b, trace) => Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(
                     defs,
@@ -357,8 +396,16 @@ one :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, 
                     Text.concat([k, ": ", msg])
                 ),
             },
-            rewrite(input, m, k, b, 64)
-        )?;
+            rewrite(input, m, k, b, 64, trace)
+        ),
+}
+
+one :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) -> (
+    Text,
+    Ir.Body
+) -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (input, m, defs, bs, (k, b)) if (Ir.anyInstruction(candidate, b)) => {
+        (next, _, _) := transform(input, m, defs, k, b, None)?;
         Ok(Dict.insert(bs, k, next))
     },
     (_, _, _, bs, _) => Ok(bs),
