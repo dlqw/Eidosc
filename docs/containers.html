@@ -22,10 +22,10 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" aria-current="page">容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 容器</div><h1 id="程序怎样选择容器">程序怎样选择容器</h1>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" aria-current="page">容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 容器</div><h1 id="程序怎样选择容器">程序怎样选择容器</h1>
 <p><a href="../source/examples/hash_collections.eidos.html">词频统计示例</a>会用哈希映射记录每个词的出现次数。我们接下来会先运行示例，再检查更新前后的两个版本。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>.\target\release\eidosc.exe run examples/hash_collections.eidos
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc run examples/hash_collections.eidos
 </code></pre></div><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Ok((Some(2), Some(3), 2))
 </code></pre></div><p>示例已经把 <code>&quot;tea&quot;</code> 的计数从 2 改成了 3。因为这次操作只会更新一个已有的键，所以新映射仍然只有两个键。程序也可以继续读取旧版本。</p>
 <div class="table"><table>
@@ -38,11 +38,11 @@
 <tbody>
 <tr>
 <td>程序需要按键升序遍历。</td>
-<td><a href="../source/stdlib/containers.eidos.html">有序映射和集合</a>会使用 AVL 树。<code>Dict.keys</code>、<code>Dict.values</code> 和 <code>Dict.entries</code> 会按相同的顺序返回结果。<code>Dict.mapValues</code> 和 <code>Dict.filter</code> 也会按键的升序执行回调。</td>
+<td><a href="../source/stdlib/containers.eidos.html">有序映射和集合</a>会保留键的顺序。<code>Dict.keys</code>、<code>Dict.values</code> 和 <code>Dict.entries</code> 会按相同的顺序返回结果。<code>Dict.mapValues</code> 和 <code>Dict.filter</code> 也会按键的升序执行回调。</td>
 </tr>
 <tr>
 <td>程序需要根据键查找数据，并且不依赖遍历顺序。</td>
-<td><a href="../source/stdlib/hash.eidos.html">哈希容器</a>会按哈希值的不同位区分分支。<code>HashMap.equal</code> 和 <code>HashSet.equal</code> 会比较元素，因而可以比较采用不同哈希函数的容器。</td>
+<td><a href="../source/stdlib/hash.eidos.html">哈希容器</a>会使用哈希值定位候选位置，再比较键。<code>HashMap.equal</code> 和 <code>HashSet.equal</code> 会比较元素，因而可以比较采用不同哈希函数的容器。</td>
 </tr>
 <tr>
 <td>程序需要合并两份数据。</td>
@@ -58,19 +58,54 @@
 </tr>
 </tbody>
 </table></div>
+<h2 id="程序怎样把字典转换成记录数组">程序怎样把字典转换成记录数组</h2>
+<p>在 1.6.0 中，<a href="../source/examples/inventory/src/report.eidos.html">库存报告</a>已经用 <code>Dict.mapEntries(Balance, stock)</code> 直接生成了记录数组。标准库会把键和值分别传给 <code>Balance</code>，所以调用者可以直接使用接收两个参数的构造器。<code>Dict.mapEntries</code> 会按键的升序调用函数。<code>HashMap.mapEntries</code> 会使用哈希映射自身的遍历顺序。两个函数都会保留回调的效应。</p>
+<p>至于需要筛选或组合元素的情况，<a href="macros.html#%E5%A6%82%E4%BD%95%E6%89%A9%E5%B1%95%E5%B1%80%E9%83%A8%E8%AF%AD%E6%B3%95"><code>@collect</code></a> 已经可以通过 <code>Collections.foldLeft</code> 处理数组、链表、队列、有序集合和哈希集合。程序无需先把输入转换成数组。</p>
+<h2 id="程序怎样按键更新计数">程序怎样按键更新计数</h2>
+<p>我们可以在有序映射和哈希映射上直接使用 <code>counts.update(word, 0, n =&gt; n + 1)</code>。映射会在一次查找中取出旧值。只有键不存在时，回调才会收到初始值 <code>0</code>。下面的程序会返回 <code>(Some(1), Some(2))</code>，所以我们仍然可以从旧映射中读到更新前的计数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    before <b class="op">:=</b> <b class="type">Dict</b>.insert(<b class="type">Dict</b>.empty(), <b class="value">&quot;tea&quot;</b>, <b class="value">1</b>);
+    after <b class="op">:=</b> before.update(<b class="value">&quot;tea&quot;</b>, <b class="value">0</b>, <b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> + <b class="value">1</b>);
+    (<b class="type">Dict</b>.get(before, <b class="value">&quot;tea&quot;</b>), <b class="type">Dict</b>.get(after, <b class="value">&quot;tea&quot;</b>))
+}
+</code></pre></div><p>如果回调可能放弃修改，我们可以调用 <code>counts.tryUpdate(word, 0, n =&gt; Some(n + 1))</code>。回调返回 <code>None</code> 时，方法会返回 <code>Ok</code> 包含的原映射，原先不存在的键也会继续缺失。键无效时，<code>tryUpdate</code> 方法会返回 <code>Err(Dict.InvalidKey)</code>，<code>update</code> 方法会返回原映射，两者都会跳过回调。我们也可以使用 <code>Dict.updateWith</code>、<code>Dict.tryUpdateWith</code>、<code>HashMap.updateWith</code> 和 <code>HashMap.tryUpdateWith</code> 的函数形式。</p>
+<p>至于不带初始值的三参数函数，<code>Dict.update</code>、<code>HashMap.update</code> 以及各自的 <code>tryUpdate</code> 都会把 <code>Option</code> 交给回调。在这些函数里，回调返回 <code>None</code> 会删除已有的键。如果我们只希望补入缺失的键，可以使用 <code>Dict.insertIfAbsent</code>、<code>Dict.tryInsertIfAbsent</code> 或 <code>HashMap.tryInsertIfAbsent</code>。</p>
+<h2 id="遍历怎样在遇到错误时停止">遍历怎样在遇到错误时停止</h2>
+<p>我们在统计库存时，如果发现了负数，就可以让步骤函数返回出错的商品名。<code>Dict.tryFold</code> 会按键的升序访问各项。下面的第二次遍历会先读到 <code>&quot;milk&quot;</code>，所以步骤函数不会再收到 <code>&quot;tea&quot;</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">add</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">Text</b>, <b class="type">i32</b>) {
+    (_, key, <b class="fn">n</b>) <b class="key">if</b> (<b class="fn">n</b> &lt; <b class="value">0</b>) <b class="op">=&gt;</b> <b class="type">Err</b>(key),
+    (sum, _, <b class="fn">n</b>) <b class="op">=&gt;</b> <b class="type">Ok</b>(sum + <b class="fn">n</b>),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    stock <b class="op">:=</b> <b class="type">Dict</b>.insert(<b class="type">Dict</b>.empty(), <b class="value">&quot;tea&quot;</b>, <b class="value">3</b>);
+    changed <b class="op">:=</b> <b class="type">Dict</b>.insert(stock, <b class="value">&quot;milk&quot;</b>, -<b class="value">1</b>);
+    (<b class="type">Dict</b>.tryFold(<b class="fn">add</b>, <b class="value">0</b>, stock), <b class="type">Dict</b>.tryFold(<b class="fn">add</b>, <b class="value">0</b>, changed))
+}
+</code></pre></div><p>程序会返回 <code>(Ok(3), Err(&quot;milk&quot;))</code>。空字典会直接返回包含初始值的 <code>Ok</code>。<code>Queue</code>、<code>Set</code>、<code>HashMap</code> 和 <code>HashSet</code> 也提供了 <a href="api.html#%E9%98%9F%E5%88%97%E6%98%A0%E5%B0%84%E4%B8%8E%E9%9B%86%E5%90%88"><code>tryFold</code></a>。每种容器都会沿用自身的 <code>foldLeft</code> 遍历顺序。</p>
 <h2 id="程序怎样处理非法键">程序怎样处理非法键</h2>
 <p><code>tryInsert</code>、<code>tryRemove</code> 和 <code>fromArray</code> 会返回 <code>Result</code>。<code>tryGet</code> 会用 <code>Ok(None)</code> 表示键不存在，并且会用 <code>Err(Dict.InvalidKey)</code> 表示键与自身不相等。集合的 <code>tryContains</code> 会遵守同一规则。因为浮点数的 <code>NaN</code> 与自身不相等，所以这些接口会拒绝这种键。正零和负零会被视为同一个键。重复插入同一个键时，最后一个值会覆盖先前的值。</p>
-<p>旧的 <code>Dict.insert</code> 和 <code>Set.insert</code> 仍然会在键无效时返回原容器。<a href="../source/src/check/mod.rs.html">类型检查器</a>会对使用浮点键或尚未确定具体键类型的旧插入操作报告 <code>W104</code>。迁移时，调用者可以先把 <code>fold</code> 改成 <code>Array.tryFold</code>，再让回调返回 <code>tryInsert</code> 的结果。这样，第一次插入失败就会终止整个折叠。</p>
+<p><code>Dict.insert</code>、<code>Set.insert</code> 和 <code>Dict.update</code> 会在键无效时返回原容器。类型检查器会对使用浮点键或尚未确定具体键类型的这些操作报告 <code>W104</code>。迁移时，调用者可以先把 <code>fold</code> 改成 <code>Array.tryFold</code>，再让回调返回 <code>tryInsert</code> 的结果。这样，第一次插入失败就会终止整个折叠。</p>
 <h2 id="哈希函数会怎样影响结果">哈希函数会怎样影响结果</h2>
 <p><code>HashMap.empty</code> 和 <code>HashSet.empty</code> 会通过 <code>Hashable</code> 协议选择默认哈希函数。协议已经覆盖了整数、浮点数、文本和布尔值。至于自定义键，调用者可以给 <code>withHasher</code> 传入类型为 <code>k -&gt; u64</code> 的纯函数。相等的键必须产生相同的哈希值。哈希值和遍历顺序都不适合作为持久化格式。</p>
-<p><a href="../source/stdlib/hash.eidos.html">哈希树</a>会从最低位开始区分哈希值，并且会跳过所有键都相同的前缀。每条路径最多会检查 64 个分支。哈希值完全相同时，程序会在同一个桶内逐个比较键，查找时间会随桶内元素数量线性增长。更新操作会保留不受影响的分支。<a href="../source/tests/semantics.rs.html">语义测试</a>已经验证了固定哈希值、随机插入与删除、超过 128 位的整数键以及旧版本的读取。</p>
-<h2 id="队列和链表会怎样持有元素">队列和链表会怎样持有元素</h2>
-<p><a href="../source/stdlib/containers.eidos.html">队列</a>会分别用两条链表保存等待出队的元素和新入队的元素。当队首链表已经为空时，下一次出队会先反转另一条链表。程序可以保留出队之前的队列，并且继续读取其中的元素。</p>
-<p><a href="../source/src/llvm/transfer.rs.html">LLVM 后端</a>现在会检查模式匹配在分支判断前访问的字段。如果程序只会连续读取字段，并且外层值会一直保留到条件判断结束，那么编译器就会借用字段。因为分支之后仍然可能有人使用原队列，所以编译器只会在独占节点上直接转移字段的所有权。<a href="../source/tests/fixtures/pattern_borrow.eidos.html">共享队列测试</a>已经检查了提前返回之后的原队列和共享尾部。</p>
-<p>对于 <code>f32</code> 和位宽为 17 至 32 的整数，LLVM 后端已经让链表节点的标签和元素相邻存放。当前受支持的 64 位目标会将标签、元素和尾指针分别放在距离节点起点 24、28 和 32 字节的位置。每个节点会占用 40 字节。这个数字没有包含内存分配器自身的开销。普通元组仍然采用原来的对齐规则。因为链表节点属于编译器内部的存储结构，所以外部程序应当通过公开接口传递数据。<a href="../source/tests/fixtures/mixed_list.eidos.html">混合位宽测试</a>已经检查了共享输入、跨位宽映射、反转和相等性比较。</p>
+<p>在 1.6.0 中，<a href="../source/stdlib/hash.eidos.html">哈希表</a>会在发生冲突时继续检查相邻位置。因为不同的键可以产生相同的哈希值，所以查找会逐一核对候选键。当许多键产生相同的哈希值时，查找时间可能会随键的数量线性增长。扩容和删除也可能改变遍历顺序。如果程序需要固定的输出顺序，就可以使用 <code>Dict.entries</code> 或先对结果排序。</p>
+<p>程序更新哈希表后仍然可以读取旧版本。在 LLVM 后端，如果两个版本共享一张较大的表，并且程序只修改了少数键，新版本就可以只复制受影响的部分和相应的索引。因为两个版本仍然共享底层存储，所以被替换的值可能会继续占用内存。在 1.7.0 中，如果底层存储已经没有其他读者，下一次写入就会把先前的修改合并到底层存储中，并且释放不再使用的值。小表的更新、容量变化和大范围修改仍然可能复制整张表。</p>
+<p>至于有序映射和集合，如果程序只需要下一步的结果，LLVM 后端就可以复用更新路径上没有被其他版本引用的节点。程序如果保留了旧版本，旧版本的键、值和遍历顺序就会保持不变。</p>
+<p>对于从数组批量建立并且只用于按键查找的整数键字典，LLVM 后端可以直接为键值对建立索引。如果过多的键落在相邻的位置，程序就会改用稳定排序和二分查找。重复的键仍会返回最后一次写入的值。程序如果还要修改或返回这个字典，编译器就会保留有序树。</p>
+<h2 id="程序怎样读取队首和保留旧队列">程序怎样读取队首和保留旧队列</h2>
+<p><a href="../source/stdlib/containers.eidos.html">队列</a>会按入队顺序返回元素。<code>Queue.peek</code> 会直接读取队首。出队后，程序仍然可以继续读取原队列。队列会定期整理已经出队的元素占用的空间，所以某些出队操作会复制剩余的元素。如果程序同时保留了旧队列，那么向新队列追加元素时也可能需要复制数组。</p>
+<h2 id="程序怎样查询图中的节点和边">程序怎样查询图中的节点和边</h2>
+<p>在<a href="../source/examples/graph.eidos.html">图的示例</a>中，<code>Graph.size(g)</code> 会直接返回有效节点数，程序无需生成完整的节点列表。删除同一个节点两次只会减少一个节点。即使后来插入的节点复用了同一个位置，原来的编号也不会指向新节点。</p>
+<p><code>Graph.hasEdge(g, a, b)</code> 会查询从 <code>a</code> 到 <code>b</code> 的边。重复调用 <code>Graph.connect</code> 不会增加重复的边。<code>Graph.neighbors</code> 会按连接顺序返回仍然有效的邻居。程序保留旧图时，后续的更新不会改变旧图的查询结果。</p>
+<h2 id="链表会怎样存储数值">链表会怎样存储数值</h2>
+<p>对于 <code>f32</code> 和位宽为 17 至 32 的整数，LLVM 后端已经让链表节点的标签和元素相邻存放。当前受支持的 64 位目标会将标签、元素和尾指针分别放在距离节点起点 24、28 和 32 字节的位置。每个节点会占用 40 字节。这个数字没有包含内存分配器自身的开销。普通元组仍然采用原来的对齐规则。因为链表节点属于编译器内部的存储结构，所以外部程序应当通过公开接口传递数据。</p>
+<h2 id="链表判空和快照更新会产生哪些开销">链表判空和快照更新会产生哪些开销</h2>
+<p>在 1.7.0 中，当编译器已经确定接收者为标准库的链表时，<code>xs.isEmpty()</code>、<code>isEmpty(xs)</code> 和 <code>List.isEmpty(xs)</code> 都只会检查第一个节点。因为链表没有保存长度，所以 <code>size(xs)</code> 仍然会遍历整个链表。自定义的 <code>Sized</code> 实例将继续使用自己提供的计数方法。</p>
+<p><code>List.append(xs, x)</code> 会在末尾追加一项。因为旧的前缀必须指向新的后缀，所以一次追加所需的工作量仍然会随着链表长度增加。如果程序需要连续追加，开发者可以使用 <code>Queue.enqueue</code>。</p>
+<p><a href="../source/stdlib/containers.eidos.html">有序字典</a>会按照键的顺序调用过滤函数。过滤后的字典可以与原字典共享未发生变化的子树。至于<a href="../source/stdlib/hash.eidos.html">哈希表</a>，程序更新已有的键时不会因为当前容量已经达到阈值而触发扩容。当程序仍然持有旧快照时，两个版本都会保留各自可见的值。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样处理非法键">程序怎样处理非法键</a><a href="#哈希函数会怎样影响结果">哈希函数会怎样影响结果</a><a href="#队列和链表会怎样持有元素">队列和链表会怎样持有元素</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样把字典转换成记录数组">程序怎样把字典转换成记录数组</a><a href="#程序怎样按键更新计数">程序怎样按键更新计数</a><a href="#遍历怎样在遇到错误时停止">遍历怎样在遇到错误时停止</a><a href="#程序怎样处理非法键">程序怎样处理非法键</a><a href="#哈希函数会怎样影响结果">哈希函数会怎样影响结果</a><a href="#程序怎样读取队首和保留旧队列">程序怎样读取队首和保留旧队列</a><a href="#程序怎样查询图中的节点和边">程序怎样查询图中的节点和边</a><a href="#链表会怎样存储数值">链表会怎样存储数值</a><a href="#链表判空和快照更新会产生哪些开销">链表判空和快照更新会产生哪些开销</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

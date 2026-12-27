@@ -1,0 +1,331 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/standalone/linux.rs · Eidos</title><meta name="description" content="Eidos · runtime/standalone/linux.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/source/runtime/standalone/linux.rs.html">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/standalone/linux.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Linux LP64 kernel ABI. Negative errno values stay in the calling</span>
+<span id="L2">//! thread's registers. None of these operations use libc or a TLS slot.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use core::arch::{asm, global_asm};</span>
+<span id="L5">use core::ptr::null_mut;</span>
+<span id="L6">use core::sync::atomic::AtomicPtr;</span>
+<span id="L7"></span>
+<span id="L8">#[inline(always)]</span>
+<span id="L9">pub(crate) unsafe fn syscall(n: usize, a: [usize; 6]) -&gt; isize {</span>
+<span id="L10">    let result: isize;</span>
+<span id="L11">    unsafe {</span>
+<span id="L12">        #[cfg(target_arch = &quot;x86_64&quot;)]</span>
+<span id="L13">        asm!(&quot;syscall&quot;, inlateout(&quot;rax&quot;) n=&gt;result,in(&quot;rdi&quot;) a[0],in(&quot;rsi&quot;) a[1],</span>
+<span id="L14">             in(&quot;rdx&quot;) a[2],in(&quot;r10&quot;) a[3],in(&quot;r8&quot;) a[4],in(&quot;r9&quot;) a[5],</span>
+<span id="L15">             lateout(&quot;rcx&quot;) _,lateout(&quot;r11&quot;) _,options(nostack));</span>
+<span id="L16">        #[cfg(target_arch = &quot;aarch64&quot;)]</span>
+<span id="L17">        asm!(&quot;svc #0&quot;,in(&quot;x8&quot;) n,inlateout(&quot;x0&quot;) a[0]=&gt;result,in(&quot;x1&quot;) a[1],</span>
+<span id="L18">            in(&quot;x2&quot;) a[2],in(&quot;x3&quot;) a[3],in(&quot;x4&quot;) a[4],in(&quot;x5&quot;) a[5],options(nostack));</span>
+<span id="L19">    }</span>
+<span id="L20">    result</span>
+<span id="L21">}</span>
+<span id="L22">// Numbers are listed as x86_64, AArch64. Fill unused registers with zero.</span>
+<span id="L23">macro_rules! sys {</span>
+<span id="L24">    ($x:literal,$arm:literal $(,$p:expr)* $(,)?) =&gt; {{</span>
+<span id="L25">        let args:&amp;[usize]=&amp;[$($p as usize),*];</span>
+<span id="L26">        let mut a=[0usize;6];</span>
+<span id="L27">        a[..args.len()].copy_from_slice(args);</span>
+<span id="L28">        $crate::standalone::linux::syscall(if cfg!(target_arch=&quot;x86_64&quot;){$x}else{$arm},a)</span>
+<span id="L29">    }};</span>
+<span id="L30">}</span>
+<span id="L31">pub(crate) use sys;</span>
+<span id="L32">pub static ENV: AtomicPtr&lt;*const u8&gt; = AtomicPtr::new(null_mut());</span>
+<span id="L33">static PAGE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(4096);</span>
+<span id="L34"></span>
+<span id="L35">#[cfg(target_arch = &quot;x86_64&quot;)]</span>
+<span id="L36">global_asm!(</span>
+<span id="L37">    r#&quot;</span>
+<span id="L38">.text</span>
+<span id="L39">.globl _start</span>
+<span id="L40">_start:</span>
+<span id="L41">    xor rbp, rbp</span>
+<span id="L42">    mov rdi, rsp</span>
+<span id="L43">    and rsp, -16</span>
+<span id="L44">    call eidos_start</span>
+<span id="L45">    ud2</span>
+<span id="L46">.globl eidos_exit_group</span>
+<span id="L47">eidos_exit_group:</span>
+<span id="L48">    mov eax, 231</span>
+<span id="L49">    syscall</span>
+<span id="L50">    ud2</span>
+<span id="L51">.globl eidos_clone</span>
+<span id="L52">eidos_clone:</span>
+<span id="L53">    mov r10, rdx</span>
+<span id="L54">    xor r8d, r8d</span>
+<span id="L55">    mov eax, 56</span>
+<span id="L56">    syscall</span>
+<span id="L57">    test rax, rax</span>
+<span id="L58">    jnz 1f</span>
+<span id="L59">    pop rax</span>
+<span id="L60">    pop rdi</span>
+<span id="L61">    call rax</span>
+<span id="L62">    xor edi, edi</span>
+<span id="L63">    mov eax, 60</span>
+<span id="L64">    syscall</span>
+<span id="L65">    ud2</span>
+<span id="L66">1:  ret</span>
+<span id="L67">&quot;#</span>
+<span id="L68">);</span>
+<span id="L69">#[cfg(target_arch = &quot;aarch64&quot;)]</span>
+<span id="L70">global_asm!(</span>
+<span id="L71">    r#&quot;</span>
+<span id="L72">.text</span>
+<span id="L73">.globl _start</span>
+<span id="L74">_start:</span>
+<span id="L75">    mov x0, sp</span>
+<span id="L76">    bl eidos_start</span>
+<span id="L77">    brk #0</span>
+<span id="L78">.globl eidos_exit_group</span>
+<span id="L79">eidos_exit_group:</span>
+<span id="L80">    mov x8,#94</span>
+<span id="L81">    svc #0</span>
+<span id="L82">    brk #0</span>
+<span id="L83">.globl eidos_clone</span>
+<span id="L84">eidos_clone:</span>
+<span id="L85">    mov x4, x2</span>
+<span id="L86">    mov x3, xzr</span>
+<span id="L87">    mov x8, #220</span>
+<span id="L88">    svc #0</span>
+<span id="L89">    cbnz x0, 1f</span>
+<span id="L90">    ldp x9, x0, [sp], #16</span>
+<span id="L91">    blr x9</span>
+<span id="L92">    mov x0, xzr</span>
+<span id="L93">    mov x8, #93</span>
+<span id="L94">    svc #0</span>
+<span id="L95">    brk #0</span>
+<span id="L96">1:  ret</span>
+<span id="L97">&quot;#</span>
+<span id="L98">);</span>
+<span id="L99">#[unsafe(no_mangle)]</span>
+<span id="L100">unsafe extern &quot;C&quot; fn eidos_start(stack: *const usize) -&gt; ! {</span>
+<span id="L101">    // Kernel layout: argc, argv..., NULL, envp..., NULL, auxiliary pairs.</span>
+<span id="L102">    unsafe {</span>
+<span id="L103">        let argc = *stack;</span>
+<span id="L104">        let argv = stack.add(1);</span>
+<span id="L105">        let mut aux = argv.add(argc + 1);</span>
+<span id="L106">        ENV.store(aux.cast_mut().cast(), Ordering::Release);</span>
+<span id="L107">        while *aux != 0 {</span>
+<span id="L108">            aux = aux.add(1)</span>
+<span id="L109">        }</span>
+<span id="L110">        aux = aux.add(1);</span>
+<span id="L111">        while *aux != 0 {</span>
+<span id="L112">            if *aux == 6 {</span>
+<span id="L113">                PAGE.store(*aux.add(1), Ordering::Relaxed);</span>
+<span id="L114">                break;</span>
+<span id="L115">            }</span>
+<span id="L116">            aux = aux.add(2);</span>
+<span id="L117">        }</span>
+<span id="L118">        exit(eidos_main(argc as i32, argv.cast()) as u32)</span>
+<span id="L119">    }</span>
+<span id="L120">}</span>
+<span id="L121">pub fn exit(code: u32) -&gt; ! {</span>
+<span id="L122">    unsafe extern &quot;C&quot; {</span>
+<span id="L123">        fn eidos_exit_group(code: u32) -&gt; !;</span>
+<span id="L124">    }</span>
+<span id="L125">    unsafe { eidos_exit_group(code) }</span>
+<span id="L126">}</span>
+<span id="L127">pub fn map(n: usize) -&gt; *mut u8 {</span>
+<span id="L128">    let p = unsafe { sys!(9, 222, 0, n, 3, 0x22, -1isize, 0) };</span>
+<span id="L129">    if p &lt; 0 { null_mut() } else { p as *mut u8 }</span>
+<span id="L130">}</span>
+<span id="L131">pub unsafe fn unmap(p: *mut u8, n: usize) {</span>
+<span id="L132">    if unsafe { sys!(11, 215, p, n) } != 0 {</span>
+<span id="L133">        exit(134)</span>
+<span id="L134">    }</span>
+<span id="L135">}</span>
+<span id="L136">pub fn seed() -&gt; Option&lt;u64&gt; {</span>
+<span id="L137">    let mut bytes = [0u8; 8];</span>
+<span id="L138">    let mut total = 0;</span>
+<span id="L139">    while total &lt; bytes.len() {</span>
+<span id="L140">        let n = unsafe { sys!(318, 278, bytes[total..].as_mut_ptr(), 8 - total, 0) };</span>
+<span id="L141">        if n == -4 {</span>
+<span id="L142">            continue;</span>
+<span id="L143">        }</span>
+<span id="L144">        if n &lt;= 0 {</span>
+<span id="L145">            return None;</span>
+<span id="L146">        }</span>
+<span id="L147">        total += n as usize;</span>
+<span id="L148">    }</span>
+<span id="L149">    Some(u64::from_ne_bytes(bytes))</span>
+<span id="L150">}</span>
+<span id="L151">pub mod clock {</span>
+<span id="L152">    use super::sys;</span>
+<span id="L153">    pub fn read(monotonic: bool) -&gt; Option&lt;u64&gt; {</span>
+<span id="L154">        let mut ts = [0i64; 2];</span>
+<span id="L155">        if unsafe { sys!(228, 113, monotonic, ts.as_mut_ptr()) } != 0</span>
+<span id="L156">            || !(0..1_000_000_000).contains(&amp;ts[1])</span>
+<span id="L157">        {</span>
+<span id="L158">            return None;</span>
+<span id="L159">        }</span>
+<span id="L160">        if monotonic {</span>
+<span id="L161">            u64::try_from(ts[0])</span>
+<span id="L162">                .ok()?</span>
+<span id="L163">                .checked_mul(1_000_000_000)?</span>
+<span id="L164">                .checked_add(ts[1] as u64)</span>
+<span id="L165">        } else {</span>
+<span id="L166">            Some(ts[0].checked_mul(1000)?.checked_add(ts[1] / 1_000_000)? as u64)</span>
+<span id="L167">        }</span>
+<span id="L168">    }</span>
+<span id="L169">}</span>
+<span id="L170">pub fn interval(ms: u32) -&gt; [i64; 2] {</span>
+<span id="L171">    [(ms / 1000) as i64, ((ms % 1000) * 1_000_000) as i64]</span>
+<span id="L172">}</span>
+<span id="L173">pub fn sleep(ms: u32) {</span>
+<span id="L174">    let mut t = interval(ms);</span>
+<span id="L175">    while unsafe { sys!(35, 101, t.as_mut_ptr(), t.as_mut_ptr()) } == -4 {}</span>
+<span id="L176">}</span>
+<span id="L177">pub fn stdio(index: u32) -&gt; usize {</span>
+<span id="L178">    index as usize</span>
+<span id="L179">}</span>
+<span id="L180">pub fn open(text: &amp;str, mode: u32) -&gt; Result&lt;usize, u32&gt; {</span>
+<span id="L181">    let n = text.len() + 1;</span>
+<span id="L182">    unsafe {</span>
+<span id="L183">        let path = eidos_host_alloc(n).cast::&lt;u8&gt;();</span>
+<span id="L184">        if path.is_null() {</span>
+<span id="L185">            return Err(5);</span>
+<span id="L186">        }</span>
+<span id="L187">        core::ptr::copy_nonoverlapping(text.as_ptr(), path, n - 1);</span>
+<span id="L188">        path.add(n - 1).write(0);</span>
+<span id="L189">        let flags = 0x80000 | [0, 0x241, 0xc1, 0x41][mode as usize];</span>
+<span id="L190">        let fd = loop {</span>
+<span id="L191">            let r = sys!(257, 56, -100isize, path, flags, 0o666);</span>
+<span id="L192">            if r != -4 {</span>
+<span id="L193">                break r;</span>
+<span id="L194">            }</span>
+<span id="L195">        };</span>
+<span id="L196">        eidos_host_free(path.cast());</span>
+<span id="L197">        if fd &gt;= 0 {</span>
+<span id="L198">            if mode == 3 {</span>
+<span id="L199">                loop {</span>
+<span id="L200">                    match sys!(73, 32, fd, 2) {</span>
+<span id="L201">                        0=&gt;break,</span>
+<span id="L202">                        -4=&gt;continue,</span>
+<span id="L203">                        _=&gt; { close(fd as usize);return Err(5); }</span>
+<span id="L204">                    }</span>
+<span id="L205">                }</span>
+<span id="L206">            }</span>
+<span id="L207">            Ok(fd as usize)</span>
+<span id="L208">        } else {</span>
+<span id="L209">            Err(match -fd {</span>
+<span id="L210">                2 =&gt; 2,</span>
+<span id="L211">                17 =&gt; 3,</span>
+<span id="L212">                1 | 13 =&gt; 4,</span>
+<span id="L213">                22 | 36 =&gt; 1,</span>
+<span id="L214">                _ =&gt; 5,</span>
+<span id="L215">            })</span>
+<span id="L216">        }</span>
+<span id="L217">    }</span>
+<span id="L218">}</span>
+<span id="L219">pub fn close(fd: usize) -&gt; bool {</span>
+<span id="L220">    unsafe { sys!(3, 57, fd) == 0 }</span>
+<span id="L221">}</span>
+<span id="L222">pub unsafe fn read(fd: usize, dst: *mut u8, n: usize) -&gt; isize {</span>
+<span id="L223">    loop {</span>
+<span id="L224">        let r = unsafe { sys!(0, 63, fd, dst, n) };</span>
+<span id="L225">        if r != -4 {</span>
+<span id="L226">            return r;</span>
+<span id="L227">        }</span>
+<span id="L228">    }</span>
+<span id="L229">}</span>
+<span id="L230">pub fn write(fd: usize, bytes: &amp;[u8]) -&gt; isize {</span>
+<span id="L231">    loop {</span>
+<span id="L232">        let r = unsafe { sys!(1, 64, fd, bytes.as_ptr(), bytes.len()) };</span>
+<span id="L233">        if r != -4 {</span>
+<span id="L234">            return r;</span>
+<span id="L235">        }</span>
+<span id="L236">    }</span>
+<span id="L237">}</span>
+<span id="L238">pub fn wait(p: *const u32, old: u32, ms: Option&lt;u32&gt;) {</span>
+<span id="L239">    let t = interval(ms.unwrap_or(0));</span>
+<span id="L240">    let timeout = if ms.is_some() {</span>
+<span id="L241">        t.as_ptr()</span>
+<span id="L242">    } else {</span>
+<span id="L243">        core::ptr::null()</span>
+<span id="L244">    };</span>
+<span id="L245">    unsafe {</span>
+<span id="L246">        sys!(202, 98, p, 128, old, timeout);</span>
+<span id="L247">    }</span>
+<span id="L248">}</span>
+<span id="L249">pub fn wake(p: *const u32, all: bool) {</span>
+<span id="L250">    unsafe {</span>
+<span id="L251">        sys!(202, 98, p, 129, if all { i32::MAX } else { 1 });</span>
+<span id="L252">    }</span>
+<span id="L253">}</span>
+<span id="L254">#[unsafe(no_mangle)]</span>
+<span id="L255">pub extern &quot;C&quot; fn eidos_cpu_count() -&gt; u32 {</span>
+<span id="L256">    let mut mask = [0u8; 1024];</span>
+<span id="L257">    if unsafe { sys!(204, 123, 0, mask.len(), mask.as_mut_ptr()) } &lt; 0 {</span>
+<span id="L258">        return 1;</span>
+<span id="L259">    }</span>
+<span id="L260">    mask.iter().map(|v| v.count_ones()).sum()</span>
+<span id="L261">}</span>
+<span id="L262"></span>
+<span id="L263">const STACK: usize = 8 * 1024 * 1024;</span>
+<span id="L264">unsafe extern &quot;C&quot; {</span>
+<span id="L265">    fn eidos_clone(flags: usize, stack: *mut usize, tid: *mut u32) -&gt; isize;</span>
+<span id="L266">}</span>
+<span id="L267">#[unsafe(no_mangle)]</span>
+<span id="L268">pub unsafe extern &quot;C&quot; fn eidos_launch(worker: usize, ctx: usize) -&gt; *mut u8 {</span>
+<span id="L269">    let page = PAGE.load(Ordering::Relaxed);</span>
+<span id="L270">    let bytes = STACK + 2 * page;</span>
+<span id="L271">    let base = map(bytes);</span>
+<span id="L272">    if base.is_null() {</span>
+<span id="L273">        return base;</span>
+<span id="L274">    }</span>
+<span id="L275">    // The first page contains the join word, the next is inaccessible.</span>
+<span id="L276">    // CLONE_PARENT_SETTID publishes it before returning to the parent.</span>
+<span id="L277">    // CLONE_CHILD_CLEARTID clears it and wakes a shared futex on thread exit.</span>
+<span id="L278">    unsafe {</span>
+<span id="L279">        let sp = base.add(bytes - 16).cast::&lt;usize&gt;();</span>
+<span id="L280">        sp.write(worker);</span>
+<span id="L281">        sp.add(1).write(ctx);</span>
+<span id="L282">        if sys!(10, 226, base.add(page), page, 0) != 0 || eidos_clone(0x350f00, sp, base.cast()) &lt; 0</span>
+<span id="L283">        {</span>
+<span id="L284">            unmap(base, bytes);</span>
+<span id="L285">            return null_mut();</span>
+<span id="L286">        }</span>
+<span id="L287">    }</span>
+<span id="L288">    base</span>
+<span id="L289">}</span>
+<span id="L290">#[unsafe(no_mangle)]</span>
+<span id="L291">pub unsafe extern &quot;C&quot; fn eidos_join(base: *mut u8) {</span>
+<span id="L292">    unsafe {</span>
+<span id="L293">        let tid = &amp;*base.cast::&lt;AtomicU32&gt;();</span>
+<span id="L294">        loop {</span>
+<span id="L295">            let n = tid.load(Ordering::Acquire);</span>
+<span id="L296">            if n == 0 {</span>
+<span id="L297">                break;</span>
+<span id="L298">            }</span>
+<span id="L299">            if !matches!(sys!(202, 98, tid.as_ptr(), 0, n, 0), 0 | -4 | -11) {</span>
+<span id="L300">                exit(134)</span>
+<span id="L301">            }</span>
+<span id="L302">        }</span>
+<span id="L303">        unmap(base, STACK + 2 * PAGE.load(Ordering::Relaxed));</span>
+<span id="L304">    }</span>
+<span id="L305">}</span>
+<span id="L306"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

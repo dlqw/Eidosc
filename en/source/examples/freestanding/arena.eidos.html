@@ -1,0 +1,163 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>examples/freestanding/arena.eidos · Eidos</title><meta name="description" content="Eidos · examples/freestanding/arena.eidos">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/en/source/examples/freestanding/arena.eidos.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/source/examples/freestanding/arena.eidos.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/source/examples/freestanding/arena.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/examples/freestanding/arena.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>examples/freestanding/arena.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Single-threaded host. Startup must zero .bss before the first allocation.</span>
+<span id="L2">Arena :: module {</span>
+<span id="L3">    @storage(65536, 16)</span>
+<span id="L4">    data :: () -&gt;{IO} usize;</span>
+<span id="L5">    // Only the first unit of each live block has a nonzero span.</span>
+<span id="L6">    @storage(8192, 2)</span>
+<span id="L7">    spans :: () -&gt;{IO} usize;</span>
+<span id="L8">    table :: () -&gt;{IO} Option(Memory.Address) {</span>
+<span id="L9">        () =&gt; unsafe { Memory.region(spans(), 8192) },</span>
+<span id="L10">    }</span>
+<span id="L11">    units :: usize -&gt; usize {</span>
+<span id="L12">        (n) if (n &gt; 0 &amp;&amp; n &lt;= 65536) =&gt; (n + 15) / 16,</span>
+<span id="L13">        (_) =&gt; 0,</span>
+<span id="L14">    }</span>
+<span id="L15">    span :: Memory.Address -&gt; usize -&gt;{IO} usize {</span>
+<span id="L16">        (t, index) =&gt; Int.wrapCast(Memory.read16(t, index * 2) orelse 0),</span>
+<span id="L17">    }</span>
+<span id="L18">    mark :: Memory.Address -&gt; usize -&gt; usize -&gt;{IO} bool {</span>
+<span id="L19">        (t, index, count) =&gt; Memory.write16(t, index * 2, Int.wrapCast(count)),</span>
+<span id="L20">    }</span>
+<span id="L21">    @tailrec</span>
+<span id="L22">    find :: Memory.Address -&gt; usize -&gt; usize -&gt; usize -&gt;{IO} Option(usize) {</span>
+<span id="L23">        (_, need, start, _) if (start + need &gt; 4096) =&gt; None,</span>
+<span id="L24">        (t, need, start, cursor) if (cursor == start + need) =&gt; match {</span>
+<span id="L25">            (true) =&gt; Some(start),</span>
+<span id="L26">            (false) =&gt; None,</span>
+<span id="L27">        }(mark(t, start, need)),</span>
+<span id="L28">        (t, need, start, cursor) =&gt; match {</span>
+<span id="L29">            (0) =&gt; find(t, need, start, cursor + 1),</span>
+<span id="L30">            (used) =&gt; find(t, need, cursor + used, cursor + used),</span>
+<span id="L31">        }(span(t, cursor)),</span>
+<span id="L32">    }</span>
+<span id="L33">    allocate :: usize -&gt;{IO} Option(usize) {</span>
+<span id="L34">        (0) =&gt; None,</span>
+<span id="L35">        (count) =&gt; {</span>
+<span id="L36">            t := table()?;</span>
+<span id="L37">            index := find(t, count, 0, 0)?;</span>
+<span id="L38">            Some(unsafe { data() } + index * 16)</span>
+<span id="L39">        },</span>
+<span id="L40">    }</span>
+<span id="L41">    indexOf :: usize -&gt;{IO} Option(usize) {</span>
+<span id="L42">        (p) =&gt; {</span>
+<span id="L43">            base := unsafe { data() };</span>
+<span id="L44">            match {</span>
+<span id="L45">                (true) =&gt; Some((p - base) / 16),</span>
+<span id="L46">                (false) =&gt; None,</span>
+<span id="L47">            }(p &gt;= base &amp;&amp; p - base &lt; 65536 &amp;&amp; Int.bitAnd(p, 15) == 0)</span>
+<span id="L48">        },</span>
+<span id="L49">    }</span>
+<span id="L50">    @tailrec</span>
+<span id="L51">    available :: Memory.Address -&gt; usize -&gt; usize -&gt;{IO} bool {</span>
+<span id="L52">        (_, _, end) if (end &gt; 4096) =&gt; false,</span>
+<span id="L53">        (_, cursor, end) if (cursor &gt;= end) =&gt; true,</span>
+<span id="L54">        (t, cursor, end) =&gt; match {</span>
+<span id="L55">            (0) =&gt; available(t, cursor + 1, end),</span>
+<span id="L56">            (_) =&gt; false,</span>
+<span id="L57">        }(span(t, cursor)),</span>
+<span id="L58">    }</span>
+<span id="L59">    @tailrec</span>
+<span id="L60">    copy :: Memory.Address -&gt; Memory.Address -&gt; usize -&gt;{IO} bool {</span>
+<span id="L61">        (_, _, 0) =&gt; true,</span>
+<span id="L62">        (src, dst, left) =&gt; {</span>
+<span id="L63">            i := left - 1;</span>
+<span id="L64">            match {</span>
+<span id="L65">                (Some(byte)) =&gt; match {</span>
+<span id="L66">                    (true) =&gt; copy(src, dst, i),</span>
+<span id="L67">                    (false) =&gt; false,</span>
+<span id="L68">                }(Memory.write8(dst, i, byte)),</span>
+<span id="L69">                (None) =&gt; false,</span>
+<span id="L70">            }(Memory.read8(src, i))</span>
+<span id="L71">        },</span>
+<span id="L72">    }</span>
+<span id="L73">    resize :: usize -&gt; usize -&gt;{IO} Option(usize) {</span>
+<span id="L74">        (_, 0) =&gt; None,</span>
+<span id="L75">        (0, count) =&gt; allocate(count),</span>
+<span id="L76">        (p, count) =&gt; {</span>
+<span id="L77">            t := table()?;</span>
+<span id="L78">            start := indexOf(p)?;</span>
+<span id="L79">            old := span(t, start);</span>
+<span id="L80">            match {</span>
+<span id="L81">                (0, _) =&gt; None,</span>
+<span id="L82">                (_, true) =&gt; {</span>
+<span id="L83">                    _ := mark(t, start, count);</span>
+<span id="L84">                    Some(p)</span>
+<span id="L85">                },</span>
+<span id="L86">                (_, false) =&gt; {</span>
+<span id="L87">                    // The old block remains live until the copy succeeds.</span>
+<span id="L88">                    next := find(t, count, 0, 0)?;</span>
+<span id="L89">                    q := unsafe { data() } + next * 16;</span>
+<span id="L90">                    src := unsafe { Memory.region(p, old * 16) };</span>
+<span id="L91">                    dst := unsafe { Memory.region(q, count * 16) };</span>
+<span id="L92">                    moved := match {</span>
+<span id="L93">                        (Some(a), Some(b)) =&gt; copy(a, b, old * 16),</span>
+<span id="L94">                        (_, _) =&gt; false,</span>
+<span id="L95">                    }(src, dst);</span>
+<span id="L96">                    match {</span>
+<span id="L97">                        (true) =&gt; {</span>
+<span id="L98">                            _ := mark(t, start, 0);</span>
+<span id="L99">                            Some(q)</span>
+<span id="L100">                        },</span>
+<span id="L101">                        (false) =&gt; {</span>
+<span id="L102">                            _ := mark(t, next, 0);</span>
+<span id="L103">                            None</span>
+<span id="L104">                        },</span>
+<span id="L105">                    }(moved)</span>
+<span id="L106">                },</span>
+<span id="L107">            }(old, available(t, start + old, start + count))</span>
+<span id="L108">        },</span>
+<span id="L109">    }</span>
+<span id="L110">    @host(alloc)</span>
+<span id="L111">    @noalloc</span>
+<span id="L112">    reserve :: usize -&gt;{IO} usize {</span>
+<span id="L113">        (bytes) =&gt; allocate(units(bytes)) orelse 0,</span>
+<span id="L114">    }</span>
+<span id="L115">    @host(realloc)</span>
+<span id="L116">    @noalloc</span>
+<span id="L117">    change :: usize -&gt; usize -&gt;{IO} usize {</span>
+<span id="L118">        (p, bytes) =&gt; resize(p, units(bytes)) orelse 0,</span>
+<span id="L119">    }</span>
+<span id="L120">    @host(free)</span>
+<span id="L121">    @noalloc</span>
+<span id="L122">    release :: usize -&gt;{IO} () {</span>
+<span id="L123">        (p) =&gt; match {</span>
+<span id="L124">            (Some(t), Some(i)) =&gt; {</span>
+<span id="L125">                _ := mark(t, i, 0);</span>
+<span id="L126">                ()</span>
+<span id="L127">            },</span>
+<span id="L128">            (_, _) =&gt; (),</span>
+<span id="L129">        }(table(), indexOf(p)),</span>
+<span id="L130">    }</span>
+<span id="L131">    @host(abort)</span>
+<span id="L132">    @noalloc</span>
+<span id="L133">    abort :: () -&gt;{IO} () {</span>
+<span id="L134">        () =&gt; (),</span>
+<span id="L135">    }</span>
+<span id="L136">}</span>
+<span id="L137"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

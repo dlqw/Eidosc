@@ -1,0 +1,149 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/collections.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/collections.eidos">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/source/stdlib/collections.eidos.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/source/stdlib/collections.eidos.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/source/stdlib/collections.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/stdlib/collections.eidos.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/collections.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// A name can be imported independently of its protocol. Keep the data</span>
+<span id="L2">// argument last so partial application and chaining share the same API.</span>
+<span id="L3">Collections :: module {</span>
+<span id="L4">    pub Sized :: protocol(t: Type) {</span>
+<span id="L5">        size: t -&gt; usize;</span>
+<span id="L6">    }</span>
+<span id="L7">    impl Sized(Array(a)) {</span>
+<span id="L8">        size :: (xs) =&gt; Array.size(xs);</span>
+<span id="L9">    }</span>
+<span id="L10">    impl Sized(List(a)) {</span>
+<span id="L11">        size :: (xs) =&gt; List.size(xs);</span>
+<span id="L12">    }</span>
+<span id="L13">    impl Sized(Queue.Queue(a)) {</span>
+<span id="L14">        size :: (q) =&gt; Queue.size(q);</span>
+<span id="L15">    }</span>
+<span id="L16">    impl Sized(Dict.Map(k, v)) {</span>
+<span id="L17">        size :: (d) =&gt; Dict.size(d);</span>
+<span id="L18">    }</span>
+<span id="L19">    impl Sized(Set.Set(a)) {</span>
+<span id="L20">        size :: (xs) =&gt; Set.size(xs);</span>
+<span id="L21">    }</span>
+<span id="L22">    impl Sized(HashMap.Map(k, v)) {</span>
+<span id="L23">        size :: (d) =&gt; HashMap.size(d);</span>
+<span id="L24">    }</span>
+<span id="L25">    impl Sized(HashSet.Set(a)) {</span>
+<span id="L26">        size :: (xs) =&gt; HashSet.size(xs);</span>
+<span id="L27">    }</span>
+<span id="L28">    impl Sized(Graph(a)) {</span>
+<span id="L29">        size :: (g) =&gt; Graph.size(g);</span>
+<span id="L30">    }</span>
+<span id="L31">    pub isEmpty :: t -&gt; bool where Sized(t) { (xs) =&gt; size(xs) == 0 }</span>
+<span id="L32">    pub Reversible :: protocol(t: Type) {</span>
+<span id="L33">        reverse: t -&gt; t;</span>
+<span id="L34">    }</span>
+<span id="L35">    impl Reversible(Array(a)) {</span>
+<span id="L36">        reverse :: (xs) =&gt; Array.reverse(xs);</span>
+<span id="L37">    }</span>
+<span id="L38">    impl Reversible(List(a)) {</span>
+<span id="L39">        reverse :: (xs) =&gt; List.reverse(xs);</span>
+<span id="L40">    }</span>
+<span id="L41">    pub Appendable :: protocol(f: Type -&gt; Type) {</span>
+<span id="L42">        append: a -&gt; f(a) -&gt; f(a);</span>
+<span id="L43">    }</span>
+<span id="L44">    impl Appendable(Array) {</span>
+<span id="L45">        append :: (x, xs) =&gt; Array.append(xs, x);</span>
+<span id="L46">    }</span>
+<span id="L47">    impl Appendable(List) {</span>
+<span id="L48">        append :: (x, xs) =&gt; List.append(xs, x);</span>
+<span id="L49">    }</span>
+<span id="L50">    impl Appendable(Queue.Queue) {</span>
+<span id="L51">        append :: (x, q) =&gt; Queue.enqueue(q, x);</span>
+<span id="L52">    }</span>
+<span id="L53">    pub Foldable :: protocol(f: Type -&gt; Type) {</span>
+<span id="L54">        foldLeft: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; f(a) -&gt;{e} s;</span>
+<span id="L55">    }</span>
+<span id="L56">    impl Foldable(Array) {</span>
+<span id="L57">        foldLeft :: (f, z, xs) =&gt; Array.foldLeft(f, z, xs);</span>
+<span id="L58">    }</span>
+<span id="L59">    impl Foldable(List) {</span>
+<span id="L60">        foldLeft :: (f, z, xs) =&gt; List.foldLeft(f, z, xs);</span>
+<span id="L61">    }</span>
+<span id="L62">    impl Foldable(Queue.Queue) {</span>
+<span id="L63">        foldLeft :: (f, z, xs) =&gt; Queue.foldLeft(f, z, xs);</span>
+<span id="L64">    }</span>
+<span id="L65">    impl Foldable(Set.Set) {</span>
+<span id="L66">        foldLeft :: (f, z, xs) =&gt; Set.foldLeft(f, z, xs);</span>
+<span id="L67">    }</span>
+<span id="L68">    impl Foldable(HashSet.Set) {</span>
+<span id="L69">        foldLeft :: (f, z, xs) =&gt; HashSet.foldLeft(f, z, xs);</span>
+<span id="L70">    }</span>
+<span id="L71">    pub Indexable :: protocol(f: Type -&gt; Type) {</span>
+<span id="L72">        at: usize -&gt; f(a) -&gt; Option(a);</span>
+<span id="L73">    }</span>
+<span id="L74">    impl Indexable(Array) {</span>
+<span id="L75">        at :: (i, xs) =&gt; Array.get(xs, i);</span>
+<span id="L76">    }</span>
+<span id="L77">    impl Indexable(List) {</span>
+<span id="L78">        at :: (i, xs) =&gt; List.get(xs, i);</span>
+<span id="L79">    }</span>
+<span id="L80">    impl Indexable(Dict.Map(usize)) {</span>
+<span id="L81">        at :: (i, xs) =&gt; Dict.get(xs, i);</span>
+<span id="L82">    }</span>
+<span id="L83">    impl Indexable(HashMap.Map(usize)) {</span>
+<span id="L84">        at :: (i, xs) =&gt; HashMap.get(xs, i);</span>
+<span id="L85">    }</span>
+<span id="L86">    pub Contains :: protocol(t: Type) {</span>
+<span id="L87">        member: t -&gt; bool;</span>
+<span id="L88">    }</span>
+<span id="L89">    impl Contains((a, Array(a))) where Equatable(a) {</span>
+<span id="L90">        member :: match {</span>
+<span id="L91">            ((key, xs)) =&gt; Array.any(x =&gt; x == key, xs),</span>
+<span id="L92">        }</span>
+<span id="L93">    }</span>
+<span id="L94">    impl Contains((a, List(a))) where Equatable(a) {</span>
+<span id="L95">        member :: match {</span>
+<span id="L96">            ((key, xs)) =&gt; List.any(x =&gt; x == key, xs),</span>
+<span id="L97">        }</span>
+<span id="L98">    }</span>
+<span id="L99">    impl Contains((a, Set.Set(a))) where Ordered(a) {</span>
+<span id="L100">        member :: match {</span>
+<span id="L101">            ((key, xs)) =&gt; Set.contains(xs, key),</span>
+<span id="L102">        }</span>
+<span id="L103">    }</span>
+<span id="L104">    impl Contains((k, Dict.Map(k, v))) where Ordered(k) {</span>
+<span id="L105">        member :: match {</span>
+<span id="L106">            ((key, xs)) =&gt; Dict.contains(xs, key),</span>
+<span id="L107">        }</span>
+<span id="L108">    }</span>
+<span id="L109">    impl Contains((a, HashSet.Set(a))) where Equatable(a) {</span>
+<span id="L110">        member :: match {</span>
+<span id="L111">            ((key, xs)) =&gt; HashSet.contains(xs, key),</span>
+<span id="L112">        }</span>
+<span id="L113">    }</span>
+<span id="L114">    impl Contains((k, HashMap.Map(k, v))) where Equatable(k) {</span>
+<span id="L115">        member :: match {</span>
+<span id="L116">            ((key, xs)) =&gt; HashMap.contains(xs, key),</span>
+<span id="L117">        }</span>
+<span id="L118">    }</span>
+<span id="L119">    pub contains :: k -&gt; t -&gt; bool where Contains((k, t)) {</span>
+<span id="L120">        (key, xs) =&gt; member((key, xs)),</span>
+<span id="L121">    }</span>
+<span id="L122">}</span>
+<span id="L123"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

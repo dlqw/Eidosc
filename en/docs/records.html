@@ -1,0 +1,166 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binary codecs and validation · Eidos</title><meta name="description" content="Eidos documentation · Binary codecs and validation">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/en/docs/records.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/docs/records.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/docs/records.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/records.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" aria-current="page">Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Binary codecs and validation</div><h1 id="save-and-validate-records">Save and validate records</h1>
+<p>An order can be well formed and still have an invalid quantity. Keep the data format and the business rules on the same declaration, then choose when to apply each operation.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Binary</b>, <b class="type">Json</b>, <b class="type">Validate</b>, <b class="type">Updates</b>)
+<b class="type">Line</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Line</b>(<b class="key">@nonEmpty</b> <b class="key">@maxLength</b>(<b class="value">12</b>) sku: <b class="type">Text</b>, <b class="key">@min</b>(<b class="value">1</b>) quantity: <b class="type">u16</b>)
+}
+
+<b class="key">@derive</b>(<b class="type">Binary</b>, <b class="type">Json</b>, <b class="type">Validate</b>)
+<b class="type">Order</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Order</b>(<b class="key">@nonEmpty</b> lines: <b class="type">Array</b>(<b class="type">Line</b>))
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    item <b class="op">:=</b> <b class="type">Line</b>(<b class="value">&quot;A&quot;</b>, <b class="value">2</b>);
+    order <b class="op">:=</b> <b class="type">Order</b>([item, <b class="type">Line</b>.withQuantity(item, <b class="value">0</b>)]);
+    bytes <b class="op">:=</b> <b class="type">Binary</b>.encode(order);
+    saved: <b class="type">Result</b>(<b class="type">Binary</b>.<b class="type">Error</b>, <b class="type">Order</b>) = <b class="type">Binary</b>.decode(bytes);
+    problem <b class="op">:=</b> <b class="fn">map</b>(<b class="type">Validation</b>.path, <b class="type">Result</b>.error(validate(order)));
+    (bytes, saved, problem, serialize(item))
+}
+</code></pre></div><p>The bytes are <code>[2, 1, 65, 2, 0, 1, 65, 0, 0]</code>. The first byte counts the two lines. Each line contains a byte count, the UTF-8 bytes of its SKU and a two-byte quantity. <code>Binary.decode</code> reconstructs both lines, including the zero quantity. The result annotation chooses the type to read.</p>
+<p><code>validate(order)</code> reports the first broken rule. <code>problem</code> is <code>Some(&quot;lines[1].quantity&quot;)</code>. <code>Line.withQuantity</code> leaves the original item unchanged, so <code>serialize(item)</code> still returns <code>{&quot;Line&quot;:{&quot;sku&quot;:&quot;A&quot;,&quot;quantity&quot;:2}}</code> as JSON text.</p>
+<h2 id="choose-a-rule">Choose a rule</h2>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">positive</b> <b class="op">::</b> <b class="type">u64</b> <b class="op">-&gt;</b> bool { (x) <b class="op">=&gt;</b> x &gt; <b class="value">0</b> }
+
+<b class="key">@derive</b>(<b class="type">Validate</b>)
+<b class="type">User</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">User</b>(<b class="key">@validate</b>(<b class="fn">positive</b>) id: <b class="type">u64</b>, <b class="key">@minLength</b>(<b class="value">2</b>) name: <b class="type">Text</b>, <b class="key">@min</b>(<b class="value">1</b>) <b class="key">@max</b>(<b class="value">120</b>) age: <b class="type">u8</b>)
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    (validate(<b class="type">User</b>(<b class="value">1</b>, <b class="value">&quot;林😀&quot;</b>, <b class="value">18</b>)), validate(<b class="type">User</b>(<b class="value">0</b>, <b class="value">&quot;Li&quot;</b>, <b class="value">18</b>)))
+}
+</code></pre></div><p>The first call returns <code>Ok(())</code>. The second returns <code>Validation.Rejected</code> at <code>id</code>. A custom predicate takes the field value and returns a boolean without effects.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Field attribute</th>
+<th>What passes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@min(k)</code> and <code>@max(k)</code></td>
+<td>A value that meets the inclusive lower and upper bounds. The type must support ordering.</td>
+</tr>
+<tr>
+<td><code>@nonEmpty</code></td>
+<td>A length greater than zero.</td>
+</tr>
+<tr>
+<td><code>@minLength(n)</code> and <code>@maxLength(n)</code></td>
+<td>A length within the inclusive bounds. Text uses Unicode scalar values. Other fields use <code>Collections.size</code>.</td>
+</tr>
+<tr>
+<td><code>@validate(predicate)</code></td>
+<td>A value for which <code>predicate(value)</code> returns <code>true</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The derived implementation checks fields in declaration order, applies each field's rules and visits its nested values. Construction, updates and decoding stay independent of validation. Call <code>validate</code> at the boundary where you need the guarantee.</p>
+<p><code>Validation.At(segments, reason)</code> carries a structured path. <code>Validation.path</code> renders field names and zero-based positions. Unnamed fields use <code>field0</code>, <code>field1</code> and so on. Map entries have an index followed by <code>key</code> or <code>value</code>. The index follows traversal order and can change in a hash map. <code>None</code> succeeds. <code>Some</code>, <code>Ok</code> and <code>Err</code> validate their payloads. A user-defined nested type needs its own <code>Validate</code> instance.</p>
+<h2 id="read-a-complete-message">Read a complete message</h2>
+<p><code>@derive(Binary)</code> generates an implementation of <code>BinaryCodec</code>. <code>@derive(BinaryCodec)</code> is another spelling. <code>Binary.encode(value)</code> writes one value. <code>Binary.decode(bytes)</code> requires exactly one value and rejects trailing bytes. For input with tighter bounds, use <code>Binary.decodeWithLimits(depth, items, bytes)</code>. The defaults are 256 levels and 16,777,216 collection entries in total. The item count includes byte arrays. It does not bound the byte length of a text field or the size of the input buffer. Limit the input itself when those sizes matter.</p>
+<p>An error has the form <code>Binary.At(offset, reason)</code>. The offset counts bytes starting at zero. Reasons distinguish incomplete data, invalid integers, unknown tags, invalid UTF-8, invalid values, trailing data and the two limits. Match the reason to decide whether more bytes could help.</p>
+<h2 id="read-fields-in-sequence">Read fields in sequence</h2>
+<p>Use the input returned by each successful read for the next field. <code>readBinary</code> follows the same convention for any <code>BinaryCodec</code> type. <code>writeBinary(out, value)</code> appends to an existing byte array.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">readPair</b> <b class="op">::</b> <b class="type">Array</b>(<b class="type">u8</b>) <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">Binary</b>.<b class="type">Error</b>, (<b class="type">Text</b>, <b class="type">u16</b>)) {
+    (bytes) <b class="op">=&gt;</b> {
+        (next, name) <b class="op">:=</b> <b class="type">Binary</b>.readText(<b class="type">Binary</b>.start(bytes))?;
+        (end, <b class="fn">n</b>) <b class="op">:=</b> <b class="type">Binary</b>.readFixed(next)?;
+        <b class="key">match</b> (<b class="type">Binary</b>.done(end)) {
+            (true) <b class="op">=&gt;</b> <b class="type">Ok</b>((name, <b class="fn">n</b>)),
+            (false) <b class="op">=&gt;</b> <b class="type">Err</b>(<b class="type">Binary</b>.<b class="type">At</b>(<b class="type">Binary</b>.offset(end), <b class="type">Binary</b>.<b class="type">TrailingData</b>)),
+        }
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    <b class="fn">n</b>: <b class="type">u16</b> = <b class="value">513</b>;
+    bytes <b class="op">:=</b> <b class="type">Binary</b>.encode((<b class="value">&quot;A&quot;</b>, <b class="fn">n</b>));
+    (<b class="fn">readPair</b>(bytes), <b class="fn">readPair</b>([<b class="value">1</b>, <b class="value">65</b>, <b class="value">1</b>]))
+}
+</code></pre></div><p>The first call reads <code>(&quot;A&quot;, 513)</code>. The second returns <code>Err(At(2, Truncated))</code> because the integer starts at byte 2 and only one byte remains.</p>
+<h2 id="choose-a-compatible-format">Choose a compatible format</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Encoding</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A union</td>
+<td>One constructor needs no tag. Multiple constructors use a zero-based tag in declaration order. Fields follow in declaration order.</td>
+</tr>
+<tr>
+<td><code>usize</code>, tags and lengths</td>
+<td>Six payload bits per byte, least significant group first. Bit 6 indicates another group. Bit 7 stays zero. Redundant leading groups and overflow are invalid.</td>
+</tr>
+<tr>
+<td>Fixed-width integers and <code>isize</code></td>
+<td>Little-endian bytes, rounded up to the next whole byte. Unused high bits must be zero.</td>
+</tr>
+<tr>
+<td><code>f32</code> and <code>f64</code></td>
+<td>The exact 32 or 64 bits in little-endian order, including signed zero and NaN payloads.</td>
+</tr>
+<tr>
+<td><code>bool</code>, <code>Option</code> and <code>Result</code></td>
+<td>Byte 0 denotes <code>false</code>, <code>None</code> or <code>Err</code>. Byte 1 denotes <code>true</code>, <code>Some</code> or <code>Ok</code>. Any payload follows the byte.</td>
+</tr>
+<tr>
+<td><code>Text</code></td>
+<td>UTF-8 byte count followed by the bytes.</td>
+</tr>
+<tr>
+<td>Arrays, lists and queues</td>
+<td>Item count followed by elements in iteration order. Byte arrays use a bulk copy.</td>
+</tr>
+<tr>
+<td><code>Dict</code> and <code>Set</code></td>
+<td>Entry count followed by strictly increasing keys. Each dictionary key precedes its value. Duplicate and unordered keys are invalid.</td>
+</tr>
+<tr>
+<td>Unit and tuples of two to four fields</td>
+<td>Unit takes no bytes. Tuple fields follow one another in order.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For lists of fixed-width integers that occupy whole bytes, the decoder checks the length and builds the list directly. For example, reading a <code>List(u16)</code> avoids an intermediate array. If the third element is incomplete, the error still points to its first byte. The decoder reads variable-length values such as <code>usize</code> and integers with padding bits such as <code>u13</code> in order.</p>
+<p>The byte stream contains no field names or schema version. JSON attributes such as <code>@jsonSkip</code> only affect JSON. If files outlive the program version that writes them, store a format version and keep a reader for each supported layout. Reordering fields or constructors can change the meaning of old data without causing a decoding error. Convert hash containers to an agreed ordered representation before encoding them.</p>
+<p>See the <a href="api.html">API reference</a> for signatures and <a href="macros.html">macro guide</a> for JSON names, aliases and defaults.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#choose-a-rule">Choose a rule</a><a href="#read-a-complete-message">Read a complete message</a><a href="#read-fields-in-sequence">Read fields in sequence</a><a href="#choose-a-compatible-format">Choose a compatible format</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

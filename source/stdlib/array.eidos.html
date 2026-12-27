@@ -25,337 +25,890 @@
 <span id="L2">    pub isEmpty :: Array(a) -&gt; bool {</span>
 <span id="L3">        (xs) =&gt; Array.size(xs) == 0,</span>
 <span id="L4">    }</span>
-<span id="L5"></span>
-<span id="L6">    pub reverse :: Array(a) -&gt; Array(a) {</span>
-<span id="L7">        (xs) =&gt; foldRight(fn(x, out) { Array.append(out, x) }, [], xs),</span>
-<span id="L8">    }</span>
-<span id="L9"></span>
-<span id="L10">    pub lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a) {</span>
-<span id="L11">        (key, xs) =&gt; partitionPoint(x =&gt; x &lt; key || (key != key &amp;&amp; x == x), xs),</span>
-<span id="L12">    }</span>
-<span id="L13"></span>
+<span id="L5">    pub concat :: Array(a) -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L6">        (left, right) =&gt; fold(Array.append, left, right),</span>
+<span id="L7">    }</span>
+<span id="L8">    pub reverse :: Array(a) -&gt; Array(a) {</span>
+<span id="L9">        (xs) =&gt; foldRight(fn(x, out) { Array.append(out, x) }, [], xs),</span>
+<span id="L10">    }</span>
+<span id="L11">    pub lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a) {</span>
+<span id="L12">        (key, xs) =&gt; partitionPoint(x =&gt; x &lt; key || (key != key &amp;&amp; x == x), xs),</span>
+<span id="L13">    }</span>
 <span id="L14">    pub upperBound :: a -&gt; Array(a) -&gt; usize where Ordered(a) {</span>
 <span id="L15">        (key, xs) =&gt; partitionPoint(x =&gt; x &lt;= key || key != key, xs),</span>
 <span id="L16">    }</span>
-<span id="L17"></span>
-<span id="L18">    pub binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a) {</span>
-<span id="L19">        (key, xs) =&gt; {</span>
-<span id="L20">            i := lowerBound(key, xs);</span>
-<span id="L21">            match {</span>
-<span id="L22">                (Some(x)) if (x == key) =&gt; Some(i),</span>
-<span id="L23">                (_) =&gt; None,</span>
-<span id="L24">            }(Array.get(xs, i))</span>
-<span id="L25">        },</span>
-<span id="L26">    }</span>
-<span id="L27"></span>
-<span id="L28">    pub distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a) {</span>
-<span id="L29">        (xs) =&gt; {</span>
-<span id="L30">            (_, values) := tryFold(match {</span>
-<span id="L31">                ((seen, out), x) if (HashSet.contains(seen, x)) =&gt; Ok((seen, out)),</span>
-<span id="L32">                ((seen, out), x) =&gt; {</span>
-<span id="L33">                    next := HashSet.tryInsert(seen, x)?;</span>
-<span id="L34">                    Ok((next, Array.append(out, x)))</span>
-<span id="L35">                },</span>
-<span id="L36">            }, (HashSet.empty(), []), xs)?;</span>
-<span id="L37">            Ok(values)</span>
-<span id="L38">        },</span>
-<span id="L39">    }</span>
-<span id="L40"></span>
-<span id="L41">    pub modify :: (a -&gt;{e} a) -&gt; usize -&gt; Array(a) -&gt;{e} Option(Array(a)) {</span>
-<span id="L42">        (edit, index, xs) =&gt; {</span>
-<span id="L43">            item := Array.get(xs, index)?;</span>
-<span id="L44">            Array.replace(xs, index, edit(item))</span>
+<span id="L17">    pub binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a) {</span>
+<span id="L18">        (key, xs) =&gt; {</span>
+<span id="L19">            i := lowerBound(key, xs);</span>
+<span id="L20">            match {</span>
+<span id="L21">                (Some(x)) if (x == key) =&gt; Some(i),</span>
+<span id="L22">                (_) =&gt; None,</span>
+<span id="L23">            }(Array.get(xs, i))</span>
+<span id="L24">        },</span>
+<span id="L25">    }</span>
+<span id="L26">    pub distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a),</span>
+<span id="L27">    Equatable(a) {</span>
+<span id="L28">        (xs) =&gt; distinctHashed(xs),</span>
+<span id="L29">    }</span>
+<span id="L30">    distinctHashed :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a),</span>
+<span id="L31">    Equatable(a) {</span>
+<span id="L32">        (xs) =&gt; {</span>
+<span id="L33">            (_, values) := tryFold(</span>
+<span id="L34">                match {</span>
+<span id="L35">                    ((seen, out), x) if (HashSet.contains(seen, x)) =&gt; Ok((seen, out)),</span>
+<span id="L36">                    ((seen, out), x) =&gt; {</span>
+<span id="L37">                        next := HashSet.tryInsert(seen, x)?;</span>
+<span id="L38">                        Ok((next, Array.append(out, x)))</span>
+<span id="L39">                    },</span>
+<span id="L40">                },</span>
+<span id="L41">                (HashSet.empty(), []),</span>
+<span id="L42">                xs</span>
+<span id="L43">            )?;</span>
+<span id="L44">            Ok(values)</span>
 <span id="L45">        },</span>
 <span id="L46">    }</span>
-<span id="L47"></span>
-<span id="L48">    @tailrec</span>
-<span id="L49">    tryFoldFrom :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} Result(err, s) {</span>
-<span id="L50">        (step, state, xs, i) =&gt; match {</span>
-<span id="L51">            (None) =&gt; Ok(state),</span>
-<span id="L52">            (Some(item)) =&gt; {</span>
-<span id="L53">                next := step(state, item)?;</span>
-<span id="L54">                tryFoldFrom(step, next, xs, i + 1)</span>
-<span id="L55">            },</span>
-<span id="L56">        }(Array.get(xs, i)),</span>
-<span id="L57">    }</span>
-<span id="L58"></span>
-<span id="L59">    pub tryFold :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt;{e} Result(err, s) {</span>
-<span id="L60">        (step, state, xs) =&gt; tryFoldFrom(step, state, xs, 0),</span>
-<span id="L61">    }</span>
-<span id="L62"></span>
+<span id="L47">    pub modify :: (a -&gt;{e} a) -&gt; usize -&gt; Array(a) -&gt;{e} Option(Array(a)) {</span>
+<span id="L48">        (edit, index, xs) =&gt; {</span>
+<span id="L49">            item := Array.get(xs, index)?;</span>
+<span id="L50">            Array.replace(xs, index, edit(item))</span>
+<span id="L51">        },</span>
+<span id="L52">    }</span>
+<span id="L53">    // These workers consume signed half-open intervals. Stop before the</span>
+<span id="L54">    // first out-of-range step, including at either limit of i32.</span>
+<span id="L55">    @tailrec</span>
+<span id="L56">    tryFoldRange :: (s -&gt; i32 -&gt;{e} Result(err, s)) -&gt; s -&gt; i32 -&gt; i32 -&gt;{e} Result(err, s) {</span>
+<span id="L57">        (_, state, i, end) if (i &gt;= end) =&gt; Ok(state),</span>
+<span id="L58">        (step, state, i, end) =&gt; {</span>
+<span id="L59">            next := step(state, i)?;</span>
+<span id="L60">            tryFoldRange(step, next, i + 1, end)</span>
+<span id="L61">        },</span>
+<span id="L62">    }</span>
 <span id="L63">    @tailrec</span>
-<span id="L64">    tryMapFrom :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Result(err, Array(b)) {</span>
-<span id="L65">        (f, xs, i, out) =&gt; match {</span>
-<span id="L66">            (None) =&gt; Ok(out),</span>
-<span id="L67">            (Some(item)) =&gt; {</span>
-<span id="L68">                value := f(item)?;</span>
-<span id="L69">                tryMapFrom(f, xs, i + 1, Array.append(out, value))</span>
-<span id="L70">            },</span>
-<span id="L71">        }(Array.get(xs, i)),</span>
-<span id="L72">    }</span>
-<span id="L73"></span>
-<span id="L74">    pub tryMap :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt;{e} Result(err, Array(b)) {</span>
-<span id="L75">        (f, xs) =&gt; tryMapFrom(f, xs, 0, []),</span>
-<span id="L76">    }</span>
-<span id="L77"></span>
-<span id="L78">    @tailrec</span>
-<span id="L79">    findFrom :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} Option(a) {</span>
-<span id="L80">        (p, xs, i) =&gt; match {</span>
-<span id="L81">            (None) =&gt; None,</span>
-<span id="L82">            (Some(x)) =&gt; match {</span>
-<span id="L83">                (true) =&gt; Some(x),</span>
-<span id="L84">                (false) =&gt; findFrom(p, xs, i + 1),</span>
-<span id="L85">            }(p(x)),</span>
-<span id="L86">        }(Array.get(xs, i)),</span>
-<span id="L87">    }</span>
-<span id="L88"></span>
-<span id="L89">    pub find :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Option(a) {</span>
-<span id="L90">        (p, xs) =&gt; findFrom(p, xs, 0),</span>
-<span id="L91">    }</span>
-<span id="L92"></span>
-<span id="L93">    @tailrec</span>
-<span id="L94">    partitionSearch :: (a -&gt; bool) -&gt; Array(a) -&gt; usize -&gt; usize -&gt; usize {</span>
-<span id="L95">        (_, _, lo, hi) if (lo == hi) =&gt; lo,</span>
-<span id="L96">        (p, xs, lo, hi) =&gt; {</span>
-<span id="L97">            mid := lo + (hi - lo) / 2;</span>
-<span id="L98">            match {</span>
-<span id="L99">                (Some(x)) if (p(x)) =&gt; partitionSearch(p, xs, mid + 1, hi),</span>
-<span id="L100">                (_) =&gt; partitionSearch(p, xs, lo, mid),</span>
-<span id="L101">            }(Array.get(xs, mid))</span>
-<span id="L102">        },</span>
-<span id="L103">    }</span>
-<span id="L104"></span>
-<span id="L105">    pub partitionPoint :: (a -&gt; bool) -&gt; Array(a) -&gt; usize {</span>
-<span id="L106">        (p, xs) =&gt; partitionSearch(p, xs, 0, Array.size(xs)),</span>
-<span id="L107">    }</span>
-<span id="L108"></span>
-<span id="L109">    @tailrec</span>
-<span id="L110">    copyInto :: Array(a) -&gt; usize -&gt; usize -&gt; Array(a) -&gt; Array(a) {</span>
-<span id="L111">        (_, i, end, out) if (i &gt;= end) =&gt; out,</span>
-<span id="L112">        (xs, i, end, out) =&gt; match {</span>
-<span id="L113">            (None) =&gt; out,</span>
-<span id="L114">            (Some(x)) =&gt; copyInto(xs, i + 1, end, Array.append(out, x)),</span>
-<span id="L115">        }(Array.get(xs, i)),</span>
-<span id="L116">    }</span>
-<span id="L117"></span>
-<span id="L118">    pub take :: usize -&gt; Array(a) -&gt; Array(a) {</span>
-<span id="L119">        (n, xs) if (n &gt;= Array.size(xs)) =&gt; xs,</span>
-<span id="L120">        (n, xs) =&gt; copyInto(xs, 0, n, []),</span>
+<span id="L64">    foldRightRange :: (i32 -&gt; s -&gt;{e} s) -&gt; s -&gt; i32 -&gt; i32 -&gt;{e} s {</span>
+<span id="L65">        (_, state, lo, end) if (lo &gt;= end) =&gt; state,</span>
+<span id="L66">        (step, state, lo, end) =&gt; foldRightRange(step, step(end - 1, state), lo, end - 1),</span>
+<span id="L67">    }</span>
+<span id="L68">    @tailrec</span>
+<span id="L69">    tryForEachRange :: (i32 -&gt;{e} Result(err, b)) -&gt; i32 -&gt; i32 -&gt;{e} Result(err, ()) {</span>
+<span id="L70">        (_, i, end) if (i &gt;= end) =&gt; Ok(()),</span>
+<span id="L71">        (visit, i, end) =&gt; {</span>
+<span id="L72">            _ := visit(i)?;</span>
+<span id="L73">            tryForEachRange(visit, i + 1, end)</span>
+<span id="L74">        },</span>
+<span id="L75">    }</span>
+<span id="L76">    @tailrec</span>
+<span id="L77">    tryMapInterval :: (i32 -&gt;{e} Result(err, b)) -&gt; i32 -&gt; i32 -&gt; Array(b) -&gt;{e} Result(err, Array(b)) {</span>
+<span id="L78">        (_, i, end, out) if (i &gt;= end) =&gt; Ok(out),</span>
+<span id="L79">        (visit, i, end, out) =&gt; {</span>
+<span id="L80">            x := visit(i)?;</span>
+<span id="L81">            tryMapInterval(visit, i + 1, end, Array.append(out, x))</span>
+<span id="L82">        },</span>
+<span id="L83">    }</span>
+<span id="L84">    tryMapRange :: (i32 -&gt;{e} Result(err, b)) -&gt; i32 -&gt; i32 -&gt;{e} Result(err, Array(b)) {</span>
+<span id="L85">        (visit, i, end) =&gt; tryMapInterval(visit, i, end, []),</span>
+<span id="L86">    }</span>
+<span id="L87">    @tailrec</span>
+<span id="L88">    mapInterval :: (usize -&gt; i32 -&gt;{e} b) -&gt; i32 -&gt; i32 -&gt; Array(b) -&gt;{e} Array(b) {</span>
+<span id="L89">        (_, i, end, out) if (i &gt;= end) =&gt; out,</span>
+<span id="L90">        (visit, i, end, out) =&gt; {</span>
+<span id="L91">            item := visit(Array.size(out), i);</span>
+<span id="L92">            mapInterval(visit, i + 1, end, Array.append(out, item))</span>
+<span id="L93">        },</span>
+<span id="L94">    }</span>
+<span id="L95">    mapIndexedRange :: (usize -&gt; i32 -&gt;{e} b) -&gt; i32 -&gt; i32 -&gt;{e} Array(b) {</span>
+<span id="L96">        (visit, i, end) =&gt; mapInterval(visit, i, end, []),</span>
+<span id="L97">    }</span>
+<span id="L98">    @tailrec</span>
+<span id="L99">    findRange :: (i32 -&gt;{e} bool) -&gt; i32 -&gt; i32 -&gt;{e} Option(i32) {</span>
+<span id="L100">        (_, i, end) if (i &gt;= end) =&gt; None,</span>
+<span id="L101">        (p, i, end) =&gt; match (p(i)) {</span>
+<span id="L102">            (true) =&gt; Some(i),</span>
+<span id="L103">            (false) =&gt; findRange(p, i + 1, end),</span>
+<span id="L104">        },</span>
+<span id="L105">    }</span>
+<span id="L106">    @tailrec</span>
+<span id="L107">    anyRange :: (i32 -&gt;{e} bool) -&gt; i32 -&gt; i32 -&gt;{e} bool {</span>
+<span id="L108">        (_, i, end) if (i &gt;= end) =&gt; false,</span>
+<span id="L109">        (p, i, end) =&gt; match (p(i)) {</span>
+<span id="L110">            (true) =&gt; true,</span>
+<span id="L111">            (false) =&gt; anyRange(p, i + 1, end),</span>
+<span id="L112">        },</span>
+<span id="L113">    }</span>
+<span id="L114">    @tailrec</span>
+<span id="L115">    allRange :: (i32 -&gt;{e} bool) -&gt; i32 -&gt; i32 -&gt;{e} bool {</span>
+<span id="L116">        (_, i, end) if (i &gt;= end) =&gt; true,</span>
+<span id="L117">        (p, i, end) =&gt; match (p(i)) {</span>
+<span id="L118">            (false) =&gt; false,</span>
+<span id="L119">            (true) =&gt; allRange(p, i + 1, end),</span>
+<span id="L120">        },</span>
 <span id="L121">    }</span>
-<span id="L122"></span>
-<span id="L123">    pub drop :: usize -&gt; Array(a) -&gt; Array(a) {</span>
-<span id="L124">        (0, xs) =&gt; xs,</span>
-<span id="L125">        (n, xs) =&gt; copyInto(xs, n, Array.size(xs), []),</span>
-<span id="L126">    }</span>
-<span id="L127"></span>
-<span id="L128">    @tailrec</span>
-<span id="L129">    prefixLength :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} usize {</span>
-<span id="L130">        (p, xs, i) =&gt; match {</span>
-<span id="L131">            (None) =&gt; i,</span>
-<span id="L132">            (Some(x)) =&gt; match {</span>
-<span id="L133">                (true) =&gt; prefixLength(p, xs, i + 1),</span>
-<span id="L134">                (false) =&gt; i,</span>
-<span id="L135">            }(p(x)),</span>
-<span id="L136">        }(Array.get(xs, i)),</span>
-<span id="L137">    }</span>
-<span id="L138"></span>
-<span id="L139">    pub takeWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
-<span id="L140">        (p, xs) =&gt; take(prefixLength(p, xs, 0), xs),</span>
-<span id="L141">    }</span>
-<span id="L142"></span>
-<span id="L143">    pub dropWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
-<span id="L144">        (p, xs) =&gt; drop(prefixLength(p, xs, 0), xs),</span>
-<span id="L145">    }</span>
-<span id="L146"></span>
-<span id="L147">    pub span :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
-<span id="L148">        (p, xs) =&gt; {</span>
-<span id="L149">            n := prefixLength(p, xs, 0);</span>
-<span id="L150">            (take(n, xs), drop(n, xs))</span>
-<span id="L151">        },</span>
-<span id="L152">    }</span>
-<span id="L153"></span>
-<span id="L154">    @tailrec</span>
-<span id="L155">    zipFrom :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt; usize -&gt; Array(c) -&gt;{e} Array(c) {</span>
-<span id="L156">        (f, xs, ys, i, out) =&gt; match {</span>
-<span id="L157">            (Some(a), Some(b)) =&gt; zipFrom(f, xs, ys, i + 1, Array.append(out, f(a,b))),</span>
-<span id="L158">            (_, _) =&gt; out,</span>
-<span id="L159">        }(Array.get(xs, i), Array.get(ys, i)),</span>
-<span id="L160">    }</span>
-<span id="L161"></span>
-<span id="L162">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e} Array(c) {</span>
-<span id="L163">        (f, xs, ys) =&gt; zipFrom(f, xs, ys, 0, []),</span>
-<span id="L164">    }</span>
-<span id="L165"></span>
-<span id="L166">    pub zip :: Array(a) -&gt; Array(b) -&gt; Array((a,b)) {</span>
-<span id="L167">        (xs, ys) =&gt; zipWith(fn(a,b) { (a,b) }, xs, ys),</span>
-<span id="L168">    }</span>
-<span id="L169"></span>
-<span id="L170">    pub unzip :: Array((a,b)) -&gt; (Array(a), Array(b)) {</span>
-<span id="L171">        (xs) =&gt; fold(match {</span>
-<span id="L172">            ((left,right), (a,b)) =&gt; (Array.append(left,a), Array.append(right,b)),</span>
-<span id="L173">        }, ([], []), xs),</span>
-<span id="L174">    }</span>
-<span id="L175"></span>
-<span id="L176">    pub flatMap :: (a -&gt;{e} Array(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
-<span id="L177">        (f, xs) =&gt; fold(fn(out,x) { fold(Array.append, out, f(x)) }, [], xs),</span>
-<span id="L178">    }</span>
-<span id="L179"></span>
-<span id="L180">    pub filterMap :: (a -&gt;{e} Option(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
-<span id="L181">        (f, xs) =&gt; fold(fn(out,x) {</span>
-<span id="L182">            match {</span>
-<span id="L183">                (None) =&gt; out,</span>
-<span id="L184">                (Some(y)) =&gt; Array.append(out, y),</span>
-<span id="L185">            }(f(x))</span>
-<span id="L186">        }, [], xs),</span>
-<span id="L187">    }</span>
-<span id="L188"></span>
-<span id="L189">    @tailrec</span>
-<span id="L190">    indexedFrom :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Array(b) {</span>
-<span id="L191">        (f, xs, i, out) =&gt; match {</span>
-<span id="L192">            (None) =&gt; out,</span>
-<span id="L193">            (Some(x)) =&gt; indexedFrom(f, xs, i + 1, Array.append(out, f(i,x))),</span>
-<span id="L194">        }(Array.get(xs, i)),</span>
-<span id="L195">    }</span>
-<span id="L196"></span>
-<span id="L197">    pub mapIndexed :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt;{e} Array(b) {</span>
-<span id="L198">        (f, xs) =&gt; indexedFrom(f, xs, 0, []),</span>
-<span id="L199">    }</span>
-<span id="L200"></span>
-<span id="L201">    pub any :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
-<span id="L202">        (p, xs) =&gt; Option.isSome(Array.find(p, xs)),</span>
-<span id="L203">    }</span>
-<span id="L204"></span>
-<span id="L205">    pub all :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
-<span id="L206">        (p, xs) =&gt; Option.isNone(Array.find(x =&gt; p(x) == false, xs)),</span>
-<span id="L207">    }</span>
-<span id="L208"></span>
-<span id="L209">    pub partition :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
-<span id="L210">        (p, xs) =&gt; fold(match {</span>
-<span id="L211">            ((yes,no), x) =&gt; match {</span>
-<span id="L212">                (true) =&gt; (Array.append(yes,x), no),</span>
-<span id="L213">                (false) =&gt; (yes, Array.append(no,x)),</span>
-<span id="L214">            }(p(x)),</span>
-<span id="L215">        }, ([], []), xs),</span>
+<span id="L122">    sizeRange :: i32 -&gt; i32 -&gt; usize {</span>
+<span id="L123">        (lo, end) if (lo &lt; end) =&gt; {</span>
+<span id="L124">            first: i64 = Int.wrapCast(lo);</span>
+<span id="L125">            last: i64 = Int.wrapCast(end);</span>
+<span id="L126">            Int.wrapCast(last - first)</span>
+<span id="L127">        },</span>
+<span id="L128">        (_, _) =&gt; 0,</span>
+<span id="L129">    }</span>
+<span id="L130">    @tailrec</span>
+<span id="L131">    tryFoldFrom :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} Result(err, s) {</span>
+<span id="L132">        (step, state, xs, i) =&gt; match {</span>
+<span id="L133">            (None) =&gt; Ok(state),</span>
+<span id="L134">            (Some(item)) =&gt; {</span>
+<span id="L135">                next := step(state, item)?;</span>
+<span id="L136">                tryFoldFrom(step, next, xs, i + 1)</span>
+<span id="L137">            },</span>
+<span id="L138">        }(Array.get(xs, i)),</span>
+<span id="L139">    }</span>
+<span id="L140">    pub tryFold :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt;{e} Result(err, s) {</span>
+<span id="L141">        (step, state, xs) =&gt; tryFoldFrom(step, state, xs, 0),</span>
+<span id="L142">    }</span>
+<span id="L143">    // Return the first error without keeping earlier callback results alive.</span>
+<span id="L144">    @tailrec</span>
+<span id="L145">    tryForEachFrom :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt; usize -&gt;{e} Result(err, ()) {</span>
+<span id="L146">        (visit, xs, i) =&gt; match {</span>
+<span id="L147">            (None) =&gt; Ok(()),</span>
+<span id="L148">            (Some(item)) =&gt; {</span>
+<span id="L149">                _ := visit(item)?;</span>
+<span id="L150">                tryForEachFrom(visit, xs, i + 1)</span>
+<span id="L151">            },</span>
+<span id="L152">        }(Array.get(xs, i)),</span>
+<span id="L153">    }</span>
+<span id="L154">    pub tryForEach :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt;{e} Result(err, ()) {</span>
+<span id="L155">        (visit, xs) =&gt; tryForEachFrom(visit, xs, 0),</span>
+<span id="L156">    }</span>
+<span id="L157">    // As with zip, only the shared prefix is visited. No array of pairs is built.</span>
+<span id="L158">    @tailrec</span>
+<span id="L159">    tryFold2From :: ((s, a, b) -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt; Array(b) -&gt; usize -&gt;{e} Result(</span>
+<span id="L160">        err,</span>
+<span id="L161">        s</span>
+<span id="L162">    ) {</span>
+<span id="L163">        (step, state, xs, ys, i) =&gt; match {</span>
+<span id="L164">            (Some(x), Some(y)) =&gt; {</span>
+<span id="L165">                next := step((state, x, y))?;</span>
+<span id="L166">                tryFold2From(step, next, xs, ys, i + 1)</span>
+<span id="L167">            },</span>
+<span id="L168">            (_, _) =&gt; Ok(state),</span>
+<span id="L169">        }(Array.get(xs, i), Array.get(ys, i)),</span>
+<span id="L170">    }</span>
+<span id="L171">    pub tryFold2 :: ((s, a, b) -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt; Array(b) -&gt;{e} Result(</span>
+<span id="L172">        err,</span>
+<span id="L173">        s</span>
+<span id="L174">    ) {</span>
+<span id="L175">        (step, state, xs, ys) =&gt; tryFold2From(step, state, xs, ys, 0),</span>
+<span id="L176">    }</span>
+<span id="L177">    @tailrec</span>
+<span id="L178">    tryMapFrom :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Result(</span>
+<span id="L179">        err,</span>
+<span id="L180">        Array(b)</span>
+<span id="L181">    ) {</span>
+<span id="L182">        (f, xs, i, out) =&gt; match {</span>
+<span id="L183">            (None) =&gt; Ok(out),</span>
+<span id="L184">            (Some(item)) =&gt; {</span>
+<span id="L185">                value := f(item)?;</span>
+<span id="L186">                tryMapFrom(f, xs, i + 1, Array.append(out, value))</span>
+<span id="L187">            },</span>
+<span id="L188">        }(Array.get(xs, i)),</span>
+<span id="L189">    }</span>
+<span id="L190">    pub tryMap :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt;{e} Result(err, Array(b)) {</span>
+<span id="L191">        (f, xs) =&gt; tryMapFrom(f, xs, 0, []),</span>
+<span id="L192">    }</span>
+<span id="L193">    @tailrec</span>
+<span id="L194">    findFrom :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} Option(a) {</span>
+<span id="L195">        (p, xs, i) =&gt; match {</span>
+<span id="L196">            (None) =&gt; None,</span>
+<span id="L197">            (Some(x)) =&gt; match {</span>
+<span id="L198">                (true) =&gt; Some(x),</span>
+<span id="L199">                (false) =&gt; findFrom(p, xs, i + 1),</span>
+<span id="L200">            }(p(x)),</span>
+<span id="L201">        }(Array.get(xs, i)),</span>
+<span id="L202">    }</span>
+<span id="L203">    pub find :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Option(a) {</span>
+<span id="L204">        (p, xs) =&gt; findFrom(p, xs, 0),</span>
+<span id="L205">    }</span>
+<span id="L206">    @tailrec</span>
+<span id="L207">    partitionSearch :: (a -&gt; bool) -&gt; Array(a) -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L208">        (_, _, lo, hi) if (lo == hi) =&gt; lo,</span>
+<span id="L209">        (p, xs, lo, hi) =&gt; {</span>
+<span id="L210">            mid := lo + (hi - lo) / 2;</span>
+<span id="L211">            match {</span>
+<span id="L212">                (Some(x)) if (p(x)) =&gt; partitionSearch(p, xs, mid + 1, hi),</span>
+<span id="L213">                (_) =&gt; partitionSearch(p, xs, lo, mid),</span>
+<span id="L214">            }(Array.get(xs, mid))</span>
+<span id="L215">        },</span>
 <span id="L216">    }</span>
-<span id="L217"></span>
-<span id="L218">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
-<span id="L219">        (step, initial, xs) =&gt; fold(step, initial, xs),</span>
-<span id="L220">    }</span>
-<span id="L221"></span>
-<span id="L222">    @tailrec</span>
-<span id="L223">    foldBack :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} s {</span>
-<span id="L224">        (_, state, _, 0) =&gt; state,</span>
-<span id="L225">        (step, state, xs, i) =&gt; match {</span>
-<span id="L226">            (Some(x)) =&gt; foldBack(step, step(x,state), xs, i - 1),</span>
-<span id="L227">            (None) =&gt; state,</span>
-<span id="L228">        }(Array.get(xs, i - 1)),</span>
-<span id="L229">    }</span>
-<span id="L230"></span>
-<span id="L231">    pub foldRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
-<span id="L232">        (step, initial, xs) =&gt; foldBack(step, initial, xs, Array.size(xs)),</span>
-<span id="L233">    }</span>
-<span id="L234"></span>
-<span id="L235">    pub scanLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
-<span id="L236">        (step, initial, xs) =&gt; {</span>
-<span id="L237">            (_, out) := fold(match {</span>
-<span id="L238">                ((state, values), x) =&gt; {</span>
-<span id="L239">                    next := step(state, x);</span>
-<span id="L240">                    (next, Array.append(values, next))</span>
-<span id="L241">                },</span>
-<span id="L242">            }, (initial, [initial]), xs);</span>
-<span id="L243">            out</span>
-<span id="L244">        },</span>
-<span id="L245">    }</span>
-<span id="L246"></span>
-<span id="L247">    pub scanRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
-<span id="L248">        (step, initial, xs) =&gt; {</span>
-<span id="L249">            (_, out) := foldRight(match {</span>
-<span id="L250">                (x, (state, values)) =&gt; {</span>
-<span id="L251">                    next := step(x, state);</span>
-<span id="L252">                    (next, Cons(next, values))</span>
-<span id="L253">                },</span>
-<span id="L254">            }, (initial, Cons(initial, Nil)), xs);</span>
-<span id="L255">            List.toArray(out)</span>
-<span id="L256">        },</span>
-<span id="L257">    }</span>
-<span id="L258"></span>
-<span id="L259">    // Accumulate each group backwards. Prefixing a list preserves every</span>
-<span id="L260">    // shared version without copying the growing group at each insertion.</span>
-<span id="L261">    // Position keys preserve first occurrence order independently of</span>
-<span id="L262">    // key order. A non-reflexive key has its own position for each input.</span>
-<span id="L263">    @tailrec</span>
-<span id="L264">    groupFrom :: (a -&gt;{e} k) -&gt; Array(a) -&gt; usize -&gt; Dict.Map(k,usize) -&gt; Dict.Map(usize,(k,List(a))) -&gt;{e} Dict.Map(usize,(k,List(a))) where Ordered(k) {</span>
-<span id="L265">        (key, xs, i, positions, groups) =&gt; match {</span>
-<span id="L266">            (None) =&gt; groups,</span>
-<span id="L267">            (Some(x)) =&gt; {</span>
-<span id="L268">                k := key(x);</span>
-<span id="L269">                index := Dict.get(positions,k) orelse i;</span>
-<span id="L270">                match {</span>
-<span id="L271">                    (None) =&gt; {</span>
-<span id="L272">                        next := match {</span>
-<span id="L273">                            (true) =&gt; Dict.insert(positions,k,i),</span>
-<span id="L274">                            (false) =&gt; positions,</span>
-<span id="L275">                        }(k == k);</span>
-<span id="L276">                        groupFrom(key, xs, i + 1, next, Dict.insert(groups,i,(k,Cons(x,Nil))))</span>
-<span id="L277">                    },</span>
-<span id="L278">                    (Some((first,values))) =&gt; groupFrom(key, xs, i + 1, positions, Dict.insert(groups,index,(first,Cons(x,values)))),</span>
-<span id="L279">                }(Dict.get(groups,index))</span>
-<span id="L280">            },</span>
-<span id="L281">        }(Array.get(xs,i)),</span>
-<span id="L282">    }</span>
-<span id="L283"></span>
-<span id="L284">    pub groupBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array((k, Array(a))) where Ordered(k) {</span>
-<span id="L285">        (key, xs) =&gt; map(match {</span>
-<span id="L286">            ((_,(k, values))) =&gt; (k, List.toArray(List.reverse(values))),</span>
-<span id="L287">        }, Dict.entries(groupFrom(key, xs, 0, Dict.empty(), Dict.empty()))),</span>
-<span id="L288">    }</span>
-<span id="L289"></span>
-<span id="L290">    // Use the left run on ties. Unordered floating-point keys sort</span>
-<span id="L291">    // after ordered keys, retaining their original order.</span>
-<span id="L292">    beforeHead :: (k, a) -&gt; List((k,a)) -&gt; bool where Ordered(k) {</span>
-<span id="L293">        (_, Nil) =&gt; false,</span>
-<span id="L294">        ((b,_), Cons((a,_),_)) =&gt; b &lt; a || (a != a &amp;&amp; b == b),</span>
-<span id="L295">    }</span>
-<span id="L296"></span>
-<span id="L297">    @tailrec</span>
-<span id="L298">    merge :: List((k,a)) -&gt; List((k,a)) -&gt; List((k,a)) -&gt; List((k,a)) where Ordered(k) {</span>
-<span id="L299">        (Nil, ys, out) =&gt; restore(out, ys),</span>
-<span id="L300">        (xs, Nil, out) =&gt; restore(out, xs),</span>
-<span id="L301">        (xs, Cons(y, ys), out) if (beforeHead(y, xs)) =&gt; merge(xs, ys, Cons(y,out)),</span>
-<span id="L302">        (Cons(x, xs), ys, out) =&gt; merge(xs, ys, Cons(x,out)),</span>
-<span id="L303">    }</span>
-<span id="L304"></span>
+<span id="L217">    pub partitionPoint :: (a -&gt; bool) -&gt; Array(a) -&gt; usize {</span>
+<span id="L218">        (p, xs) =&gt; partitionSearch(p, xs, 0, Array.size(xs)),</span>
+<span id="L219">    }</span>
+<span id="L220">    @tailrec</span>
+<span id="L221">    copyInto :: Array(a) -&gt; usize -&gt; usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L222">        (_, i, end, out) if (i &gt;= end) =&gt; out,</span>
+<span id="L223">        (xs, i, end, out) =&gt; match {</span>
+<span id="L224">            (None) =&gt; out,</span>
+<span id="L225">            (Some(x)) =&gt; copyInto(xs, i + 1, end, Array.append(out, x)),</span>
+<span id="L226">        }(Array.get(xs, i)),</span>
+<span id="L227">    }</span>
+<span id="L228">    copyRange :: usize -&gt; usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L229">        (start, end, xs) =&gt; copyInto(xs, start, end, []),</span>
+<span id="L230">    }</span>
+<span id="L231">    // Half-open bounds. Check both before copying, including for an empty slice.</span>
+<span id="L232">    pub slice :: Array(a) -&gt; usize -&gt; usize -&gt; Option(Array(a)) {</span>
+<span id="L233">        (xs, first, end) if (first &lt;= end &amp;&amp; end &lt;= Array.size(xs)) =&gt; match (</span>
+<span id="L234">            first == 0 &amp;&amp; end == Array.size(xs)</span>
+<span id="L235">        ) {</span>
+<span id="L236">            (true) =&gt; Some(xs),</span>
+<span id="L237">            (false) =&gt; Some(copyRange(first, end, xs)),</span>
+<span id="L238">        },</span>
+<span id="L239">        (_, _, _) =&gt; None,</span>
+<span id="L240">    }</span>
+<span id="L241">    pub take :: usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L242">        (n, xs) if (n &gt;= Array.size(xs)) =&gt; xs,</span>
+<span id="L243">        (n, xs) =&gt; copyRange(0, n, xs),</span>
+<span id="L244">    }</span>
+<span id="L245">    pub drop :: usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L246">        (0, xs) =&gt; xs,</span>
+<span id="L247">        (n, xs) =&gt; copyRange(n, Array.size(xs), xs),</span>
+<span id="L248">    }</span>
+<span id="L249">    @tailrec</span>
+<span id="L250">    prefixLength :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} usize {</span>
+<span id="L251">        (p, xs, i) =&gt; match {</span>
+<span id="L252">            (None) =&gt; i,</span>
+<span id="L253">            (Some(x)) =&gt; match {</span>
+<span id="L254">                (true) =&gt; prefixLength(p, xs, i + 1),</span>
+<span id="L255">                (false) =&gt; i,</span>
+<span id="L256">            }(p(x)),</span>
+<span id="L257">        }(Array.get(xs, i)),</span>
+<span id="L258">    }</span>
+<span id="L259">    pub takeWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
+<span id="L260">        (p, xs) =&gt; take(prefixLength(p, xs, 0), xs),</span>
+<span id="L261">    }</span>
+<span id="L262">    pub dropWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
+<span id="L263">        (p, xs) =&gt; drop(prefixLength(p, xs, 0), xs),</span>
+<span id="L264">    }</span>
+<span id="L265">    pub span :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
+<span id="L266">        (p, xs) =&gt; {</span>
+<span id="L267">            n := prefixLength(p, xs, 0);</span>
+<span id="L268">            (take(n, xs), drop(n, xs))</span>
+<span id="L269">        },</span>
+<span id="L270">    }</span>
+<span id="L271">    @tailrec</span>
+<span id="L272">    zipFrom :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt; usize -&gt; Array(c) -&gt;{e} Array(c) {</span>
+<span id="L273">        (f, xs, ys, i, out) =&gt; match {</span>
+<span id="L274">            (Some(a), Some(b)) =&gt; zipFrom(f, xs, ys, i + 1, Array.append(out, f(a, b))),</span>
+<span id="L275">            (_, _) =&gt; out,</span>
+<span id="L276">        }(Array.get(xs, i), Array.get(ys, i)),</span>
+<span id="L277">    }</span>
+<span id="L278">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e} Array(c) {</span>
+<span id="L279">        (f, xs, ys) =&gt; zipFrom(f, xs, ys, 0, []),</span>
+<span id="L280">    }</span>
+<span id="L281">    // Construct the pair directly. Passing a curried pair constructor</span>
+<span id="L282">    // through zipWith would allocate a partial application on each row.</span>
+<span id="L283">    @tailrec</span>
+<span id="L284">    pairsFrom :: Array(a) -&gt; Array(b) -&gt; usize -&gt; Array((a, b)) -&gt; Array((a, b)) {</span>
+<span id="L285">        (xs, ys, i, out) =&gt; match (Array.get(xs, i), Array.get(ys, i)) {</span>
+<span id="L286">            (Some(x), Some(y)) =&gt; pairsFrom(xs, ys, i + 1, Array.append(out, (x, y))),</span>
+<span id="L287">            (_, _) =&gt; out,</span>
+<span id="L288">        },</span>
+<span id="L289">    }</span>
+<span id="L290">    pub zip :: Array(a) -&gt; Array(b) -&gt; Array((a, b)) {</span>
+<span id="L291">        (xs, ys) =&gt; pairsFrom(xs, ys, 0, []),</span>
+<span id="L292">    }</span>
+<span id="L293">    pub unzip :: Array((a, b)) -&gt; (Array(a), Array(b)) {</span>
+<span id="L294">        (xs) =&gt; fold(</span>
+<span id="L295">            match {</span>
+<span id="L296">                ((left, right), (a, b)) =&gt; (Array.append(left, a), Array.append(right, b)),</span>
+<span id="L297">            },</span>
+<span id="L298">            ([], []),</span>
+<span id="L299">            xs</span>
+<span id="L300">        ),</span>
+<span id="L301">    }</span>
+<span id="L302">    pub flatMap :: (a -&gt;{e} Array(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L303">        (f, xs) =&gt; fold(fn(out, x) { fold(Array.append, out, f(x)) }, [], xs),</span>
+<span id="L304">    }</span>
 <span id="L305">    @tailrec</span>
-<span id="L306">    restore :: List(a) -&gt; List(a) -&gt; List(a) {</span>
-<span id="L307">        (Nil, out) =&gt; out,</span>
-<span id="L308">        (Cons(x, xs), out) =&gt; restore(xs, Cons(x,out)),</span>
-<span id="L309">    }</span>
-<span id="L310"></span>
-<span id="L311">    sortRange :: Array((k,a)) -&gt; usize -&gt; usize -&gt; List((k,a)) where Ordered(k) {</span>
-<span id="L312">        (_, lo, hi) if (lo == hi) =&gt; Nil,</span>
-<span id="L313">        (xs, lo, hi) if (lo + 1 == hi) =&gt; match {</span>
-<span id="L314">            (Some(x)) =&gt; Cons(x,Nil),</span>
-<span id="L315">            (None) =&gt; Nil,</span>
-<span id="L316">        }(Array.get(xs,lo)),</span>
-<span id="L317">        (xs, lo, hi) =&gt; {</span>
-<span id="L318">            mid := lo + (hi-lo) / 2;</span>
-<span id="L319">            merge(sortRange(xs, lo, mid),sortRange(xs, mid, hi),Nil)</span>
-<span id="L320">        },</span>
-<span id="L321">    }</span>
-<span id="L322"></span>
-<span id="L323">    pub sortBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array(a) where Ordered(k) {</span>
-<span id="L324">        (key, xs) =&gt; {</span>
-<span id="L325">            pairs := mapEffect(x =&gt; (key(x),x), xs);</span>
-<span id="L326">            sorted := sortRange(pairs,0,Array.size(pairs));</span>
-<span id="L327">            List.foldLeft(match { (out,(_,x)) =&gt; Array.append(out,x) }, [], sorted)</span>
-<span id="L328">        },</span>
-<span id="L329">    }</span>
-<span id="L330"></span>
-<span id="L331">    pub sort :: Array(a) -&gt; Array(a) where Ordered(a) {</span>
-<span id="L332">        (xs) =&gt; sortBy(x =&gt; x, xs),</span>
+<span id="L306">    filterMapFrom :: (a -&gt;{e} Option(b)) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Array(b) {</span>
+<span id="L307">        (f, xs, i, out) =&gt; match {</span>
+<span id="L308">            (None) =&gt; out,</span>
+<span id="L309">            (Some(x)) =&gt; {</span>
+<span id="L310">                next := match {</span>
+<span id="L311">                    (None) =&gt; out,</span>
+<span id="L312">                    (Some(y)) =&gt; Array.append(out, y),</span>
+<span id="L313">                }(f(x));</span>
+<span id="L314">                filterMapFrom(f, xs, i + 1, next)</span>
+<span id="L315">            },</span>
+<span id="L316">        }(Array.get(xs, i)),</span>
+<span id="L317">    }</span>
+<span id="L318">    pub filterMap :: (a -&gt;{e} Option(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L319">        (f, xs) =&gt; filterMapFrom(f, xs, 0, []),</span>
+<span id="L320">    }</span>
+<span id="L321">    @tailrec</span>
+<span id="L322">    indexedFrom :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Array(b) {</span>
+<span id="L323">        (f, xs, i, out) =&gt; match {</span>
+<span id="L324">            (None) =&gt; out,</span>
+<span id="L325">            (Some(x)) =&gt; indexedFrom(f, xs, i + 1, Array.append(out, f(i, x))),</span>
+<span id="L326">        }(Array.get(xs, i)),</span>
+<span id="L327">    }</span>
+<span id="L328">    pub mapIndexed :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L329">        (f, xs) =&gt; indexedFrom(f, xs, 0, []),</span>
+<span id="L330">    }</span>
+<span id="L331">    pub any :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
+<span id="L332">        (p, xs) =&gt; Option.isSome(Array.find(p, xs)),</span>
 <span id="L333">    }</span>
-<span id="L334">}</span>
-<span id="L335"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L334">    pub all :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
+<span id="L335">        (p, xs) =&gt; Option.isNone(Array.find(x =&gt; p(x) == false, xs)),</span>
+<span id="L336">    }</span>
+<span id="L337">    pub partition :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
+<span id="L338">        (p, xs) =&gt; fold(</span>
+<span id="L339">            match {</span>
+<span id="L340">                ((yes, no), x) =&gt; match {</span>
+<span id="L341">                    (true) =&gt; (Array.append(yes, x), no),</span>
+<span id="L342">                    (false) =&gt; (yes, Array.append(no, x)),</span>
+<span id="L343">                }(p(x)),</span>
+<span id="L344">            },</span>
+<span id="L345">            ([], []),</span>
+<span id="L346">            xs</span>
+<span id="L347">        ),</span>
+<span id="L348">    }</span>
+<span id="L349">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
+<span id="L350">        (step, initial, xs) =&gt; fold(step, initial, xs),</span>
+<span id="L351">    }</span>
+<span id="L352">    @tailrec</span>
+<span id="L353">    foldBack :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} s {</span>
+<span id="L354">        (_, state, _, 0) =&gt; state,</span>
+<span id="L355">        (step, state, xs, i) =&gt; match {</span>
+<span id="L356">            (Some(x)) =&gt; foldBack(step, step(x, state), xs, i - 1),</span>
+<span id="L357">            (None) =&gt; state,</span>
+<span id="L358">        }(Array.get(xs, i - 1)),</span>
+<span id="L359">    }</span>
+<span id="L360">    pub foldRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
+<span id="L361">        (step, initial, xs) =&gt; foldBack(step, initial, xs, Array.size(xs)),</span>
+<span id="L362">    }</span>
+<span id="L363">    pub scanLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
+<span id="L364">        (step, initial, xs) =&gt; {</span>
+<span id="L365">            (_, out) := fold(</span>
+<span id="L366">                match {</span>
+<span id="L367">                    ((state, values), x) =&gt; {</span>
+<span id="L368">                        next := step(state, x);</span>
+<span id="L369">                        (next, Array.append(values, next))</span>
+<span id="L370">                    },</span>
+<span id="L371">                },</span>
+<span id="L372">                (initial, [initial]),</span>
+<span id="L373">                xs</span>
+<span id="L374">            );</span>
+<span id="L375">            out</span>
+<span id="L376">        },</span>
+<span id="L377">    }</span>
+<span id="L378">    pub scanRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
+<span id="L379">        (step, initial, xs) =&gt; {</span>
+<span id="L380">            (_, out) := foldRight(</span>
+<span id="L381">                match {</span>
+<span id="L382">                    (x, (state, values)) =&gt; {</span>
+<span id="L383">                        next := step(x, state);</span>
+<span id="L384">                        (next, Cons(next, values))</span>
+<span id="L385">                    },</span>
+<span id="L386">                },</span>
+<span id="L387">                (initial, Cons(initial, Nil)),</span>
+<span id="L388">                xs</span>
+<span id="L389">            );</span>
+<span id="L390">            List.toArray(out)</span>
+<span id="L391">        },</span>
+<span id="L392">    }</span>
+<span id="L393">    // Each group stores the first and last position in xs. A single</span>
+<span id="L394">    // contiguous table links positions in input order. No growing group</span>
+<span id="L395">    // array is copied while the key callback runs.</span>
+<span id="L396">    @tailrec</span>
+<span id="L397">    groupFrom :: (a -&gt;{e} k) -&gt; Array(a) -&gt; usize -&gt; Dict.Map(k, usize) -&gt; Array((k, usize, usize)) -&gt; Array(</span>
+<span id="L398">        usize</span>
+<span id="L399">    ) -&gt;{e} (Array((k, usize, usize)), Array(usize)) where Ordered(k) {</span>
+<span id="L400">        (key, xs, i, positions, groups, links) =&gt; match {</span>
+<span id="L401">            (None) =&gt; (groups, links),</span>
+<span id="L402">            (Some(x)) =&gt; {</span>
+<span id="L403">                k := key(x);</span>
+<span id="L404">                slot := Dict.get(positions, k) orelse Array.size(groups);</span>
+<span id="L405">                more := Array.append(links, Array.size(xs));</span>
+<span id="L406">                match {</span>
+<span id="L407">                    (None) =&gt; {</span>
+<span id="L408">                        next := match {</span>
+<span id="L409">                            (true) =&gt; Dict.insert(positions, k, slot),</span>
+<span id="L410">                            (false) =&gt; positions,</span>
+<span id="L411">                        }(k == k);</span>
+<span id="L412">                        groupFrom(key, xs, i + 1, next, Array.append(groups, (k, i, i)), more)</span>
+<span id="L413">                    },</span>
+<span id="L414">                    (Some((first, start, last))) =&gt; {</span>
+<span id="L415">                        linked := Array.replace(more, last, i) orelse [];</span>
+<span id="L416">                        updated := Array.replace(groups, slot, (first, start, i)) orelse [];</span>
+<span id="L417">                        groupFrom(key, xs, i + 1, positions, updated, linked)</span>
+<span id="L418">                    },</span>
+<span id="L419">                }(Array.get(groups, slot))</span>
+<span id="L420">            },</span>
+<span id="L421">        }(Array.get(xs, i)),</span>
+<span id="L422">    }</span>
+<span id="L423">    @tailrec</span>
+<span id="L424">    gather :: Array(a) -&gt; Array(usize) -&gt; usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L425">        (xs, links, i, out) =&gt; match {</span>
+<span id="L426">            (Some(x), Some(next)) =&gt; gather(xs, links, next, Array.append(out, x)),</span>
+<span id="L427">            (_, _) =&gt; out,</span>
+<span id="L428">        }(Array.get(xs, i), Array.get(links, i)),</span>
+<span id="L429">    }</span>
+<span id="L430">    // Compute keys once. When their range is small, a direct index</span>
+<span id="L431">    // replaces tree lookups. A sparse range still uses the ordered</span>
+<span id="L432">    // implementation with the already evaluated keys.</span>
+<span id="L433">    @tailrec</span>
+<span id="L434">    keysFrom :: (a -&gt;{e} k) -&gt; Array(a) -&gt; usize -&gt; Array(k) -&gt;{e} Array(k) {</span>
+<span id="L435">        (key, xs, i, out) =&gt; match (Array.get(xs, i)) {</span>
+<span id="L436">            (None) =&gt; out,</span>
+<span id="L437">            (Some(x)) =&gt; keysFrom(key, xs, i + 1, Array.append(out, key(x))),</span>
+<span id="L438">        },</span>
+<span id="L439">    }</span>
+<span id="L440">    // This is an empty array on every backend. Native code can also</span>
+<span id="L441">    // use the capacity hint without constructing any dummy elements.</span>
+<span id="L442">    reserved :: usize -&gt; Array(a) {</span>
+<span id="L443">        (_) =&gt; [],</span>
+<span id="L444">    }</span>
+<span id="L445">    keyIndex :: k -&gt; usize where ScalarInteger(k) {</span>
+<span id="L446">        (k) =&gt; Int.wrapCast(k),</span>
+<span id="L447">    }</span>
+<span id="L448">    bounds :: Array(k) -&gt; Option((usize, usize)) where ScalarInteger(k),</span>
+<span id="L449">    Ordered(k) {</span>
+<span id="L450">        (keys) =&gt; {</span>
+<span id="L451">            first := Array.get(keys, 0)?;</span>
+<span id="L452">            (minimum, maximum) := fold(</span>
+<span id="L453">                match {</span>
+<span id="L454">                    ((low, high), k) =&gt; {</span>
+<span id="L455">                        a := match (k &lt; low) {</span>
+<span id="L456">                            (true) =&gt; k,</span>
+<span id="L457">                            (false) =&gt; low</span>
+<span id="L458">                        };</span>
+<span id="L459">                        b := match (k &gt; high) {</span>
+<span id="L460">                            (true) =&gt; k,</span>
+<span id="L461">                            (false) =&gt; high</span>
+<span id="L462">                        };</span>
+<span id="L463">                        (a, b)</span>
+<span id="L464">                    },</span>
+<span id="L465">                },</span>
+<span id="L466">                (first, first),</span>
+<span id="L467">                keys</span>
+<span id="L468">            );</span>
+<span id="L469">            lo := keyIndex(minimum);</span>
+<span id="L470">            hi := keyIndex(maximum);</span>
+<span id="L471">            match (hi - lo &lt; 65536 &amp;&amp; (hi - lo) / 4 &lt; Array.size(keys)) {</span>
+<span id="L472">                (true) =&gt; Some((lo, hi - lo + 1)),</span>
+<span id="L473">                (false) =&gt; None,</span>
+<span id="L474">            }</span>
+<span id="L475">        },</span>
+<span id="L476">    }</span>
+<span id="L477">    // Observe the first occurrence in input order. The same checked</span>
+<span id="L478">    // bounds as counting sort keep the bitset proportional to the input.</span>
+<span id="L479">    @tailrec</span>
+<span id="L480">    markDistinct :: Array(a) -&gt; usize -&gt; usize -&gt; Array(u64) -&gt; Array(a) -&gt; Array(a) where ScalarInteger(</span>
+<span id="L481">        a</span>
+<span id="L482">    ) {</span>
+<span id="L483">        (xs, lo, i, seen, out) =&gt; match (Array.get(xs, i)) {</span>
+<span id="L484">            (None) =&gt; out,</span>
+<span id="L485">            (Some(x)) =&gt; {</span>
+<span id="L486">                delta := keyIndex(x) - lo;</span>
+<span id="L487">                slot := delta / 64;</span>
+<span id="L488">                bit: u64 = Int.shiftLeft(1, Int.wrapCast(delta % 64));</span>
+<span id="L489">                word := Array.get(seen, slot) orelse 0;</span>
+<span id="L490">                match (Int.bitAnd(word, bit) == 0) {</span>
+<span id="L491">                    (false) =&gt; markDistinct(xs, lo, i + 1, seen, out),</span>
+<span id="L492">                    (true) =&gt; {</span>
+<span id="L493">                        next := Array.replace(seen, slot, word + bit) orelse [];</span>
+<span id="L494">                        markDistinct(xs, lo, i + 1, next, Array.append(out, x))</span>
+<span id="L495">                    },</span>
+<span id="L496">                }</span>
+<span id="L497">            },</span>
+<span id="L498">        },</span>
+<span id="L499">    }</span>
+<span id="L500">    distinctIntegral :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where ScalarInteger(a),</span>
+<span id="L501">    Ordered(a),</span>
+<span id="L502">    Hashable(a),</span>
+<span id="L503">    Equatable(a) {</span>
+<span id="L504">        (xs) =&gt; match (bounds(xs)) {</span>
+<span id="L505">            (Some((lo, count))) =&gt; {</span>
+<span id="L506">                empty := map(_ =&gt; 0, range(0, Int.wrapCast((count + 63) / 64)));</span>
+<span id="L507">                limit := match (count &lt; Array.size(xs)) {</span>
+<span id="L508">                    (true) =&gt; count,</span>
+<span id="L509">                    (false) =&gt; Array.size(xs),</span>
+<span id="L510">                };</span>
+<span id="L511">                Ok(markDistinct(xs, lo, 0, empty, reserved(limit)))</span>
+<span id="L512">            },</span>
+<span id="L513">            (None) =&gt; distinctHashed(xs),</span>
+<span id="L514">        },</span>
+<span id="L515">    }</span>
+<span id="L516">    @tailrec</span>
+<span id="L517">    frequencies :: Array(k) -&gt; usize -&gt; usize -&gt; Array(usize) -&gt; Array(k) -&gt; (</span>
+<span id="L518">        Array(usize),</span>
+<span id="L519">        Array(k)</span>
+<span id="L520">    ) where ScalarInteger(k) {</span>
+<span id="L521">        (keys, lo, i, sizes, order) =&gt; match (Array.get(keys, i)) {</span>
+<span id="L522">            (Some(k)) =&gt; {</span>
+<span id="L523">                slot := keyIndex(k) - lo;</span>
+<span id="L524">                n := Array.get(sizes, slot) orelse 0;</span>
+<span id="L525">                next := Array.replace(sizes, slot, n + 1) orelse [];</span>
+<span id="L526">                match (n) {</span>
+<span id="L527">                    (0) =&gt; frequencies(keys, lo, i + 1, next, Array.append(order, k)),</span>
+<span id="L528">                    (_) =&gt; frequencies(keys, lo, i + 1, next, order),</span>
+<span id="L529">                }</span>
+<span id="L530">            },</span>
+<span id="L531">            (None) =&gt; (sizes, order),</span>
+<span id="L532">        },</span>
+<span id="L533">    }</span>
+<span id="L534">    groupIntegral :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array((k, Array(a))) where ScalarInteger(k),</span>
+<span id="L535">    Ordered(k) {</span>
+<span id="L536">        (key, xs) =&gt; {</span>
+<span id="L537">            keys := keysFrom(key, xs, 0, reserved(Array.size(xs)));</span>
+<span id="L538">            match (bounds(keys)) {</span>
+<span id="L539">                (Some((lo, count))) =&gt; {</span>
+<span id="L540">                    empty := map(_ =&gt; 0, range(0, Int.wrapCast(count)));</span>
+<span id="L541">                    (counts, order) := frequencies(keys, lo, 0, empty, reserved(count));</span>
+<span id="L542">                    starts := offsets(counts, 0, 0);</span>
+<span id="L543">                    (ends, sorted) := scatter(keys, xs, lo, 0, starts, xs);</span>
+<span id="L544">                    map(</span>
+<span id="L545">                        fn(k) {</span>
+<span id="L546">                            slot := keyIndex(k) - lo;</span>
+<span id="L547">                            first := match (slot) {</span>
+<span id="L548">                                (0) =&gt; 0,</span>
+<span id="L549">                                (_) =&gt; Array.get(ends, slot - 1) orelse 0</span>
+<span id="L550">                            };</span>
+<span id="L551">                            end := Array.get(ends, slot) orelse first;</span>
+<span id="L552">                            (k, copyRange(first, end, sorted))</span>
+<span id="L553">                        },</span>
+<span id="L554">                        order</span>
+<span id="L555">                    )</span>
+<span id="L556">                },</span>
+<span id="L557">                (None) =&gt; {</span>
+<span id="L558">                    pairs := Array.zip(keys, xs);</span>
+<span id="L559">                    (groups, links) := groupFrom(</span>
+<span id="L560">                        match { ((k, _)) =&gt; k },</span>
+<span id="L561">                        pairs,</span>
+<span id="L562">                        0,</span>
+<span id="L563">                        Dict.empty(),</span>
+<span id="L564">                        [],</span>
+<span id="L565">                        []</span>
+<span id="L566">                    );</span>
+<span id="L567">                    map(</span>
+<span id="L568">                        match {</span>
+<span id="L569">                            ((k, start, _)) =&gt; {</span>
+<span id="L570">                                rows := gather(pairs, links, start, []);</span>
+<span id="L571">                                (k, map(match { ((_, x)) =&gt; x }, rows))</span>
+<span id="L572">                            },</span>
+<span id="L573">                        },</span>
+<span id="L574">                        groups</span>
+<span id="L575">                    )</span>
+<span id="L576">                },</span>
+<span id="L577">            }</span>
+<span id="L578">        },</span>
+<span id="L579">    }</span>
+<span id="L580">    pub groupBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array((k, Array(a))) where Ordered(k) {</span>
+<span id="L581">        (key, xs) =&gt; {</span>
+<span id="L582">            (groups, links) := groupFrom(key, xs, 0, Dict.empty(), [], []);</span>
+<span id="L583">            map(</span>
+<span id="L584">                match {</span>
+<span id="L585">                    ((k, start, _)) =&gt; (k, gather(xs, links, start, [])),</span>
+<span id="L586">                },</span>
+<span id="L587">                groups</span>
+<span id="L588">            )</span>
+<span id="L589">        },</span>
+<span id="L590">    }</span>
+<span id="L591">    insertGroup :: Dict.Map(k, usize) -&gt; k -&gt; usize -&gt; Dict.Map(k, usize) where Ordered(k) {</span>
+<span id="L592">        (positions, k, slot) if (k == k) =&gt; Dict.insert(positions, k, slot),</span>
+<span id="L593">        (positions, _, _) =&gt; positions,</span>
+<span id="L594">    }</span>
+<span id="L595">    // Store one accumulator per distinct key, in first-seen order.</span>
+<span id="L596">    // An unordered key gets its own entry just as it does in groupBy.</span>
+<span id="L597">    @tailrec</span>
+<span id="L598">    foldGroups :: (a -&gt;{e} k) -&gt; ((s, a) -&gt;{e} s) -&gt; ((s, a) -&gt;{e} s) -&gt; s -&gt; (usize -&gt; Option(a)) -&gt; usize -&gt;</span>
+<span id="L599">        Dict.Map(k, usize) -&gt; Array((k, s)) -&gt;{e} Array((k, s)) where Ordered(k) {</span>
+<span id="L600">        (key, step, begin, initial, xs, i, positions, groups) =&gt; match (xs(i)) {</span>
+<span id="L601">            (None) =&gt; groups,</span>
+<span id="L602">            (Some(x)) =&gt; {</span>
+<span id="L603">                k := key(x);</span>
+<span id="L604">                slot := Dict.get(positions, k) orelse Array.size(groups);</span>
+<span id="L605">                match (Array.get(groups, slot)) {</span>
+<span id="L606">                    (Some((first, value))) =&gt; {</span>
+<span id="L607">                        updated := Array.replace(groups, slot, (first, step((value, x)))) orelse [];</span>
+<span id="L608">                        foldGroups(key, step, begin, initial, xs, i + 1, positions, updated)</span>
+<span id="L609">                    },</span>
+<span id="L610">                    (None) =&gt; {</span>
+<span id="L611">                        next := insertGroup(positions, k, slot);</span>
+<span id="L612">                        row := (k, begin((initial, x)));</span>
+<span id="L613">                        foldGroups(key, step, begin, initial, xs, i + 1, next, Array.append(groups, row))</span>
+<span id="L614">                    },</span>
+<span id="L615">                }</span>
+<span id="L616">            },</span>
+<span id="L617">        },</span>
+<span id="L618">    }</span>
+<span id="L619">    foldPairs :: (a -&gt;{e} k) -&gt; ((s, a) -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array((k, s)) where Ordered(k) {</span>
+<span id="L620">        (key, step, initial, xs) =&gt; foldGroups(key, step, step, initial, Array.get(xs), 0, Dict.empty(), []),</span>
+<span id="L621">    }</span>
+<span id="L622">    pub foldBy :: (a -&gt;{e} k) -&gt; (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array((k, s)) where Ordered(k) {</span>
+<span id="L623">        (key, step, initial, xs) =&gt; foldPairs(key, match { ((a, x)) =&gt; step(a, x) }, initial, xs),</span>
+<span id="L624">    }</span>
+<span id="L625">    countStep :: (usize, a) -&gt;{e} usize { ((n, _)) =&gt; n + 1 }</span>
+<span id="L626">    firstGroup :: (a, a) -&gt;{e} a { ((_, x)) =&gt; x }</span>
+<span id="L627">    // The first element of a group is already its accumulator. Keep</span>
+<span id="L628">    // the two paths in the same loop, without allocating group arrays.</span>
+<span id="L629">    reducePairs :: (a -&gt;{e} k) -&gt; ((a, a) -&gt;{e} a) -&gt; Array(a) -&gt;{e} Array((k, a)) where Ordered(k) {</span>
+<span id="L630">        (key, step, xs) =&gt; match (Array.get(xs, 0)) {</span>
+<span id="L631">            (None) =&gt; [],</span>
+<span id="L632">            (Some(head)) =&gt; foldGroups(key, step, firstGroup, head, Array.get(xs), 0, Dict.empty(), []),</span>
+<span id="L633">        },</span>
+<span id="L634">    }</span>
+<span id="L635">    pub reduceBy :: (a -&gt;{e} k) -&gt; (a -&gt; a -&gt;{e} a) -&gt; Array(a) -&gt;{e} Array((k, a)) where Ordered(k) {</span>
+<span id="L636">        (key, step, xs) =&gt; reducePairs(key, match { ((a, x)) =&gt; step(a, x) }, xs),</span>
+<span id="L637">    }</span>
+<span id="L638">    pub countBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array((k, usize)) where Ordered(k) {</span>
+<span id="L639">        (key, xs) =&gt; foldPairs(key, countStep, 0, xs),</span>
+<span id="L640">    }</span>
+<span id="L641">    // The same grouping loop accepts an array reader or a range reader.</span>
+<span id="L642">    // The reader is pure. Key and reducer effects stay in input order.</span>
+<span id="L643">    rangeAt :: i32 -&gt; i32 -&gt; usize -&gt; Option(i32) {</span>
+<span id="L644">        (lo, end, i) if (i &lt; sizeRange(lo, end)) =&gt; Some(lo + Int.wrapCast(i)),</span>
+<span id="L645">        (_, _, _) =&gt; None,</span>
+<span id="L646">    }</span>
+<span id="L647">    foldPairsRange :: (i32 -&gt;{e} k) -&gt; ((s, i32) -&gt;{e} s) -&gt; s -&gt; i32 -&gt; i32 -&gt;{e} Array((k, s)) where Ordered(k) {</span>
+<span id="L648">        (key, step, initial, lo, end) =&gt;</span>
+<span id="L649">            foldGroups(key, step, step, initial, rangeAt(lo, end), 0, Dict.empty(), []),</span>
+<span id="L650">    }</span>
+<span id="L651">    reducePairsRange :: (i32 -&gt;{e} k) -&gt; ((i32, i32) -&gt;{e} i32) -&gt; i32 -&gt; i32 -&gt;{e} Array((k, i32)) where Ordered(k) {</span>
+<span id="L652">        (key, step, lo, end) =&gt;</span>
+<span id="L653">            foldGroups(key, step, firstGroup, lo, rangeAt(lo, end), 0, Dict.empty(), []),</span>
+<span id="L654">    }</span>
+<span id="L655">    foldByRange :: (i32 -&gt;{e} k) -&gt; (s -&gt; i32 -&gt;{e} s) -&gt; s -&gt; i32 -&gt; i32 -&gt;{e} Array((k, s)) where Ordered(k) {</span>
+<span id="L656">        (key, step, initial, lo, end) =&gt;</span>
+<span id="L657">            foldPairsRange(key, match { ((a, x)) =&gt; step(a, x) }, initial, lo, end),</span>
+<span id="L658">    }</span>
+<span id="L659">    reduceByRange :: (i32 -&gt;{e} k) -&gt; (i32 -&gt; i32 -&gt;{e} i32) -&gt; i32 -&gt; i32 -&gt;{e} Array((k, i32)) where Ordered(k) {</span>
+<span id="L660">        (key, step, lo, end) =&gt; reducePairsRange(key, match { ((a, x)) =&gt; step(a, x) }, lo, end),</span>
+<span id="L661">    }</span>
+<span id="L662">    countByRange :: (i32 -&gt;{e} k) -&gt; i32 -&gt; i32 -&gt;{e} Array((k, usize)) where Ordered(k) {</span>
+<span id="L663">        (key, lo, end) =&gt; foldPairsRange(key, countStep, 0, lo, end),</span>
+<span id="L664">    }</span>
+<span id="L665">    // Integer keys up to the machine width have a lossless index.</span>
+<span id="L666">    // Keep only one-based row numbers in the table. The original key</span>
+<span id="L667">    // already lives in the output row, alongside its accumulator.</span>
+<span id="L668">    groupHome :: usize -&gt; usize -&gt; usize {</span>
+<span id="L669">        (id, mask) =&gt; {</span>
+<span id="L670">            // Keep consecutive small signed keys in consecutive slots.</span>
+<span id="L671">            // Fold the upper words into the index for aligned keys. An</span>
+<span id="L672">            // odd multiplier permutes residues modulo a power of two.</span>
+<span id="L673">            hi := Int.shiftRight(id + 32768, 16);</span>
+<span id="L674">            words := Int.bitXor(hi, Int.bitXor(Int.shiftRight(hi, 16), Int.shiftRight(hi, 32)));</span>
+<span id="L675">            Int.bitAnd(id + words * 3, mask)</span>
+<span id="L676">        },</span>
+<span id="L677">    }</span>
+<span id="L678">    // Compute a secondary stride only after a collision. Every odd</span>
+<span id="L679">    // stride visits the entire table, whose size is a power of two.</span>
+<span id="L680">    groupNext :: usize -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L681">        (id, i, cap) =&gt; {</span>
+<span id="L682">            stride := 1 + 2 * Int.shiftRight(id * 11400714819323198485, 48);</span>
+<span id="L683">            Int.bitAnd(i + stride, cap - 1)</span>
+<span id="L684">        },</span>
+<span id="L685">    }</span>
+<span id="L686">    @tailrec</span>
+<span id="L687">    groupSlot :: Array(usize) -&gt; Array((k, s)) -&gt; usize -&gt; usize -&gt; (usize, usize)</span>
+<span id="L688">        where ScalarInteger(k) {</span>
+<span id="L689">        (slots, rows, id, i) =&gt; {</span>
+<span id="L690">            n := Array.get(slots, i) orelse 0;</span>
+<span id="L691">            match (Array.get(rows, n - 1)) {</span>
+<span id="L692">                (None) =&gt; (i, 0),</span>
+<span id="L693">                (Some((k, _))) if (keyIndex(k) == id) =&gt; (i, n),</span>
+<span id="L694">                (_) =&gt; groupSlot(slots, rows, id, groupNext(id, i, Array.size(slots))),</span>
+<span id="L695">            }</span>
+<span id="L696">        },</span>
+<span id="L697">    }</span>
+<span id="L698">    // A consecutive run, including a run across zero, needs no</span>
+<span id="L699">    // index. Unsigned subtraction also handles negative initial keys.</span>
+<span id="L700">    // A gap or out-of-order insertion builds the table exactly once.</span>
+<span id="L701">    groupPosition :: Array(usize) -&gt; Array((k, s)) -&gt; usize -&gt; usize -&gt; usize -&gt; (usize, usize) where ScalarInteger(k) {</span>
+<span id="L702">        (_, _, id, base, 0) =&gt; (id - base, id - base + 1),</span>
+<span id="L703">        (slots, rows, id, _, cap) =&gt; groupSlot(slots, rows, id, groupHome(id, cap - 1)),</span>
+<span id="L704">    }</span>
+<span id="L705">    groupBase :: usize -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L706">        (0, id, _) =&gt; id,</span>
+<span id="L707">        (_, _, base) =&gt; base,</span>
+<span id="L708">    }</span>
+<span id="L709">    @tailrec</span>
+<span id="L710">    tableSize :: usize -&gt; usize -&gt; usize {</span>
+<span id="L711">        (n, cap) if (n &gt; cap - cap / 4) =&gt; tableSize(n, cap * 2),</span>
+<span id="L712">        (_, cap) =&gt; cap,</span>
+<span id="L713">    }</span>
+<span id="L714">    // The rows already contain one entry per distinct key.</span>
+<span id="L715">    @tailrec</span>
+<span id="L716">    vacant :: Array(usize) -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L717">        (slots, i, _) if (Array.get(slots, i) == Some(0)) =&gt; i,</span>
+<span id="L718">        (slots, i, id) =&gt; vacant(slots, groupNext(id, i, Array.size(slots)), id),</span>
+<span id="L719">    }</span>
+<span id="L720">    @tailrec</span>
+<span id="L721">    groupTable :: usize -&gt; Array(usize) -&gt; Array(usize) {</span>
+<span id="L722">        (n, xs) if (n == 0) =&gt; xs,</span>
+<span id="L723">        (n, xs) =&gt; groupTable(n - 1, Array.append(xs, 0)),</span>
+<span id="L724">    }</span>
+<span id="L725">    @tailrec</span>
+<span id="L726">    reindex :: Array((k, s)) -&gt; usize -&gt; Array(usize) -&gt; Array(usize) where ScalarInteger(k) {</span>
+<span id="L727">        (rows, i, slots) =&gt; match (Array.get(rows, i)) {</span>
+<span id="L728">            (None) =&gt; slots,</span>
+<span id="L729">            (Some((k, _))) =&gt; {</span>
+<span id="L730">                id := keyIndex(k);</span>
+<span id="L731">                at := vacant(slots, groupHome(id, Array.size(slots) - 1), id);</span>
+<span id="L732">                reindex(rows, i + 1, Array.replace(slots, at, i + 1) orelse [])</span>
+<span id="L733">            },</span>
+<span id="L734">        },</span>
+<span id="L735">    }</span>
+<span id="L736">    growIndex :: Array((k, s)) -&gt; Array(usize) -&gt; usize -&gt; usize -&gt; Array(usize) where ScalarInteger(k) {</span>
+<span id="L737">        (rows, slots, at, 0) if (at == Array.size(rows) - 1) =&gt; slots,</span>
+<span id="L738">        (rows, _, _, cap) if (Array.size(rows) &gt; cap - cap / 4) =&gt; {</span>
+<span id="L739">            n := tableSize(Array.size(rows), 8);</span>
+<span id="L740">            reindex(rows, 0, groupTable(n, reserved(n)))</span>
+<span id="L741">        },</span>
+<span id="L742">        (rows, slots, at, _) =&gt; Array.replace(slots, at, Array.size(rows)) orelse [],</span>
+<span id="L743">    }</span>
+<span id="L744">    @tailrec</span>
+<span id="L745">    foldIndexed :: (a -&gt;{e} k) -&gt; ((s, a) -&gt;{e} s) -&gt; ((s, a) -&gt;{e} s) -&gt; s -&gt; (usize -&gt; Option(a)) -&gt; usize -&gt; usize -&gt;</span>
+<span id="L746">        Array(usize) -&gt; Array((k, s)) -&gt;{e} Array((k, s)) where ScalarInteger(k) {</span>
+<span id="L747">        (key, step, begin, initial, xs, i, start, slots, rows) =&gt; match (xs(i)) {</span>
+<span id="L748">            (None) =&gt; rows,</span>
+<span id="L749">            (Some(x)) =&gt; {</span>
+<span id="L750">                k := key(x);</span>
+<span id="L751">                id := keyIndex(k);</span>
+<span id="L752">                cap := Array.size(slots);</span>
+<span id="L753">                base := groupBase(Array.size(rows), id, start);</span>
+<span id="L754">                (at, n) := groupPosition(slots, rows, id, base, cap);</span>
+<span id="L755">                match (Array.get(rows, n - 1)) {</span>
+<span id="L756">                    (Some((first, value))) =&gt; {</span>
+<span id="L757">                        updated := Array.replace(rows, n - 1, (first, step((value, x)))) orelse [];</span>
+<span id="L758">                        foldIndexed(key, step, begin, initial, xs, i + 1, base, slots, updated)</span>
+<span id="L759">                    },</span>
+<span id="L760">                    (None) =&gt; {</span>
+<span id="L761">                        more := Array.append(rows, (k, begin((initial, x))));</span>
+<span id="L762">                        next := growIndex(more, slots, at, cap);</span>
+<span id="L763">                        foldIndexed(key, step, begin, initial, xs, i + 1, base, next, more)</span>
+<span id="L764">                    },</span>
+<span id="L765">                }</span>
+<span id="L766">            },</span>
+<span id="L767">        },</span>
+<span id="L768">    }</span>
+<span id="L769">    foldIntegral :: (a -&gt;{e} k) -&gt; ((s, a) -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array((k, s)) where ScalarInteger(k) {</span>
+<span id="L770">        (key, step, initial, xs) =&gt; foldIndexed(key, step, step, initial, Array.get(xs), 0, 0, [], []),</span>
+<span id="L771">    }</span>
+<span id="L772">    reduceIntegral :: (a -&gt;{e} k) -&gt; ((a, a) -&gt;{e} a) -&gt; Array(a) -&gt;{e} Array((k, a)) where ScalarInteger(k) {</span>
+<span id="L773">        (key, step, xs) =&gt; match (Array.get(xs, 0)) {</span>
+<span id="L774">            (None) =&gt; [],</span>
+<span id="L775">            (Some(head)) =&gt; foldIndexed(</span>
+<span id="L776">                key, step, firstGroup, head, Array.get(xs), 0, 0, [], []</span>
+<span id="L777">            ),</span>
+<span id="L778">        },</span>
+<span id="L779">    }</span>
+<span id="L780">    foldIntegralRange :: (i32 -&gt;{e} k) -&gt; ((s, i32) -&gt;{e} s) -&gt; s -&gt; i32 -&gt; i32 -&gt;{e} Array((k, s)) where ScalarInteger(k) {</span>
+<span id="L781">        (key, step, initial, lo, end) =&gt;</span>
+<span id="L782">            foldIndexed(key, step, step, initial, rangeAt(lo, end), 0, 0, [], []),</span>
+<span id="L783">    }</span>
+<span id="L784">    reduceIntegralRange :: (i32 -&gt;{e} k) -&gt; ((i32, i32) -&gt;{e} i32) -&gt; i32 -&gt; i32 -&gt;{e} Array((k, i32)) where ScalarInteger(k) {</span>
+<span id="L785">        (key, step, lo, end) =&gt;</span>
+<span id="L786">            foldIndexed(key, step, firstGroup, lo, rangeAt(lo, end), 0, 0, [], []),</span>
+<span id="L787">    }</span>
+<span id="L788">    // Merge adjacent runs into the other buffer. On ties the left</span>
+<span id="L789">    // item wins, including when both floating point keys are unordered.</span>
+<span id="L790">    writeAt :: Array(a) -&gt; usize -&gt; a -&gt; Array(a) {</span>
+<span id="L791">        (xs, i, x) if (i == Array.size(xs)) =&gt; Array.append(xs, x),</span>
+<span id="L792">        (xs, i, x) =&gt; Array.replace(xs, i, x) orelse [],</span>
+<span id="L793">    }</span>
+<span id="L794">    @tailrec</span>
+<span id="L795">    mergeRuns :: Array((k, a)) -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt; Array((k, a)) -&gt; Array((k, a)) where Ordered(</span>
+<span id="L796">        k</span>
+<span id="L797">    ) {</span>
+<span id="L798">        (_, i, mid, j, end, out) if (i == mid &amp;&amp; j == end) =&gt; out,</span>
+<span id="L799">        (xs, i, mid, j, end, out) =&gt; {</span>
+<span id="L800">            pos := i + (j - mid);</span>
+<span id="L801">            match {</span>
+<span id="L802">                (Some((l, _)), Some((r, x))) if (</span>
+<span id="L803">                    j &lt; end &amp;&amp; (i == mid || r &lt; l || (l != l &amp;&amp; r == r))</span>
+<span id="L804">                ) =&gt; mergeRuns(xs, i, mid, j + 1, end, writeAt(out, pos, (r, x))),</span>
+<span id="L805">                (Some(x), _) =&gt; mergeRuns(xs, i + 1, mid, j, end, writeAt(out, pos, x)),</span>
+<span id="L806">                (_, _) =&gt; out,</span>
+<span id="L807">            }(Array.get(xs, i), Array.get(xs, j))</span>
+<span id="L808">        },</span>
+<span id="L809">    }</span>
+<span id="L810">    runEnd :: usize -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L811">        (lo, width, n) if (width &lt; n - lo) =&gt; lo + width,</span>
+<span id="L812">        (_, _, n) =&gt; n,</span>
+<span id="L813">    }</span>
+<span id="L814">    @tailrec</span>
+<span id="L815">    mergePass :: Array((k, a)) -&gt; usize -&gt; usize -&gt; Array((k, a)) -&gt; Array((k, a)) where Ordered(k) {</span>
+<span id="L816">        (xs, width, _, _) if (width &gt;= Array.size(xs)) =&gt; xs,</span>
+<span id="L817">        (xs, width, lo, out) if (lo == Array.size(xs)) =&gt; mergePass(out, width + width, 0, xs),</span>
+<span id="L818">        (xs, width, lo, out) =&gt; {</span>
+<span id="L819">            n := Array.size(xs);</span>
+<span id="L820">            mid := runEnd(lo, width, n);</span>
+<span id="L821">            end := runEnd(mid, width, n);</span>
+<span id="L822">            merged := mergeRuns(xs, lo, mid, mid, end, out);</span>
+<span id="L823">            mergePass(xs, width, end, merged)</span>
+<span id="L824">        },</span>
+<span id="L825">    }</span>
+<span id="L826">    @tailrec</span>
+<span id="L827">    decorate :: (a -&gt;{e} k) -&gt; Array(a) -&gt; usize -&gt; Array((k, a)) -&gt;{e} Array((k, a)) {</span>
+<span id="L828">        (key, xs, i, out) =&gt; match {</span>
+<span id="L829">            (None) =&gt; out,</span>
+<span id="L830">            (Some(x)) =&gt; decorate(key, xs, i + 1, Array.append(out, (key(x), x))),</span>
+<span id="L831">        }(Array.get(xs, i)),</span>
+<span id="L832">    }</span>
+<span id="L833">    @tailrec</span>
+<span id="L834">    offsets :: Array(usize) -&gt; usize -&gt; usize -&gt; Array(usize) {</span>
+<span id="L835">        (sizes, i, start) =&gt; match (Array.get(sizes, i)) {</span>
+<span id="L836">            (Some(n)) =&gt; offsets(Array.replace(sizes, i, start) orelse [], i + 1, start + n),</span>
+<span id="L837">            (None) =&gt; sizes,</span>
+<span id="L838">        },</span>
+<span id="L839">    }</span>
+<span id="L840">    @tailrec</span>
+<span id="L841">    scatter :: Array(k) -&gt; Array(a) -&gt; usize -&gt; usize -&gt; Array(usize) -&gt; Array(a) -&gt; (</span>
+<span id="L842">        Array(usize),</span>
+<span id="L843">        Array(a)</span>
+<span id="L844">    ) where ScalarInteger(k) {</span>
+<span id="L845">        (keys, xs, lo, i, positions, out) =&gt; match (Array.get(keys, i), Array.get(xs, i)) {</span>
+<span id="L846">            (Some(k), Some(x)) =&gt; {</span>
+<span id="L847">                slot := keyIndex(k) - lo;</span>
+<span id="L848">                pos := Array.get(positions, slot) orelse 0;</span>
+<span id="L849">                next := Array.replace(positions, slot, pos + 1) orelse [];</span>
+<span id="L850">                scatter(keys, xs, lo, i + 1, next, Array.replace(out, pos, x) orelse [])</span>
+<span id="L851">            },</span>
+<span id="L852">            (_, _) =&gt; (positions, out),</span>
+<span id="L853">        },</span>
+<span id="L854">    }</span>
+<span id="L855">    sortIntegral :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array(a) where ScalarInteger(k),</span>
+<span id="L856">    Ordered(k) {</span>
+<span id="L857">        (key, xs) =&gt; {</span>
+<span id="L858">            keys := keysFrom(key, xs, 0, reserved(Array.size(xs)));</span>
+<span id="L859">            match (bounds(keys)) {</span>
+<span id="L860">                (Some((lo, count))) =&gt; {</span>
+<span id="L861">                    empty := map(_ =&gt; 0, range(0, Int.wrapCast(count)));</span>
+<span id="L862">                    sizes := fold(</span>
+<span id="L863">                        fn(table, k) {</span>
+<span id="L864">                            slot := keyIndex(k) - lo;</span>
+<span id="L865">                            size := Array.get(table, slot) orelse 0;</span>
+<span id="L866">                            Array.replace(table, slot, size + 1) orelse []</span>
+<span id="L867">                        },</span>
+<span id="L868">                        empty,</span>
+<span id="L869">                        keys</span>
+<span id="L870">                    );</span>
+<span id="L871">                    (_, sorted) := scatter(keys, xs, lo, 0, offsets(sizes, 0, 0), xs);</span>
+<span id="L872">                    sorted</span>
+<span id="L873">                },</span>
+<span id="L874">                (None) =&gt; map(match { ((_, x)) =&gt; x }, mergePass(Array.zip(keys, xs), 1, 0, [])),</span>
+<span id="L875">            }</span>
+<span id="L876">        },</span>
+<span id="L877">    }</span>
+<span id="L878">    pub sortBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array(a) where Ordered(k) {</span>
+<span id="L879">        (key, xs) =&gt; {</span>
+<span id="L880">            pairs := decorate(key, xs, 0, []);</span>
+<span id="L881">            map(match { ((_, x)) =&gt; x }, mergePass(pairs, 1, 0, []))</span>
+<span id="L882">        },</span>
+<span id="L883">    }</span>
+<span id="L884">    pub sort :: Array(a) -&gt; Array(a) where Ordered(a) {</span>
+<span id="L885">        (xs) =&gt; sortBy(x =&gt; x, xs),</span>
+<span id="L886">    }</span>
+<span id="L887">}</span>
+<span id="L888"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

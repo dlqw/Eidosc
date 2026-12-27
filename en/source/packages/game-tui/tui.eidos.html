@@ -126,17 +126,17 @@
 <span id="L103">readKeys :: Array(i32) -&gt;{FFI} Array(i32) {</span>
 <span id="L104">    (xs) =&gt; match {</span>
 <span id="L105">        (0) =&gt; xs,</span>
-<span id="L106">        (key) =&gt; readKeys(Array.append(xs, key)),</span>
+<span id="L106">        (key) =&gt; readKeys(xs.append(key)),</span>
 <span id="L107">    }(unsafe { tui_key() }),</span>
 <span id="L108">}</span>
 <span id="L109"></span>
 <span id="L110">pub pressed :: Array(i32) -&gt; i32 -&gt; bool {</span>
-<span id="L111">    (keys, code) =&gt; Array.any(k =&gt; k == code, keys),</span>
+<span id="L111">    (keys, code) =&gt; keys.contains(code),</span>
 <span id="L112">}</span>
 <span id="L113"></span>
 <span id="L114">present :: Screen -&gt; Screen -&gt;{FFI} () {</span>
 <span id="L115">    (old, next) =&gt; {</span>
-<span id="L116">        _ := fold(</span>
+<span id="L116">        fold(</span>
 <span id="L117">            fn(acc, item) {</span>
 <span id="L118">                (i, c) := item;</span>
 <span id="L119">                unsafe { tui_write(i, Int.wrapCast(c)) }</span>
@@ -162,7 +162,7 @@
 <span id="L139">                    (1) =&gt; Screen(0, 0, []),</span>
 <span id="L140">                    (_) =&gt; old,</span>
 <span id="L141">                }(status);</span>
-<span id="L142">                _ := present(prev, frame);</span>
+<span id="L142">                present(prev, frame);</span>
 <span id="L143">                loop(step, view, next, frame)</span>
 <span id="L144">            },</span>
 <span id="L145">        }(status &lt; 0 || pressed(keys, 113) || pressed(keys, 3))</span>
@@ -174,7 +174,7 @@
 <span id="L151">        (Screen(w, h, xs)) =&gt; match {</span>
 <span id="L152">            (0) =&gt; false,</span>
 <span id="L153">            (_) =&gt; {</span>
-<span id="L154">                _ := loop(step, view, initial, Screen(0, 0, []));</span>
+<span id="L154">                loop(step, view, initial, Screen(0, 0, []));</span>
 <span id="L155">                true</span>
 <span id="L156">            },</span>
 <span id="L157">        }(unsafe { tui_open(w, h, ms) }),</span>
@@ -226,7 +226,7 @@
 <span id="L203"></span>
 <span id="L204">pub dump :: Screen -&gt;{FFI} () {</span>
 <span id="L205">    (s) =&gt; {</span>
-<span id="L206">        _ := fold(fn(acc, ch) { unsafe { tui_ascii(Int.wrapCast(ch)) } }, (), Text.bytes(plain(s)));</span>
+<span id="L206">        fold(fn(acc, ch) { unsafe { tui_ascii(Int.wrapCast(ch)) } }, (), Text.bytes(plain(s)));</span>
 <span id="L207">        unsafe { tui_ascii(10) }</span>
 <span id="L208">    },</span>
 <span id="L209">}</span>
@@ -263,6 +263,6 @@
 <span id="L240">    (s, widgets) =&gt; fold(drawOne, s, widgets),</span>
 <span id="L241">}</span>
 <span id="L242"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

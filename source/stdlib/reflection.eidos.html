@@ -31,17 +31,19 @@
 <span id="L8">}</span>
 <span id="L9">pub Variant :: union(s) { Constructor(Text, s, List(FieldType)) }</span>
 <span id="L10">pub Projections :: union(s) { Projections(List((i32, s))) }</span>
-<span id="L11">pub Implementation :: union(s) {</span>
-<span id="L12">    Implementation(Text, List((Text, FieldType)), List((Text, s)))</span>
-<span id="L13">}</span>
-<span id="L14">pub FieldType :: union {</span>
-<span id="L15">    NamedType(Text),</span>
-<span id="L16">    AppliedType(FieldType, FieldType),</span>
-<span id="L17">    TupleType(List(FieldType)),</span>
-<span id="L18">    FunctionType(FieldType, FieldType, FieldType),</span>
-<span id="L19">    QuantifiedType(List(Text), FieldType)</span>
-<span id="L20">}</span>
-<span id="L21"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L11">pub Replacements :: union(s) { Replacements(List((i32, s))) }</span>
+<span id="L12">pub Modifications :: union(s) { Modifications(List((i32, s))) }</span>
+<span id="L13">pub Implementation :: union(s) {</span>
+<span id="L14">    Implementation(Text, List((Text, FieldType)), List((Text, s)))</span>
+<span id="L15">}</span>
+<span id="L16">pub FieldType :: union {</span>
+<span id="L17">    NamedType(Text),</span>
+<span id="L18">    AppliedType(FieldType, FieldType),</span>
+<span id="L19">    TupleType(List(FieldType)),</span>
+<span id="L20">    FunctionType(FieldType, FieldType, FieldType),</span>
+<span id="L21">    QuantifiedType(List(Text), FieldType)</span>
+<span id="L22">}</span>
+<span id="L23"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

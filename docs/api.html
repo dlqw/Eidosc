@@ -23,21 +23,164 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" aria-current="page">接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 接口参考</div><h1 id="eidos-100-的标准库接口">Eidos 1.0.0 的标准库接口</h1>
-<p><a href="../source/src/expand/stage.rs.html">编译器测试</a>会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在<a href="compiler.html">类型查询命令</a>中使用 <code>--entry</code> 指定名称。</p>
-<p><a href="../source/src/prelude.eidos.html">基础声明</a>已经定义了 <code>Option(a)</code> 的 <code>None</code> 与 <code>Some(a)</code>、<code>Result(e, a)</code> 的 <code>Err(e)</code> 与 <code>Ok(a)</code>，以及 <code>List(a)</code> 的 <code>Nil</code> 与 <code>Cons(a, List(a))</code>。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 <code>E401</code>。</p>
-<p>运算符 <code>==</code> 和 <code>!=</code> 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的链表划分都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 <code>NaN</code> 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 <code>@noalloc</code> 会拒绝这些比较。</p>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" aria-current="page">接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 接口参考</div><h1 id="eidos-的标准库接口">Eidos 的标准库接口</h1>
+<p>本页已经收录了 1.10.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在<a href="compiler.html">类型查询命令</a>中使用 <code>--entry</code> 指定名称，以便核对本机工具包中的声明。</p>
+<p>基础声明已经定义了 <code>Option(a)</code> 的 <code>None</code> 与 <code>Some(a)</code>、<code>Result(e, a)</code> 的 <code>Err(e)</code> 与 <code>Ok(a)</code>，以及 <code>List(a)</code> 的 <code>Nil</code> 与 <code>Cons(a, List(a))</code>。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 <code>E401</code>。</p>
+<p>运算符 <code>==</code> 和 <code>!=</code> 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的存储方式都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 <code>NaN</code> 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 <code>@noalloc</code> 会拒绝这些比较。</p>
 <p>当程序使用 <code>show</code>、<code>trace</code>、<code>print</code>、<code>println</code> 或直接返回结果时，每个不透明值都会显示为 <code>&lt;opaque&gt;</code>。如果程序需要展示业务内容，定义模块可以通过公开函数返回可见的数据。</p>
+<h2 id="开发者怎样阅读输入输出接口的签名">开发者怎样阅读输入输出接口的签名</h2>
+<p><a href="language.html#4-%E6%95%88%E6%9E%9C%E4%B8%8E%E5%B0%81%E8%A3%85">语言指南</a>已经介绍了效应行。每条箭头都会说明对应的那次应用可以执行哪些操作。因为接口可以先保存回调，稍后再执行回调，所以开发者需要分别查看回调签名和外层函数的签名。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>效应成员</th>
+<th>1.4.0 的接口会执行哪些操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IO.Arguments</code></td>
+<td><code>args</code> 会读取程序参数。</td>
+</tr>
+<tr>
+<td><code>IO.Clock</code></td>
+<td><code>Clock</code> 会读取系统时间或单调时钟。</td>
+</tr>
+<tr>
+<td><code>IO.ConsoleRead</code></td>
+<td><code>Console.readBytes</code> 会读取标准输入。</td>
+</tr>
+<tr>
+<td><code>IO.ConsoleWrite</code></td>
+<td><code>print</code>、<code>println</code>、<code>trace</code> 和控制台输出函数会向输出流写入内容。</td>
+</tr>
+<tr>
+<td><code>IO.Entropy</code></td>
+<td><code>Random.fromSystem</code> 和 <code>Random.systemSeed</code> 会向系统请求种子。固定种子的计算会保持纯净。</td>
+</tr>
+<tr>
+<td><code>IO.Environment</code></td>
+<td><code>Env</code> 会读取环境变量。<code>Directory.current</code> 会读取当前工作目录。</td>
+</tr>
+<tr>
+<td><code>IO.FileRead</code></td>
+<td>文件读取、目录枚举、路径查询和元数据查询都会读取文件系统的信息。</td>
+</tr>
+<tr>
+<td><code>IO.FileWrite</code></td>
+<td>文件写入、目录修改、文件发布和独占文件锁都可能会改变文件系统的状态。</td>
+</tr>
+<tr>
+<td><code>IO.Hardware</code></td>
+<td>处理器控制、内存映射的设备访问和端口操作都会访问硬件。</td>
+</tr>
+<tr>
+<td><code>IO.Memory</code></td>
+<td>显式分配和原始内存操作会访问内存。</td>
+</tr>
+<tr>
+<td><code>IO.Network</code></td>
+<td>套接字操作以及带作用域的 TCP 和 UDP 接口会使用网络。</td>
+</tr>
+<tr>
+<td><code>IO.Process</code></td>
+<td>进程查询和子进程执行会访问宿主系统。程序把输出重定向到文件时，还会需要 <code>IO.FileWrite</code>。</td>
+</tr>
+<tr>
+<td><code>IO.Shared</code></td>
+<td>原子操作、互斥量和条件通知会访问共享状态。</td>
+</tr>
+<tr>
+<td><code>IO.Sleep</code></td>
+<td><code>Thread.sleepMillis</code> 会让当前线程休眠。</td>
+</tr>
+<tr>
+<td><code>IO.Wait</code></td>
+<td>条件等待会阻塞线程。<code>Async.waitForChange</code> 还会使用 <code>IO.Shared</code> 和 <code>IO.Clock</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>文件的字节读写回调和可传递的网络服务都会使用共享锁，并且可能会在等待锁时休眠，所以它们的公开签名已经列出了这两项效应。<code>Async.withTask</code> 和 <code>Async.withChannel</code> 仍然会接受带有 <code>IO</code> 的回调。因为取消检查可以执行任意 <code>IO</code> 操作，所以调用这项检查的接口也会保留 <code>IO</code>。</p>
 <h2 id="协议与序列化">协议与序列化</h2>
-<p><a href="protocols.html">协议方法</a>会根据接收者选择实例。<code>map</code> 会转换容器内的值，<code>bind</code> 会把成功的结果传给下一步。<code>serialize</code> 会生成 JSON 文本。<a href="../source/src/prelude.eidos.html">标准实例</a>会把非有限浮点数和 <code>None</code> 编码成 <code>null</code>。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>bind :: a(b) -&gt; (b -&gt; a(c)) -&gt; a(c) where Bind(a)
+<p><a href="protocols.html">协议方法</a>会根据接收者选择实例。<code>map</code> 会转换容器内的值，<code>bind</code> 会把成功的结果传给下一步。<code>serialize</code> 会生成 JSON 文本。标准实例会把非有限浮点数和 <code>None</code> 编码成 <code>null</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>bind :: f(a) -&gt; (a -&gt;{e} f(b)) -&gt;{e} f(b) where Bind(f)
+Collections.append :: a -&gt; f(a) -&gt; f(a) where Collections.Appendable(f)
+Collections.at :: usize -&gt; f(a) -&gt; Option(a) where Collections.Indexable(f)
+Collections.contains :: k -&gt; t -&gt; bool where Collections.Contains((k, t))
+Collections.foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; f(a) -&gt;{e} s where Collections.Foldable(f)
+Collections.isEmpty :: t -&gt; bool where Collections.Sized(t)
+Collections.member :: t -&gt; bool where Collections.Contains(t)
+Collections.reverse :: t -&gt; t where Collections.Reversible(t)
+Collections.size :: t -&gt; usize where Collections.Sized(t)
 map :: (a -&gt; b) -&gt; f(a) -&gt; f(b) where Functor(f)
 serialize :: a -&gt; Text where Serialize(a)
 mapEffect :: (a -&gt;{e0} b) -&gt; c(a) -&gt;{e0} c(b) where Traverse(c)
 </code></pre></div><p><a href="../source/examples/traverse.eidos.html">通用遍历示例</a>会让 <code>mapEffect</code> 依次访问数组、链表、可选值和结果。回调的效果会被保留在遍历函数的返回箭头中。原有 <code>Functor</code> 的 <code>map</code> 仍然要求纯回调。</p>
-<h2 id="unicode-与-json">Unicode 与 JSON</h2>
+<h2 id="二进制记录与数据验证">二进制记录与数据验证</h2>
+<p>我们可以<a href="records.html">在记录声明上派生编解码和验证方法</a>，也可以为自定义类型实现 <code>BinaryCodec</code> 和 <code>Validate</code> 协议。解码函数不会自动调用 <code>validate</code>。</p>
+<p><code>Binary.decode</code> 要求输入恰好包含一个值。<code>Binary.decodeWithLimits(depth, items, bytes)</code> 还会限制嵌套深度和所有集合的元素总数。默认上限分别为 256 层和 16,777,216 个元素。<code>Binary.At(offset, reason)</code> 会报告从零开始计算的字节偏移量。如果输入包含多个连续的值，我们可以把 <code>readBinary</code> 返回的 <code>Binary.Input</code> 传给下一次读取。<code>Binary.startText</code> 会读取所给文本的 UTF-8 字节。我们调用 <code>enter</code>、<code>readTag</code> 或 <code>readCount</code> 并且成功进入下一层后，还需要在读完这一层时调用 <code>leave</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Binary.encode :: a -&gt; Array(u8) where BinaryCodec(a)
+Binary.decode :: Array(u8) -&gt; Result(Binary.Error, a) where BinaryCodec(a)
+Binary.decodeWithLimits :: usize -&gt; usize -&gt; Array(u8) -&gt; Result(Binary.Error, a) where BinaryCodec(a)
+Binary.start :: Array(u8) -&gt; Binary.Input
+Binary.startText :: Text -&gt; Binary.Input
+Binary.offset :: Binary.Input -&gt; usize
+Binary.done :: Binary.Input -&gt; bool
+Binary.enter :: Binary.Input -&gt; Result(Binary.Error, Binary.Input)
+Binary.leave :: Binary.Input -&gt; Binary.Input
+Binary.putIndex :: Array(u8) -&gt; usize -&gt; Array(u8)
+Binary.readIndex :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.readTag :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.unknownTag :: Binary.Input -&gt; usize -&gt; Binary.Error
+Binary.putText :: Array(u8) -&gt; Text -&gt; Array(u8)
+Binary.readText :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Text))
+Binary.putBytes :: Array(u8) -&gt; Array(u8) -&gt; Array(u8)
+Binary.readBytes :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Array(u8)))
+Binary.readFixed :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, a)) where ScalarInteger(a)
+Binary.readFlag :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, bool))
+Binary.putFlag :: Array(u8) -&gt; bool -&gt; Array(u8)
+Binary.readCount :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.readArray :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Array(a))) where BinaryCodec(a)
+Binary.writeArray :: Array(u8) -&gt; Array(a) -&gt; Array(u8) where BinaryCodec(a)
+writeBinary :: Array(u8) -&gt; a -&gt; Array(u8) where BinaryCodec(a)
+readBinary :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, a)) where BinaryCodec(a)
+Binary.At :: usize -&gt; Binary.Reason -&gt; Binary.Error
+Binary.InvalidTag :: usize -&gt; Binary.Reason
+Binary.Truncated :: Binary.Reason
+Binary.InvalidInteger :: Binary.Reason
+Binary.InvalidText :: Binary.Reason
+Binary.TrailingData :: Binary.Reason
+Binary.DepthLimit :: Binary.Reason
+Binary.ItemLimit :: Binary.Reason
+Binary.InvalidValue :: Binary.Reason
+</code></pre></div><p><code>validate</code> 会返回第一个错误。<code>Validation.At</code> 会保存从最外层字段到出错位置的路径，<code>Validation.path</code> 会将这条路径显示为 <code>lines[1].quantity</code> 这样的文本。下标会从零开始计算。我们调用 <code>minimum</code>、<code>maximum</code>、<code>minLength</code> 或 <code>maxLength</code> 时，需要先传入边界值，再传入待检查的数值。等于边界值的输入也会通过检查。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>validate :: a -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.path :: Validation.Error -&gt; Text
+Validation.atField :: Text -&gt; Result(Validation.Error, ()) -&gt; Result(Validation.Error, ())
+Validation.atIndex :: usize -&gt; Result(Validation.Error, ()) -&gt; Result(Validation.Error, ())
+Validation.minimum :: a -&gt; a -&gt; Result(Validation.Error, ()) where Ordered(a)
+Validation.maximum :: a -&gt; a -&gt; Result(Validation.Error, ()) where Ordered(a)
+Validation.nonEmpty :: usize -&gt; Result(Validation.Error, ())
+Validation.minLength :: usize -&gt; usize -&gt; Result(Validation.Error, ())
+Validation.maxLength :: usize -&gt; usize -&gt; Result(Validation.Error, ())
+Validation.require :: bool -&gt; Result(Validation.Error, ())
+Validation.element :: usize -&gt; a -&gt; Result(Validation.Error, usize) where Validate(a)
+Validation.entry :: usize -&gt; a -&gt; b -&gt; Result(Validation.Error, usize) where Validate(a), Validate(b)
+Validation.array :: Array(a) -&gt; usize -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.list :: List(a) -&gt; usize -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.At :: List(Validation.Segment) -&gt; Validation.Reason -&gt; Validation.Error
+Validation.Field :: Text -&gt; Validation.Segment
+Validation.Item :: usize -&gt; Validation.Segment
+Validation.Below :: Text -&gt; Validation.Reason
+Validation.Above :: Text -&gt; Validation.Reason
+Validation.Empty :: Validation.Reason
+Validation.TooShort :: usize -&gt; Validation.Reason
+Validation.TooLong :: usize -&gt; Validation.Reason
+Validation.Rejected :: Validation.Reason
+</code></pre></div><h2 id="unicode-与-json">Unicode 与 JSON</h2>
 <p><a href="json.html">文本转换和解码说明</a>已经列出了字节偏移、错误路径、数值精度和派生规则。<code>Json.decode</code> 会根据预期的结果类型选择相应的 <code>Deserialize</code> 实例。</p>
+<p><code>Unicode.validPrefix(bytes)</code> 会返回数组开头有效的 UTF-8 序列所占的字节数。如果输入末尾只有一个字符的部分字节，返回值就会停在这个字符之前。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Json.At :: usize -&gt; List(Json.Segment) -&gt; Json.Reason -&gt; Json.Error
 Json.Boolean :: Json.Kind
 Json.DepthLimit :: Json.Reason
@@ -71,6 +214,7 @@ Json.bigInteger :: Json.Value -&gt; Result(Json.Error, BigInt.BigInt)
 Json.decode :: Text -&gt; Result(Json.Error, a) where Deserialize(a)
 Json.decodeArray :: Json.Value -&gt; Result(Json.Error, Array(a)) where Deserialize(a)
 Json.decodeField :: Text -&gt; Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
+Json.decodeMapped :: Text -&gt; List(Text) -&gt; Option(() -&gt; a) -&gt; Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
 Json.decodeRecord :: Json.Value -&gt; List(Text) -&gt; (Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
 Json.decodeTagged :: Json.Value -&gt; (Text -&gt; usize -&gt; Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
 Json.entries :: Json.Value -&gt; Result(Json.Error, Array((Text, usize, Json.Value)))
@@ -101,7 +245,10 @@ Unicode.fromScalar :: u32 -&gt; Result(Unicode.Error, Text)
 Unicode.fromScalars :: Array(u32) -&gt; Result(Unicode.Error, Text)
 Unicode.fromUtf16 :: Array(u16) -&gt; Result(Unicode.Error, Text)
 Unicode.graphemes :: Text -&gt; Array(Text)
+Unicode.graphemeCount :: Text -&gt; usize
+Unicode.foldGraphemes :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt;{e1} a
 Unicode.isScalar :: u32 -&gt; bool
+Unicode.validPrefix :: Array(u8) -&gt; usize
 Unicode.normalize :: Unicode.Form -&gt; Text -&gt; Text
 Unicode.scalars :: Text -&gt; Array(u32)
 Unicode.surrogatePair :: u16 -&gt; u16 -&gt; Option(u32)
@@ -111,7 +258,7 @@ Unicode.toUtf16 :: Text -&gt; Array(u16)
 deserialize :: Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
 </code></pre></div><h2 id="可选值与结果">可选值与结果</h2>
 <p><a href="../source/stdlib/option_result.eidos.html">可选值和结果模块</a>会把转换函数或备用值放在容器参数之前。<code>map</code> 会在成功时转换值，而 <code>andThen</code> 会在成功时调用已经返回容器的函数。<code>Result.mapError</code> 只会处理错误。<code>zip</code> 和 <code>zipWith</code> 遇到两个错误时会保留左侧的错误。因为函数的实参会被提前求值，所以需要按条件运行的备用计算应当通过 <code>unwrapOrElse</code> 或 <code>orElse</code> 传入回调。</p>
-<p><code>Option.toResult</code> 会为 <code>None</code> 提供错误值，而 <code>Result.toOption</code> 会舍弃错误内容。两个模块中的 <code>transpose</code> 会交换嵌套的可选值和结果类型，并保留错误内容。函数体中的 <a href="../source/design/sugar.md.html">问号运算符</a>仍然会在遇到 <code>None</code> 或 <code>Err</code> 时提前返回。</p>
+<p><code>Option.toResult</code> 会为 <code>None</code> 提供错误值，而 <code>Result.toOption</code> 会舍弃错误内容。两个模块中的 <code>transpose</code> 会交换嵌套的可选值和结果类型，并保留错误内容。函数体中的 问号运算符仍然会在遇到 <code>None</code> 或 <code>Err</code> 时提前返回。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Option.andThen :: (a -&gt;{e0} Option(b)) -&gt; Option(a) -&gt;{e0} Option(b)
 Option.filter :: (a -&gt;{e0} bool) -&gt; Option(a) -&gt;{e0} Option(a)
 Option.flatten :: Option(Option(a)) -&gt; Option(a)
@@ -142,6 +289,14 @@ Result.zip :: Result(a, b) -&gt; Result(a, c) -&gt; Result(a, (b, c))
 Result.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Result(d, a) -&gt; Result(d, b) -&gt;{e1} Result(d, c)
 </code></pre></div><h2 id="命令行与文本">命令行与文本</h2>
 <p><code>args</code> 会按顺序返回程序的参数。<code>print</code> 和 <code>println</code> 会分别写出显示文本和带换行的显示文本。<code>trace</code> 还会返回原值。<code>show</code> 会生成显示文本，<code>parseInt</code> 会在转换失败时返回 <code>None</code>。至于<a href="text.html">文本操作</a>，<code>slice</code> 会使用左闭右开的字节区间，<code>fromBytes</code> 会验证 UTF-8，<code>jsonString</code> 会加上引号并且转义控制字符。查找和拆分函数都会先接收模式，再接收原文。</p>
+<p>当程序只需要统计行数时，开发者可以直接调用 <code>Text.lineCount(s)</code>。同样，<code>Text.splitCount(p, s)</code> 会保留空字段的计数，<code>Unicode.graphemeCount(s)</code> 会统计扩展字素簇。开发者需要逐段计算时，可以用 <code>Text.foldLines</code>、<code>Text.foldSplit</code> 和 <code>Unicode.foldGraphemes</code>。这些函数会遵循原来的分段规则，并且会按原文顺序调用 <code>step(累积值, 当前文本)</code>。</p>
+<p>这个程序会返回 <code>(2, 4, 8)</code>。因为逗号之间和末尾的空字段都会被计入，所以字段数量是四个。归约函数只会累计各个字段的字节数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    fields <b class="op">:=</b> <b class="value">&quot;tea,,water,&quot;</b>;
+    lengths <b class="op">:=</b> <b class="type">Text</b>.foldSplit(<b class="key">fn</b>(<b class="fn">n</b>, field) { <b class="fn">n</b> + <b class="type">Text</b>.byteLength(field) }, <b class="value">0</b>, <b class="value">&quot;,&quot;</b>, fields);
+    (<b class="type">Text</b>.lineCount(<b class="value">&quot;a\r\nb\n&quot;</b>), <b class="type">Text</b>.splitCount(<b class="value">&quot;,&quot;</b>, fields), lengths)
+}
+</code></pre></div><p>我们也可以用 <code>size(Text.lines(s))</code> 统计行数，或者用 <code>Text.split(&quot;|&quot;, &quot; tea | milk &quot;).map(Text.trim)[0]</code> 取出第一个字段。第二个表达式会返回 <code>Some(&quot;tea&quot;)</code>。这两种写法都可以让原生编译器省去中间数组。我们可以在<a href="compiler.html#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E5%AE%9A%E4%BD%8D%E8%A1%A8%E8%BE%BE%E5%BC%8F%E7%9A%84%E8%BF%90%E8%A1%8C%E5%BC%80%E9%94%80">性能报告</a>中查看 <code>P301</code> 的说明。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Text.byteLength :: Text -&gt; usize
 Text.bytes :: Text -&gt; Array(u8)
 Text.concat :: Array(Text) -&gt; Text
@@ -152,23 +307,43 @@ Text.isEmpty :: Text -&gt; bool
 Text.join :: Text -&gt; Array(Text) -&gt; Text
 Text.jsonString :: Text -&gt; Text
 Text.lines :: Text -&gt; Array(Text)
+Text.lineCount :: Text -&gt; usize
+Text.foldLines :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt;{e1} a
 Text.replace :: Text -&gt; Text -&gt; Text -&gt; Text
 Text.scalarCount :: Text -&gt; usize
 Text.slice :: Text -&gt; usize -&gt; usize -&gt; Option(Text)
 Text.split :: Text -&gt; Text -&gt; Array(Text)
+Text.splitCount :: Text -&gt; Text -&gt; usize
+Text.foldSplit :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt; Text -&gt;{e1} a
 Text.startsWith :: Text -&gt; Text -&gt; bool
 Text.trim :: Text -&gt; Text
-args :: () -&gt;{IO} Array(Text)
+args :: () -&gt;{IO.Arguments} Array(Text)
 parseInt :: Text -&gt; Option(i32)
-print :: a -&gt;{IO} ()
-println :: a -&gt;{IO} ()
+print :: a -&gt;{IO.ConsoleWrite} ()
+println :: a -&gt;{IO.ConsoleWrite} ()
 show :: a -&gt; Text
-trace :: a -&gt;{IO} a
+trace :: a -&gt;{IO.ConsoleWrite} a
 </code></pre></div><h2 id="数组与链表">数组与链表</h2>
 <p><a href="arrays.html">数组</a>和<a href="lists.html">链表</a>会按照输入顺序查找元素。<code>foldLeft</code> 会从左向右处理输入，而 <code>foldRight</code> 会从右向左处理输入。<code>mapReverse</code> 会反向存放映射结果。<code>get</code> 和 <code>Array.get</code> 在下标越界时都会返回 <code>None</code>。<code>range</code> 会排除右端点。<code>Array.modify</code> 会先检查下标，<code>tryFold</code> 和 <code>tryMap</code> 遇到第一个错误时都会停止。<code>partitionPoint</code> 会要求满足条件的元素集中在前缀。<code>buildArray</code> 会把 <code>push</code> 的效果限制在构建回调中。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Array.all :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
+<p>当程序只需知道每个键出现了多少次时，<code>Array.countBy</code> 会直接返回键和计数。至于需要累计金额或合并记录的场合，<code>Array.foldBy</code> 会为每个新键使用同一个初始值。函数会按输入顺序先计算当前元素的键，再调用一次 <code>step(当前组的累积值, 当前元素)</code>。两种操作都会按键首次出现的顺序返回结果，并且都不需要保留各组的元素数组。</p>
+<p>程序会先遇到奇数，所以奇数组会排在前面。程序会返回 <code>([(1, 3), (0, 2)], [(1, 15), (0, 6)])</code>。与 <code>Array.groupBy</code> 一样，每个非数都会单独成组，正零和负零会被分到同一组。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> [<b class="value">7</b>, <b class="value">4</b>, <b class="value">3</b>, <b class="value">2</b>, <b class="value">5</b>];
+    byParity <b class="op">:=</b> x <b class="op">=&gt;</b> x % <b class="value">2</b>;
+    (<b class="type">Array</b>.countBy(byParity, xs), <b class="type">Array</b>.foldBy(byParity, <b class="key">fn</b>(<b class="fn">n</b>, x) { <b class="fn">n</b> + x }, <b class="value">0</b>, xs))
+}
+</code></pre></div><p>当每一组的第一个元素就可以作为初始值时，我们可以使用 <code>Array.reduceBy</code>。例如，<code>Array.reduceBy(byParity, fn(a, b) { a + b }, xs)</code> 会得到 <code>[(1, 15), (0, 6)]</code>。程序会为每个元素计算一次键，并且只会从同组的第二个元素开始调用合并函数。空数组会得到 <code>[]</code>。</p>
+<p>当 <code>range</code> 只用作 <code>Array.countBy</code>、<code>Array.foldBy</code> 或 <code>Array.reduceBy</code> 的输入时，原生编译器可以省去区间数组。例如，<code>Array.countBy(x =&gt; x % 2, range(0, 5))</code> 会返回 <code>[(0, 3), (1, 2)]</code>。程序仍然会为每个不同的键保存一组结果。</p>
+<p><code>Array.concat(left, right)</code> 会按顺序连接两个数组。原生编译器也可以把 <code>fold(Array.append, left, right)</code> 变换成同一次批量操作。如果程序仍然持有原来的数组，程序就仍然可以读取其中的旧值。</p>
+<p>下面的程序会把偶数乘以二，然后计算总和，得到 <code>12</code>。如果程序只使用总和，LLVM 后端就可以在一次遍历中完成筛选、乘法和求和。如果程序还会用到筛选后的数组，编译器就会保留它。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> [<b class="value">1</b>, <b class="value">2</b>, <b class="value">3</b>, <b class="value">4</b>];
+    fold(<b class="key">fn</b>(s, x) { s + x }, <b class="value">0</b>, <b class="fn">map</b>(x <b class="op">=&gt;</b> x * <b class="value">2</b>, filter(x <b class="op">=&gt;</b> x % <b class="value">2</b> == <b class="value">0</b>, xs)))
+}
+</code></pre></div><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Array.all :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
 Array.any :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
 Array.append :: Array(a) -&gt; a -&gt; Array(a)
+Array.concat :: Array(a) -&gt; Array(a) -&gt; Array(a)
 Array.binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a)
 Array.distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a)
 Array.drop :: usize -&gt; Array(a) -&gt; Array(a)
@@ -180,6 +355,9 @@ Array.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} a
 Array.foldRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} b
 Array.get :: Array(a) -&gt; usize -&gt; Option(a)
 Array.groupBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array((b, Array(a))) where Ordered(b)
+Array.countBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array((b, usize)) where Ordered(b)
+Array.foldBy :: (a -&gt;{e0} b) -&gt; (c -&gt; a -&gt;{e0} c) -&gt; c -&gt; Array(a) -&gt;{e0} Array((b, c)) where Ordered(b)
+Array.reduceBy :: (a -&gt;{e0} b) -&gt; (a -&gt; a -&gt;{e0} a) -&gt; Array(a) -&gt;{e0} Array((b, a)) where Ordered(b)
 Array.isEmpty :: Array(a) -&gt; bool
 Array.lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
 Array.mapIndexed :: (usize -&gt; a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(b)
@@ -191,12 +369,15 @@ Array.reverse :: Array(a) -&gt; Array(a)
 Array.scanLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} Array(a)
 Array.scanRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} Array(b)
 Array.size :: Array(a) -&gt; usize
+Array.slice :: Array(a) -&gt; usize -&gt; usize -&gt; Option(Array(a))
 Array.sort :: Array(a) -&gt; Array(a) where Ordered(a)
 Array.sortBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(a) where Ordered(b)
 Array.span :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} (Array(a), Array(a))
 Array.take :: usize -&gt; Array(a) -&gt; Array(a)
 Array.takeWhile :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Array(a)
 Array.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Array(b) -&gt;{e1} Result(c, a)
+Array.tryFold2 :: ((a, b, c) -&gt;{e0} Result(d, a)) -&gt; a -&gt; Array(b) -&gt; Array(c) -&gt;{e0} Result(d, a)
+Array.tryForEach :: (a -&gt;{e0} Result(b, c)) -&gt; Array(a) -&gt;{e0} Result(b, ())
 Array.tryMap :: (a -&gt;{e0} Result(b, c)) -&gt; Array(a) -&gt;{e0} Result(b, Array(c))
 Array.unzip :: Array((a, b)) -&gt; (Array(a), Array(b))
 Array.upperBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
@@ -204,6 +385,7 @@ Array.zip :: Array(a) -&gt; Array(b) -&gt; Array((a, b))
 Array.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e1} Array(c)
 List.all :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
 List.any :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
+List.append :: List(a) -&gt; a -&gt; List(a)
 List.drop :: usize -&gt; List(a) -&gt; List(a)
 List.dropWhile :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} List(a)
 List.filterMap :: (a -&gt;{e0} Option(b)) -&gt; List(a) -&gt;{e0} List(b)
@@ -239,18 +421,22 @@ len :: Array(a) -&gt; i32
 push :: Builder(a) -&gt; a -&gt;{Build} ()
 range :: i32 -&gt; i32 -&gt; Array(i32)
 </code></pre></div><h2 id="队列映射与集合">队列、映射与集合</h2>
-<p><a href="../source/stdlib/containers.eidos.html">队列</a>会按先进先出的顺序返回元素。<code>dequeue</code> 会同时返回队首和剩余队列，空队列会返回 <code>None</code>。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。重复从同一旧版本出队可能会多次反转同一条链表。</p>
-<p><a href="../source/stdlib/containers.eidos.html">映射与集合</a>已经采用了 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 <code>Err(InvalidKey)</code>。编译器会为可能遇到非数的旧插入接口给出 <code>W104</code> 警告。<code>entries</code>、<code>foldLeft</code> 和集合的 <code>toArray</code> 都会按键的升序访问元素。队列、有序映射和集合的 <code>size</code> 都会直接读取计数。</p>
+<p><code>tryFold</code> 会按照 <code>foldLeft</code> 的顺序遍历元素，并且会在步骤函数第一次返回 <code>Err</code> 时停止。队列会先访问队首。<code>Dict</code> 和 <code>Set</code> 会按键的升序遍历。哈希映射和哈希集合的遍历顺序可能会变化。空集合会直接返回 <code>Ok(start)</code>，因此步骤函数不会被调用。</p>
+<p><a href="../source/stdlib/containers.eidos.html">队列</a>会按先进先出的顺序返回元素。<code>dequeue</code> 会同时返回队首和剩余队列，空队列会返回 <code>None</code>。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。程序如果保留了旧队列，入队时就可能复制底层数组。出队时，队列有时会复制剩余元素，以便释放已经用过的存储空间。</p>
+<p><a href="../source/stdlib/containers.eidos.html">有序映射与集合</a>通常会使用 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。如果程序从数组批量建立整数键字典，随后只按键查找，LLVM 后端就可以为<a href="containers.html">键值对建立索引</a>。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 <code>Err(InvalidKey)</code>。当 <code>Dict.insert</code>、<code>Set.insert</code> 或 <code>Dict.update</code> 可能遇到非数时，编译器会给出 <code>W104</code> 警告。<code>entries</code>、<code>foldLeft</code> 和集合的 <code>toArray</code> 都会按键的升序访问元素。队列、有序映射和集合的 <code>size</code> 都会直接读取计数。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Dict.InvalidKey :: Dict.KeyError
 Dict.contains :: Dict.Map(a, b) -&gt; a -&gt; bool where Ordered(a)
 Dict.difference :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.empty :: () -&gt; Dict.Map(a, b)
 Dict.entries :: Dict.Map(a, b) -&gt; Array((a, b))
+Dict.mapEntries :: (a -&gt; b -&gt;{e1} c) -&gt; Dict.Map(a, b) -&gt;{e1} Array(c)
 Dict.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; Dict.Map(a, b) -&gt;{e1} Dict.Map(a, b) where Ordered(a)
 Dict.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; Dict.Map(b, c) -&gt;{e2} a
+Dict.tryFold :: (a -&gt; b -&gt; c -&gt;{e2} Result(d, a)) -&gt; a -&gt; Dict.Map(b, c) -&gt;{e2} Result(d, a)
 Dict.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.get :: Dict.Map(a, b) -&gt; a -&gt; Option(b) where Ordered(a)
 Dict.insert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.insertIfAbsent :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.intersection :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.isEmpty :: Dict.Map(a, b) -&gt; bool
 Dict.keys :: Dict.Map(a, b) -&gt; Array(a)
@@ -259,6 +445,13 @@ Dict.remove :: Dict.Map(a, b) -&gt; a -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.size :: Dict.Map(a, b) -&gt; usize
 Dict.tryGet :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Ordered(a)
 Dict.tryInsert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryInsertIfAbsent :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.update :: Dict.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.updateWith :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} b) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.Map.update :: a -&gt; b -&gt; (b -&gt;{e2} b) -&gt; Dict.Map(a, b) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.tryUpdate :: Dict.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryUpdateWith :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.Map.tryUpdate :: a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt; Dict.Map(a, b) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.tryRemove :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.unionWith :: (a -&gt; a -&gt;{e1} a) -&gt; Dict.Map(b, a) -&gt; Dict.Map(b, a) -&gt;{e1} Dict.Map(b, a) where Ordered(b)
 Dict.unite :: Dict.Map(a, b) -&gt; Dict.Map(a, b) -&gt; Dict.Map(a, b) where Ordered(a)
@@ -267,6 +460,7 @@ Queue.dequeue :: Queue.Queue(a) -&gt; Option((a, Queue.Queue(a)))
 Queue.empty :: () -&gt; Queue.Queue(a)
 Queue.enqueue :: Queue.Queue(a) -&gt; a -&gt; Queue.Queue(a)
 Queue.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Queue.Queue(b) -&gt;{e1} a
+Queue.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Queue.Queue(b) -&gt;{e1} Result(c, a)
 Queue.fromArray :: Array(a) -&gt; Queue.Queue(a)
 Queue.isEmpty :: Queue.Queue(a) -&gt; bool
 Queue.map :: (a -&gt;{e0} b) -&gt; Queue.Queue(a) -&gt;{e0} Queue.Queue(b)
@@ -277,6 +471,7 @@ Set.contains :: Set.Set(a) -&gt; a -&gt; bool where Ordered(a)
 Set.difference :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
 Set.empty :: () -&gt; Set.Set(a)
 Set.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Set.Set(b) -&gt;{e1} a
+Set.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Set.Set(b) -&gt;{e1} Result(c, a)
 Set.fromArray :: Array(a) -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
 Set.insert :: Set.Set(a) -&gt; a -&gt; Set.Set(a) where Ordered(a)
 Set.intersection :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
@@ -291,16 +486,26 @@ Set.tryInsert :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) wher
 Set.tryRemove :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
 Set.unite :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
 </code></pre></div><h2 id="哈希映射与哈希集合">哈希映射与哈希集合</h2>
-<p><a href="../source/stdlib/hash.eidos.html">哈希容器</a>已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 <a href="containers.html">容器教程</a>了解键相等时的约束、哈希冲突和非法键的处理方式。</p>
+<p><a href="../source/stdlib/hash.eidos.html">哈希容器</a>已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 <a href="containers.html">容器教程</a>了解键相等时的约束、哈希冲突和非法键的处理方式。LLVM 后端会在条件允许时复用独占的存储。保留旧版本时，较大的表可以只复制修改涉及的部分，但是调整容量仍然可能重建整张表。</p>
+<p>我们可以在有序映射和哈希映射上直接使用 <code>counts.update(word, 0, n =&gt; n + 1)</code>。映射会在一次查找中取出旧值。只有键不存在时，回调才会收到初始值 <code>0</code>。下面的程序会返回 <code>(Some(1), Some(2))</code>，所以我们仍然可以从旧映射中读到更新前的计数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    before <b class="op">:=</b> <b class="type">Dict</b>.insert(<b class="type">Dict</b>.empty(), <b class="value">&quot;tea&quot;</b>, <b class="value">1</b>);
+    after <b class="op">:=</b> before.update(<b class="value">&quot;tea&quot;</b>, <b class="value">0</b>, <b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> + <b class="value">1</b>);
+    (<b class="type">Dict</b>.get(before, <b class="value">&quot;tea&quot;</b>), <b class="type">Dict</b>.get(after, <b class="value">&quot;tea&quot;</b>))
+}
+</code></pre></div><p>如果回调可能放弃修改，我们可以调用 <code>counts.tryUpdate(word, 0, n =&gt; Some(n + 1))</code>。回调返回 <code>None</code> 时，方法会返回 <code>Ok</code> 包含的原映射，原先不存在的键也会继续缺失。键无效时，<code>tryUpdate</code> 方法会返回 <code>Err(Dict.InvalidKey)</code>，<code>update</code> 方法会返回原映射，两者都会跳过回调。我们也可以使用 <code>Dict.updateWith</code>、<code>Dict.tryUpdateWith</code>、<code>HashMap.updateWith</code> 和 <code>HashMap.tryUpdateWith</code> 的函数形式。</p>
+<p>至于不带初始值的三参数函数，<code>Dict.update</code>、<code>HashMap.update</code> 以及各自的 <code>tryUpdate</code> 都会把 <code>Option</code> 交给回调。在这些函数里，回调返回 <code>None</code> 会删除已有的键。如果我们只希望补入缺失的键，可以使用 <code>Dict.insertIfAbsent</code>、<code>Dict.tryInsertIfAbsent</code> 或 <code>HashMap.tryInsertIfAbsent</code>。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Hash.bytes :: Array(u8) -&gt; u64
 Hash.integer :: a -&gt; u64 where ScalarInteger(a)
 HashMap.contains :: HashMap.Map(a, b) -&gt; a -&gt; bool where Equatable(a)
 HashMap.difference :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
 HashMap.empty :: () -&gt; HashMap.Map(a, b) where Hashable(a)
 HashMap.entries :: HashMap.Map(a, b) -&gt; Array((a, b))
+HashMap.mapEntries :: (a -&gt; b -&gt;{e1} c) -&gt; HashMap.Map(a, b) -&gt;{e1} Array(c)
 HashMap.equal :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; bool where Equatable(a), Equatable(b)
 HashMap.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; HashMap.Map(a, b) -&gt;{e1} HashMap.Map(a, b) where Equatable(a)
 HashMap.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; HashMap.Map(b, c) -&gt;{e2} a
+HashMap.tryFold :: (a -&gt; b -&gt; c -&gt;{e2} Result(d, a)) -&gt; a -&gt; HashMap.Map(b, c) -&gt;{e2} Result(d, a)
 HashMap.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a), Hashable(a)
 HashMap.get :: HashMap.Map(a, b) -&gt; a -&gt; Option(b) where Equatable(a)
 HashMap.intersection :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
@@ -308,6 +513,13 @@ HashMap.isEmpty :: HashMap.Map(a, b) -&gt; bool
 HashMap.size :: HashMap.Map(a, b) -&gt; usize
 HashMap.tryGet :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Equatable(a)
 HashMap.tryInsert :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryInsertIfAbsent :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.update :: HashMap.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.updateWith :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} b) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.Map.update :: a -&gt; b -&gt; (b -&gt;{e2} b) -&gt; HashMap.Map(a, b) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.tryUpdate :: HashMap.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryUpdateWith :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.Map.tryUpdate :: a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt; HashMap.Map(a, b) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.tryRemove :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.unite :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; HashMap.Map(a, b) where Equatable(a)
 HashMap.withHasher :: (a -&gt; u64) -&gt; HashMap.Map(a, b)
@@ -315,6 +527,8 @@ HashSet.contains :: HashSet.Set(a) -&gt; a -&gt; bool where Equatable(a)
 HashSet.difference :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
 HashSet.empty :: () -&gt; HashSet.Set(a) where Hashable(a)
 HashSet.equal :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; bool where Equatable(a)
+HashSet.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; HashSet.Set(b) -&gt;{e1} a
+HashSet.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; HashSet.Set(b) -&gt;{e1} Result(c, a)
 HashSet.fromArray :: Array(a) -&gt; Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
 HashSet.intersection :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
 HashSet.isEmpty :: HashSet.Set(a) -&gt; bool
@@ -345,7 +559,34 @@ Graph.remove :: Graph(a) -&gt; NodeId -&gt; Graph(a)
 Graph.size :: Graph(a) -&gt; usize
 Graph.transpose :: Graph(a) -&gt; Graph(a)
 Graph.update :: Graph(a) -&gt; NodeId -&gt; a -&gt; Graph(a)
-</code></pre></div><h2 id="运行时任意精度整数">运行时任意精度整数</h2>
+</code></pre></div><h2 id="浮点数的位表示">浮点数的位表示</h2>
+<p><code>Float.bits32</code> 和 <code>Float.bits64</code> 会返回浮点数的 IEEE 754 位表示。<code>Float.fromBits32</code> 和 <code>Float.fromBits64</code> 会把相同的位解释为浮点数。程序使用相同位宽的函数往返转换时，零的符号和 NaN 携带的数据都会保留。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Float.bits32 :: f32 -&gt; u32
+Float.bits64 :: f64 -&gt; u64
+Float.fromBits32 :: u32 -&gt; f32
+Float.fromBits64 :: u64 -&gt; f64
+</code></pre></div><h2 id="如何把精确数值编码成二进制浮点数">如何把精确数值编码成二进制浮点数</h2>
+<p><a href="../source/stdlib/float_format.eidos.html">FloatFormat 模块</a>会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，<code>FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, &quot;0x1p-16445&quot;)</code> 会返回 <code>Ok</code>，其中第一个字节是 <code>1</code>，其余九个字节都是 <code>0</code>。调用者已经持有两个有符号大整数时，可以将它们传给 <code>encodeRatio</code>。如果分母为零，函数就会返回 <code>Err(DivisionByZero)</code>。编码器会在确定目标精度后只舍入一次。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">FloatFormat</b>.<b class="type">DivisionByZero</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> bool <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="type">InvalidFormat</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">InvalidLiteral</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">NearestAway</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">NearestEven</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">OutOfRange</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardNegative</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardPositive</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardZero</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary128</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary16</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary32</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary64</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">extended80</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">encode</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b> <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">FloatFormat</b>.<b class="type">Error</b>, <b class="type">Array</b>(<b class="type">u8</b>))
+<b class="type">FloatFormat</b>.<b class="fn">encodeRatio</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b> <b class="op">-&gt;</b> <b class="type">BigInt</b>.<b class="type">BigInt</b> <b class="op">-&gt;</b> <b class="type">BigInt</b>.<b class="type">BigInt</b> <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">FloatFormat</b>.<b class="type">Error</b>, <b class="type">Array</b>(<b class="type">u8</b>))
+</code></pre></div><p>调用者可以选择 <code>binary16()</code>、<code>binary32()</code>、<code>binary64()</code>、<code>extended80()</code> 或 <code>binary128()</code>。其中 <code>extended80()</code> 会显式保存整数位，并且只占十个字节。调用者需要按照目标平台的要求补齐存储空间。调用者也可以使用 <code>Format(precision, minExponent, maxExponent, explicitInteger)</code>。有效位数会包含首位，取值范围为 2 至 65536。正规数的最小指数和最大指数必须依次落在 −65535 至 65535 之间。指数编码零会表示零或非正规数，正规数的编码将从一开始递增，随后一个编码会表示无穷大。符号位会位于指数字段的高位一侧，剩余的高位将被填零。</p>
+<p><code>NearestEven</code> 和 <code>NearestAway</code> 都会选择最近的可表示值。遇到中点时，前者会选择最低位为零的结果，后者会选择绝对值较大的结果。<code>TowardZero</code>、<code>TowardPositive</code> 和 <code>TowardNegative</code> 将分别向零、正无穷和负无穷舍入。十进制文本可以带 <code>e</code> 指数，以 <code>0x</code> 开头的十六进制文本可以带 <code>p</code> 二进制指数。编码器会接受大写字母，但是会对空白、类型后缀和非有限值的拼写返回 <code>InvalidLiteral</code>。格式参数无效时，编码器会返回 <code>InvalidFormat</code>。如果中间指数超出了实现所用的整数范围，编码器可能会返回 <code>OutOfRange</code>。</p>
+<h2 id="运行时任意精度整数">运行时任意精度整数</h2>
 <p><a href="../source/stdlib/bigint.eidos.html">BigInt 模块</a>已经提供了可以随数值增长的有符号整数类型 <code>BigInt.BigInt</code>。调用者可以使用 <code>BigInt.parse</code> 读取十进制文本，也可以使用 <code>BigInt.fromInt</code> 从定宽整数精确转换。<code>BigInt.divRem</code> 会返回向零取整的商和与被除数同号或为零的余数。除数等于零时，函数会返回 <code>Err(BigInt.DivisionByZero)</code>。<a href="../source/examples/bigint.eidos.html">任意精度示例</a>已经展示了乘法、除余和序列化。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>BigInt.DivisionByZero :: BigInt.DivisionError
 BigInt.abs :: BigInt.BigInt -&gt; BigInt.BigInt
@@ -405,6 +646,7 @@ Decimal.toText :: Decimal.Decimal -&gt; Text
 </code></pre></div><h2 id="数值和向量">数值和向量</h2>
 <p><a href="../source/examples/integer_bytes.eidos.html">整数转换示例</a>已经展示了 <code>Int.parse</code>、字节序转换和三种缩窄方式。程序员可以通过 <code>ScalarInteger(a)</code> 限定标量整数。编译器会根据返回类型推断目标位宽和符号。<code>Int.parse</code> 会在失败时返回 <code>Err</code>，其中的 <code>Int.ParseError</code> 会区分空输入、非法数字、溢出和无符号整数的负号。<a href="arithmetic.html">数值教程</a>已经说明了错误位置与填充位的规则。</p>
 <p><a href="arithmetic.html">整数检查函数</a>会在溢出时返回 <code>None</code>，饱和函数会把结果限制在整数范围内。<code>fma</code> 会对乘加结果做一次舍入。<a href="../source/examples/simd.eidos.html">向量示例</a>已经演示了广播、逐通道选择和转换。<code>load</code> 会在剩余元素不足时返回 <code>None</code>。</p>
+<p><code>Int.toF32</code> 会将定宽整数直接转换为最接近的单精度浮点数。两个候选值与原数等距时，转换会选择有效数字最低位为零的值。例如，<code>16777217</code> 会被舍入为 <code>16777216.0</code>，而 <code>16777219</code> 会被舍入为 <code>16777220.0</code>。结果溢出时，转换会保留符号并返回无穷大。<code>Int.toF32Vector</code> 会按相同规则转换每个通道，并且会保留通道数。两个函数都不会先把输入转换为双精度浮点数。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Ord.clamp :: a -&gt; a -&gt; a -&gt; Option(a) where Ordered(a)
 Ord.max :: a -&gt; a -&gt; a where Ordered(a)
 Ord.min :: a -&gt; a -&gt; a where Ordered(a)
@@ -433,6 +675,8 @@ Int.shiftRight :: a -&gt; usize -&gt; a where ScalarInteger(a)
 Int.sqrt :: a -&gt; Option(a) where ScalarInteger(a)
 Int.toBytesBE :: a -&gt; Array(u8) where ScalarInteger(a)
 Int.toBytesLE :: a -&gt; Array(u8) where ScalarInteger(a)
+Int.toF32 :: a -&gt; f32 where ScalarInteger(a)
+Int.toF32Vector :: Simd(a, n) -&gt; Simd(f32, n) where ScalarInteger(a)
 Int.width :: a -&gt; usize where ScalarInteger(a)
 Int.wrapCast :: a -&gt; b where ScalarInteger(a), ScalarInteger(b)
 checkedAdd :: a -&gt; a -&gt; Option(a) where Integer(a)
@@ -466,8 +710,8 @@ Calendar.parts :: Calendar.Date -&gt; (i32, i32, i32)
 Calendar.timeParts :: Calendar.DateTime -&gt; (i32, i32, i32, i32, i32)
 Calendar.toUnixMillis :: Calendar.DateTime -&gt; i64
 Calendar.weekday :: Calendar.Date -&gt; i32
-Clock.monotonicNanos :: () -&gt;{IO} Option(u64)
-Clock.unixMillis :: () -&gt;{IO} Option(i64)
+Clock.monotonicNanos :: () -&gt;{IO.Clock} Option(u64)
+Clock.unixMillis :: () -&gt;{IO.Clock} Option(i64)
 TimeZone.at :: TimeZone.Zone -&gt; i64 -&gt; Result(Calendar.Error, Calendar.DateTime)
 TimeZone.fixed :: i32 -&gt; Result(Calendar.Error, TimeZone.Zone)
 TimeZone.fromTransitions :: i32 -&gt; Array((i64, i32)) -&gt; Result(Calendar.Error, TimeZone.Zone)
@@ -479,23 +723,38 @@ TimeZone.version :: () -&gt; Text
 <p><a href="../source/stdlib/random.eidos.html">随机数模块</a>会显式传递生成器的状态。程序可以使用固定种子复现实验，也可以通过 <code>Random.fromSystem</code> 从宿主系统读取种子。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Random.below :: u64 -&gt; Random.State -&gt; Option((u64, Random.State))
 Random.choose :: Array(a) -&gt; Random.State -&gt; Option((a, Random.State))
-Random.fromSystem :: () -&gt;{IO} Option(Random.State)
+Random.fromSystem :: () -&gt;{IO.Entropy} Option(Random.State)
 Random.nextBool :: Random.State -&gt; (bool, Random.State)
 Random.nextU64 :: Random.State -&gt; (u64, Random.State)
 Random.seed :: u64 -&gt; Random.State
 Random.shuffle :: Array(a) -&gt; Random.State -&gt; (Array(a), Random.State)
-Random.systemSeed :: () -&gt;{IO} Option(u64)
+Random.systemSeed :: () -&gt;{IO.Entropy} Option(u64)
 </code></pre></div><h2 id="环境变量目录和进程">环境变量、目录和进程</h2>
+<p>如果父进程正在通过标准输入和标准输出收发消息，我们可以用 <code>Process.runTool(program, args)</code> 启动工具。子进程读取标准输入时会立即遇到文件结束符，并且它的标准输出和标准错误都会写入父进程的标准错误。<code>Process.captureToFile(program, args, path)</code> 也会让子进程读到输入结束，但是会将标准输出写入新文件，诊断信息仍会写入标准错误。如果目标文件已经存在，函数就会返回错误。</p>
+<p>入口函数可以直接返回 <a href="compiler.html#%E7%A8%8B%E5%BA%8F%E5%85%A5%E5%8F%A3%E5%A6%82%E4%BD%95%E7%A1%AE%E5%AE%9A%E7%B1%BB%E5%9E%8B"><code>Process.status(code)</code></a> 来指定退出码。这个函数只会构造状态值，因此调用它不会提前结束进程。<code>Process.run</code> 则会返回子进程的实际退出结果。</p>
+<p><code>Process.id()</code> 会返回进程编号。<code>Thread.sleepMillis(ms)</code> 会暂停当前线程。两者都需要操作系统。<a href="system.html">LLVM 后端</a>已经支持在 Windows 和 Linux 的独立程序中直接执行这两个操作，程序无须链接 C 运行库。</p>
 <p><a href="system.html">系统接口</a>会通过 <code>System.Error</code> 报告无效输入、权限、路径和编码错误。<code>Env.lookup</code> 会把缺少变量和空字符串分别表示为 <code>Ok(None)</code> 和 <code>Ok(Some(&quot;&quot;))</code>。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Directory.create :: Text -&gt;{IO} Result(System.Error, ())
-Directory.current :: () -&gt;{IO} Result(System.Error, Text)
-Directory.list :: Text -&gt;{IO} Result(System.Error, Array(Text))
-Directory.removeEmpty :: Text -&gt;{IO} Result(System.Error, ())
-Env.get :: Text -&gt;{IO} Result(System.Error, Text)
-Env.lookup :: Text -&gt;{IO} Result(System.Error, Option(Text))
+<p><code>Console.readBytes</code> 会从标准输入读取指定数量的字节。如果输入提前结束，它会返回已经读到的字节。负数长度和读取错误会使它返回 <code>None</code>。<code>Console.writeBytes</code> 和 <code>Console.errorBytes</code> 会分别写入标准输出和标准错误。对应的文本接口会使用 UTF-8 编码。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Console.readBytes :: i32 -&gt;{IO.ConsoleRead} Option(Array(u8))
+Console.writeBytes :: Array(u8) -&gt;{IO.ConsoleWrite} bool
+Console.errorBytes :: Array(u8) -&gt;{IO.ConsoleWrite} bool
+Console.writeText :: Text -&gt;{IO.ConsoleWrite} bool
+Console.errorText :: Text -&gt;{IO.ConsoleWrite} bool
+Directory.create :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+Directory.current :: () -&gt;{IO.Environment} Result(System.Error, Text)
+Directory.list :: Text -&gt;{IO.FileRead} Result(System.Error, Array(Text))
+Directory.removeEmpty :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+Env.get :: Text -&gt;{IO.Environment} Result(System.Error, Text)
+Env.lookup :: Text -&gt;{IO.Environment} Result(System.Error, Option(Text))
 Process.Exited :: u32 -&gt; Process.Exit
 Process.Signaled :: i32 -&gt; Process.Exit
-Process.run :: Text -&gt; Array(Text) -&gt;{IO} Result(System.Error, Process.Exit)
+Process.id :: () -&gt;{IO.Process} u32
+Process.run :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Process.Exit)
+Process.runToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
+Process.runTool :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Process.Exit)
+Process.captureToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
+Process.status :: u8 -&gt; Process.Status
+Thread.sleepMillis :: u32 -&gt;{IO.Sleep} ()
 System.AlreadyExists :: System.Error
 System.InvalidArgument :: System.Error
 System.InvalidEncoding :: System.Error
@@ -507,6 +766,63 @@ System.NotFound :: System.Error
 System.Other :: System.Error
 System.PermissionDenied :: System.Error
 System.Unavailable :: System.Error
+</code></pre></div><h2 id="裸机内存">裸机内存</h2>
+<p><a href="../source/stdlib/memory.eidos.html">内存模块</a>会使用不透明类型 <code>Memory.Address</code> 保存起始地址和剩余字节数。因为编译器无法验证物理地址的有效性，所以调用方必须在 <code>unsafe</code> 中调用 <code>Memory.region</code> 或 <code>Memory.value</code>。创建内存区域时，调用方必须保证这段内存在使用期间始终有效，并且必须防止并发读写冲突。</p>
+<p><code>Memory.region</code> 会拒绝零地址、零长度和末地址溢出的范围。<code>Memory.offset</code> 会以字节为单位移动地址并缩短范围，超出末尾或刚好到达末尾时会返回 <code>None</code>。读写函数会检查边界和自然对齐。检查失败时，读取会返回 <code>None</code>，写入会返回 <code>false</code>，两者都不会访问内存。实际读写需要独立模式下的 LLVM 后端。设备寄存器仍然需要使用 <code>Mmio</code>。</p>
+<p><a href="compiler.html#%E5%BA%94%E7%94%A8%E7%A8%8B%E5%BA%8F%E6%80%8E%E6%A0%B7%E5%BC%95%E7%94%A8%E5%8E%9F%E7%94%9F%E5%9B%9E%E8%B0%83">原生回调</a>会使用不透明类型 <code>Memory.FunctionAddress(f)</code> 保留导出函数的签名。调用者只能在 <code>unsafe</code> 中使用 <code>Memory.functionValue</code> 取出机器地址。因为整数地址已经丢失了签名信息，所以调用者需要核对接收方所用的 C 接口，并且要在卸载模块之前注销回调并等待正在执行的调用结束。</p>
+<p>驱动程序可以在 <code>unsafe</code> 中调用 <code>Memory.withView</code> 来借用一段可读的内存。调用方必须保证这段内存在回调结束前一直有效。如果地址范围无效，函数将会直接返回 <code>None</code>。编译器会拒绝返回或保存视图的代码，并且会阻止普通闭包捕获视图。</p>
+<p>在 <a href="compiler.html#%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F%E4%B8%8A%E7%9A%84%E7%A8%8B%E5%BA%8F%E6%80%8E%E6%A0%B7%E7%8B%AC%E7%AB%8B%E9%93%BE%E6%8E%A5"><code>--standalone</code> 模式</a>下，<code>Memory.withPages</code> 会向操作系统申请虚拟内存。<code>Memory.withBuffer</code> 会使用<a href="../source/runtime/native/heap.eidos.html">通用分配器</a>，其中的小块内存会共用 64 KiB 的区域。两个接口都会按字节接收长度，并且会提供已经清零、至少按 16 字节对齐的内存。长度为零或分配失败时，函数会跳过回调并且返回 <code>None</code>。</p>
+<p>当某个大小类别只剩一页可分配的内存时，<a href="../source/runtime/native/heap.eidos.html">原生分配器</a>会保留这一页供后续请求复用。因为分配器共有 10 个大小类别，所以它最多会为小对象保留 640 KiB 的空页。分配器还会为较大的请求保留最多 15 个内存区域。这些区域的申请长度合计最多为 2,573,248 字节，操作系统可能会按页向上取整。分配器会在交给 <code>Memory.withBuffer</code> 的回调之前将复用的内存清零。</p>
+<p>回调会通过 <code>Memory.Block</code> 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Memory.functionValue :: Memory.FunctionAddress(f) -&gt; usize
+Memory.withBuffer :: usize -&gt; (Memory.Block -&gt;{e0} a) -&gt;{IO.Memory, ..e0} Option(a)
+Memory.withPages :: usize -&gt; (Memory.Block -&gt;{e0} a) -&gt;{IO.Memory, ..e0} Option(a)
+Memory.blockRead8 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.blockWrite8 :: Memory.Block -&gt; usize -&gt; u8 -&gt;{IO.Memory} bool
+Memory.blockRead16 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.blockWrite16 :: Memory.Block -&gt; usize -&gt; u16 -&gt;{IO.Memory} bool
+Memory.blockRead32 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.blockWrite32 :: Memory.Block -&gt; usize -&gt; u32 -&gt;{IO.Memory} bool
+Memory.blockRead64 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.blockWrite64 :: Memory.Block -&gt; usize -&gt; u64 -&gt;{IO.Memory} bool
+Memory.withView :: usize -&gt; usize -&gt; (Memory.View -&gt;{e0} a) -&gt;{e0} Option(a)
+Memory.viewRead8 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.viewRead16 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.viewRead32 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.viewRead64 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.offset :: Memory.Address -&gt; usize -&gt; Option(Memory.Address)
+Memory.region :: usize -&gt; usize -&gt; Option(Memory.Address)
+Memory.size :: Memory.Address -&gt; usize
+Memory.value :: Memory.Address -&gt; usize
+Memory.read8 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.read16 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.read32 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.read64 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.write8 :: Memory.Address -&gt; usize -&gt; u8 -&gt;{IO.Memory} bool
+Memory.write16 :: Memory.Address -&gt; usize -&gt; u16 -&gt;{IO.Memory} bool
+Memory.write32 :: Memory.Address -&gt; usize -&gt; u32 -&gt;{IO.Memory} bool
+Memory.write64 :: Memory.Address -&gt; usize -&gt; u64 -&gt;{IO.Memory} bool
+</code></pre></div><h2 id="处理器与设备寄存器">处理器与设备寄存器</h2>
+<p>普通程序可以调用 <code>Cpu.spinHint</code> 和 <code>Cpu.memoryBarrier</code>。其余操作会要求调用方使用 <code>unsafe</code>，并且 LLVM 后端只会为<a href="freestanding.html">裸机目标</a>生成相应的指令。<code>IoPort</code> 模块只支持 x86_64 架构。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Cpu.disableInterrupts :: () -&gt;{IO.Hardware} ()
+Cpu.enableInterrupts :: () -&gt;{IO.Hardware} ()
+Cpu.memoryBarrier :: () -&gt;{IO.Hardware} ()
+Cpu.spinHint :: () -&gt;{IO.Hardware} ()
+Cpu.waitForInterrupt :: () -&gt;{IO.Hardware} ()
+IoPort.read8 :: u16 -&gt;{IO.Hardware} u8
+IoPort.read16 :: u16 -&gt;{IO.Hardware} u16
+IoPort.read32 :: u16 -&gt;{IO.Hardware} u32
+IoPort.write8 :: u16 -&gt; u8 -&gt;{IO.Hardware} ()
+IoPort.write16 :: u16 -&gt; u16 -&gt;{IO.Hardware} ()
+IoPort.write32 :: u16 -&gt; u32 -&gt;{IO.Hardware} ()
+Mmio.read8 :: usize -&gt;{IO.Hardware} u8
+Mmio.read16 :: usize -&gt;{IO.Hardware} u16
+Mmio.read32 :: usize -&gt;{IO.Hardware} u32
+Mmio.read64 :: usize -&gt;{IO.Hardware} u64
+Mmio.write8 :: usize -&gt; u8 -&gt;{IO.Hardware} ()
+Mmio.write16 :: usize -&gt; u16 -&gt;{IO.Hardware} ()
+Mmio.write32 :: usize -&gt; u32 -&gt;{IO.Hardware} ()
+Mmio.write64 :: usize -&gt; u64 -&gt;{IO.Hardware} ()
 </code></pre></div><h2 id="路径">路径</h2>
 <p><a href="../source/stdlib/path.eidos.html">路径模块</a>会根据显式传入的路径规则处理字符串。程序可以在编译期使用这些纯函数。<a href="files.html">文件教程</a>已经说明了盘符、共享目录和相对路径的处理规则。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Path.DevicePath :: Path.Error
@@ -523,6 +839,18 @@ Path.parent :: Path.Style -&gt; Text -&gt; Result(Path.Error, Option(Text))
 Path.separator :: Path.Style -&gt; Text
 </code></pre></div><h2 id="文件并行计算与外部回调">文件、并行计算与外部回调</h2>
 <p><a href="files.html">文件接口</a>会在回调结束后关闭句柄。读取失败时程序会得到 <code>None</code>，写入失败时程序会得到 <code>false</code>。<a href="parallel.html">并行接口</a>会按参数顺序返回两个纯回调的结果。<a href="callbacks.html">外部回调</a>会通过句柄登记和注销，<code>withRegistered</code> 会在用户回调返回后注销句柄。</p>
+<p><a href="../source/stdlib/file.eidos.html">文件模块</a>会通过同一个句柄读取一份元数据。<code>metadata</code> 和 <code>modifiedTime</code> 会跟随符号链接。<code>symlinkMetadata</code> 会读取路径末尾的链接本身，即使目标已经被删除，程序仍能查询这个链接。<code>File.Metadata</code> 的 <code>size</code> 会用 <code>u64</code> 表示字节数，<code>modified</code> 会保存 <code>File.Timestamp</code>，<code>isFile</code>、<code>isDirectory</code> 和 <code>isSymlink</code> 会分别标明普通文件、目录和符号链接。其他类型的文件可能会让这三个字段都为假。</p>
+<p><code>File.Timestamp</code> 的 <code>seconds</code> 会用 <code>i64</code> 表示从 Unix 纪元起向下取整的秒数，<code>nanoseconds</code> 会用 <code>u32</code> 表示 0 至 999999999 之间的纳秒余数。文件系统的实际精度可能会更低。如果路径为空或包含空字符，查询就会返回 <code>System.InvalidPath</code>。如果文件已经被删除，查询就会返回 <code>System.NotFound</code>。</p>
+<p>程序只需要逐行读取 UTF-8 文件时，我们可以直接使用 <code>File.foldLines</code>。程序会按 <code>Text.lines</code> 的规则识别换行符，并且会把最后一行没有换行符的文本也交给回调。空文件会返回 <code>Ok</code> 包含的初始值。下面的程序会统计非空行数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    <b class="type">File</b>.foldLines(<b class="value">&quot;input.txt&quot;</b>, <b class="key">fn</b>(<b class="fn">n</b>, line) {
+        <b class="key">match</b> (line) {
+            (<b class="value">&quot;&quot;</b>) <b class="op">=&gt;</b> <b class="fn">n</b>,
+            (_) <b class="op">=&gt;</b> <b class="fn">n</b> + <b class="value">1</b>,
+        }
+    }, <b class="value">0</b>)
+}
+</code></pre></div><p>默认情况下，读取器会按 65536 字节分块。它会保留尚未读完的一行，所以单行特别长时仍会占用相应的内存。<code>File.tryFoldLines</code> 会在回调返回 <code>Err</code> 后停止调用回调。<code>File.tryFoldLinesSized</code> 还允许我们指定每个块的字节数。块大小为零时，函数会返回 <code>Err(File.InvalidCount)</code>。如果输入包含无效的 UTF-8 序列，函数会返回 <code>Err(File.InvalidUtf8(offset))</code>。偏移量会按字节计算，文件的第一个字节的位置为零。此前完整行上的回调已经产生的效果会保留下来。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Callback.invokeScoped :: Callback.Scoped(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
 Callback.register :: (a -&gt;{e0} b) -&gt;{FFI} Option(Callback(a -&gt;{e0} b))
@@ -539,33 +867,52 @@ File.OpenFailed :: File.Error
 File.PermissionDenied :: File.Error
 File.ReadFailed :: File.Error
 File.WriteFailed :: File.Error
-File.foldBytes :: File.Reader -&gt; i32 -&gt; (a -&gt; Array(u8) -&gt;{e1} a) -&gt; a -&gt;{IO, ..e1} Option(a)
-File.readAllBytes :: Text -&gt;{IO} Result(File.Error, Array(u8))
-File.readAllText :: Text -&gt;{IO} Result(File.Error, Text)
-File.readBytes :: File.Reader -&gt; i32 -&gt;{IO} Option(Array(u8))
-File.readText :: File.Reader -&gt;{IO} Option(Text)
-File.remove :: Text -&gt;{IO} Result(System.Error, ())
-File.tryFoldBytes :: File.Reader -&gt; usize -&gt; (a -&gt; Array(u8) -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO, ..e1} Result(File.Error, a)
-File.tryReadBytes :: File.Reader -&gt; usize -&gt;{IO} Result(File.Error, Array(u8))
-File.tryReadText :: File.Reader -&gt;{IO} Result(File.Error, Text)
-File.tryWithCreate :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWithRead :: Text -&gt; (File.Reader -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWithWrite :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWriteBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
-File.tryWriteText :: File.Writer -&gt; Text -&gt;{IO} Result(File.Error, ())
-File.withCreate :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.withRead :: Text -&gt; (File.Reader -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.withWrite :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.writeAllBytes :: Text -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
-File.writeAllText :: Text -&gt; Text -&gt;{IO} Result(File.Error, ())
-File.writeBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} bool
-File.writeText :: File.Writer -&gt; Text -&gt;{IO} bool
+File.Metadata :: u64 -&gt; File.Timestamp -&gt; bool -&gt; bool -&gt; bool -&gt; File.Metadata
+File.Timestamp :: i64 -&gt; u32 -&gt; File.Timestamp
+File.canonicalPath :: Text -&gt;{IO.FileRead} Result(System.Error, Text)
+File.foldBytes :: File.Reader -&gt; i32 -&gt; (a -&gt; Array(u8) -&gt;{e} a) -&gt; a -&gt;{IO.FileRead, ..e} Option(a)
+File.foldLines :: Text -&gt; (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.identity :: Text -&gt;{IO.FileRead} Result(System.Error, Text)
+File.metadata :: Text -&gt;{IO.FileRead} Result(System.Error, File.Metadata)
+File.modifiedTime :: Text -&gt;{IO.FileRead} Result(System.Error, File.Timestamp)
+File.symlinkMetadata :: Text -&gt;{IO.FileRead} Result(System.Error, File.Metadata)
+File.prepareEdit :: Text -&gt; Text -&gt;{IO.FileRead, IO.FileWrite} Result(System.Error, ())
+File.publish :: Text -&gt; Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.readAllBytes :: Text -&gt;{IO.FileRead} Result(File.Error, Array(u8))
+File.readAllText :: Text -&gt;{IO.FileRead} Result(File.Error, Text)
+File.readBytes :: File.Reader -&gt; i32 -&gt;{IO.FileRead} Option(Array(u8))
+File.readText :: File.Reader -&gt;{IO.FileRead} Option(Text)
+File.remove :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.replace :: Text -&gt; Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.sync :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.tryFoldBytes :: File.Reader -&gt; usize -&gt; (a -&gt; Array(u8) -&gt;{e} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e} Result(File.Error, a)
+File.tryFoldLines :: Text -&gt; (a -&gt; Text -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.tryFoldLinesSized :: Text -&gt; usize -&gt; (a -&gt; Text -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.tryReadBytes :: File.Reader -&gt; usize -&gt;{IO.FileRead} Result(File.Error, Array(u8))
+File.tryReadText :: File.Reader -&gt;{IO.FileRead} Result(File.Error, Text)
+File.tryWithCreate :: Text -&gt; (File.Writer -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWithRead :: Text -&gt; (File.Reader -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileRead, ..e} Result(File.Error, a)
+File.tryWithWrite :: Text -&gt; (File.Writer -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWriteBytes :: File.Writer -&gt; Array(u8) -&gt;{IO.FileWrite} Result(File.Error, ())
+File.tryWriteText :: File.Writer -&gt; Text -&gt;{IO.FileWrite} Result(File.Error, ())
+File.withByteReader :: Text -&gt; ((Option(usize) -&gt;{IO.FileRead, IO.Shared, IO.Sleep} Result(File.Error, Array(u8))) -&gt;{e0} Result(File.Error, a)) -&gt;{IO.FileRead, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withByteWriter :: Text -&gt; bool -&gt; ((Array(u8) -&gt;{IO.FileWrite, IO.Shared, IO.Sleep} Result(File.Error, ())) -&gt;{e0} Result(File.Error, a)) -&gt;{IO.FileWrite, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withCreate :: Text -&gt; (File.Writer -&gt;{e} a) -&gt;{IO.FileWrite, ..e} Option(a)
+File.withExclusive :: Text -&gt; (() -&gt;{e0} a) -&gt;{IO.FileWrite, ..e0} Result(File.Error, a)
+File.withRead :: Text -&gt; (File.Reader -&gt;{e} a) -&gt;{IO.FileRead, ..e} Option(a)
+File.withWrite :: Text -&gt; (File.Writer -&gt;{e} a) -&gt;{IO.FileWrite, ..e} Option(a)
+File.writeAllBytes :: Text -&gt; Array(u8) -&gt;{IO.FileWrite} Result(File.Error, ())
+File.writeAllText :: Text -&gt; Text -&gt;{IO.FileWrite} Result(File.Error, ())
+File.writeBytes :: File.Writer -&gt; Array(u8) -&gt;{IO.FileWrite} bool
+File.writeText :: File.Writer -&gt; Text -&gt;{IO.FileWrite} bool
 Parallel.join :: (() -&gt; a) -&gt; (() -&gt; b) -&gt; (a, b)
 </code></pre></div><h2 id="网络通信">网络通信</h2>
 <p><code>Net.withTcp</code> 和 <code>Net.withListener</code> 会分别建立 TCP 连接和监听套接字。<code>Net.withAccepted</code> 会在监听套接字上接收连接。<code>Net.withUdp</code> 会创建 UDP 套接字。调用者需要传入数字形式的 IPv4 或 IPv6 地址。端口号为零时，系统会为监听套接字和 UDP 套接字分配端口号。程序可以通过 <code>Net.port</code> 或 <code>Net.udpPort</code> 获取实际的端口号。</p>
 <p>连接、接收和发送接口都会按照毫秒计算超时。<code>Net.read</code> 每次最多会返回 65536 个字节，连接正常关闭时会返回 <code>EndOfStream</code>。<code>Net.writeAll</code> 会持续发送数据，直到全部字节发送完毕或发生错误。<code>Net.Failed</code> 会报告失败原因和本次操作已经发送的字节数。<code>Net.receiveFrom</code> 会返回来源地址、端口和完整的数据报。</p>
+<p>解释器等需要跨栈帧传递操作的程序可以使用 <code>Net.Service</code>。标准库会在回调结束时拒绝新的请求，并且会等正在进行的操作返回后关闭套接字。保留的服务值在关闭后会返回 <code>Net.Failed(Net.CloseFailed, 0)</code>。调用方无法从服务值取得底层描述符。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Net.AcceptFailed :: Net.Reason
 Net.BindFailed :: Net.Reason
+Net.Cancelled :: Net.Reason
 Net.ClockFailed :: Net.Reason
 Net.CloseFailed :: Net.Reason
 Net.ConnectFailed :: Net.Reason
@@ -581,21 +928,45 @@ Net.ReadFailed :: Net.Reason
 Net.Timeout :: Net.Reason
 Net.WaitFailed :: Net.Reason
 Net.WriteFailed :: Net.Reason
-Net.port :: Net.Listener -&gt;{IO} Result(Net.Error, u16)
-Net.read :: Net.Stream -&gt; usize -&gt; u32 -&gt;{IO} Result(Net.Error, Array(u8))
-Net.receiveFrom :: Net.Socket -&gt; u32 -&gt;{IO} Result(Net.Error, Net.Packet)
-Net.sendTo :: Net.Socket -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
-Net.udpPort :: Net.Socket -&gt;{IO} Result(Net.Error, u16)
-Net.withAccepted :: Net.Listener -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withListener :: Text -&gt; u16 -&gt; (Net.Listener -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withTcp :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withUdp :: Text -&gt; u16 -&gt; (Net.Socket -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.writeAll :: Net.Stream -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
+Net.port :: Net.Listener -&gt;{IO.Network} Result(Net.Error, u16)
+Net.read :: Net.Stream -&gt; usize -&gt; u32 -&gt;{IO.Network} Result(Net.Error, Array(u8))
+Net.receiveFrom :: Net.Socket -&gt; u32 -&gt;{IO.Network} Result(Net.Error, Net.Packet)
+Net.sendTo :: Net.Socket -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network} Result(Net.Error, ())
+Net.servicePort :: Net.Service(a) -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, u16)
+Net.serviceRead :: Net.Service(Net.Stream) -&gt; usize -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Array(u8))
+Net.serviceReadFor :: Net.Service(Net.Stream) -&gt; usize -&gt; Async.Token -&gt; u64 -&gt;{IO} Result(Net.Error, Array(u8))
+Net.serviceReceiveFrom :: Net.Service(Net.Socket) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Net.Packet)
+Net.serviceSendTo :: Net.Service(Net.Socket) -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAll :: Net.Service(Net.Stream) -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAllFor :: Net.Service(Net.Stream) -&gt; Array(u8) -&gt; Async.Token -&gt; u64 -&gt;{IO} Result(Net.Error, ())
+Net.udpPort :: Net.Socket -&gt;{IO.Network} Result(Net.Error, u16)
+Net.withAccepted :: Net.Listener -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withAcceptedService :: Net.Service(Net.Listener) -&gt; u32 -&gt; (Net.Service(Net.Stream) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withAcceptedServiceFor :: Net.Service(Net.Listener) -&gt; Async.Token -&gt; u64 -&gt; (Net.Service(Net.Stream) -&gt;{IO} Result(Net.Error, a)) -&gt;{IO} Result(Net.Error, a)
+Net.withListener :: Text -&gt; u16 -&gt; (Net.Listener -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withListenerService :: Text -&gt; u16 -&gt; (Net.Service(Net.Listener) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withTcp :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withTcpService :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Service(Net.Stream) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withUdp :: Text -&gt; u16 -&gt; (Net.Socket -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withUdpService :: Text -&gt; u16 -&gt; (Net.Service(Net.Socket) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.writeAll :: Net.Stream -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network} Result(Net.Error, ())
 </code></pre></div><p><a href="../source/examples/async_datagram.eidos.html">异步数据报示例</a>会通过通道传递端口号，再用 UDP 传输经过 gzip 压缩和 Base64 编码的字节。<a href="../source/examples/network.eidos.html">网络示例</a>会在本机先创建监听套接字，再建立连接并交换二进制数据。套接字的生命周期会在对应的回调返回时结束。开发者可以嵌套使用这些回调，但是不能把套接字保存到普通闭包中。关闭失败时，如果回调已经返回了错误，程序就会保留原来的错误。否则程序会报告 <code>CloseFailed</code>。当前接口不解析域名，也不提供加密传输。Windows 的 MSVC 目标文件已经包含了 Winsock 导入库的链接指令。使用 MinGW 在外部链接静态库时，调用者需要为链接器添加 <code>-lws2_32</code>。</p>
 <h2 id="异步任务和通道">异步任务和通道</h2>
+<p><a href="parallel.html">同步示例</a>会用 <code>Async.atomic</code> 保存计数器。交换、比较交换和加法操作都会返回修改前的值。<code>Async.modify</code> 会在互斥锁保护下运行纯函数。调用方会先通过 <code>Async.observe</code> 读取通知次数，再检查共享状态。如果条件还没有满足，调用方可以通过 <code>Async.waitForChange</code> 等待通知次数发生变化，并且在唤醒后重新检查共享状态。</p>
 <p><code>Async.withTask</code> 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 <code>IO</code> 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 <code>Async.cancelled</code>。<code>Async.runFor</code> 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 <code>SpawnFailed</code>。</p>
 <p><code>Async.withChannel</code> 会创建指定容量的先进先出通道。容量为零时，程序会返回 <code>InvalidCapacity</code>。<code>Async.close</code> 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。<code>Async.await</code>、<code>Async.send</code> 和 <code>Async.receive</code> 的最后一个参数会决定等待方式。<a href="../source/examples/async_tasks.eidos.html">并发示例</a>演示了任务与通道的组合。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Async.Cancelled :: Async.Error
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Async.atomic :: u64 -&gt;{IO.Shared} Async.Atomic
+Async.load :: Async.Atomic -&gt;{IO.Shared} u64
+Async.fetchAdd :: Async.Atomic -&gt; u64 -&gt;{IO.Shared} u64
+Async.exchange :: Async.Atomic -&gt; u64 -&gt;{IO.Shared} u64
+Async.compareExchange :: Async.Atomic -&gt; u64 -&gt; u64 -&gt;{IO.Shared} u64
+Async.mutex :: a -&gt;{IO.Shared} Async.Mutex(a)
+Async.modify :: Async.Mutex(a) -&gt; (a -&gt; (a, b)) -&gt;{IO.Shared} b
+Async.condition :: () -&gt;{IO.Shared} Async.Condition
+Async.observe :: Async.Condition -&gt;{IO.Shared} u64
+Async.notifyAll :: Async.Condition -&gt;{IO.Shared} ()
+Async.waitForChange :: Async.Condition -&gt; u64 -&gt; u32 -&gt;{IO.Clock, IO.Shared, IO.Wait} Result(Async.Error, ())
+Async.Cancelled :: Async.Error
 Async.ClockFailed :: Async.Error
 Async.Closed :: Async.Error
 Async.ForMillis :: u64 -&gt; Async.Wait
@@ -608,9 +979,9 @@ Async.Timeout :: Async.Error
 Async.UntilCancelled :: Async.Token -&gt; Async.Wait
 Async.WouldBlock :: Async.Error
 Async.await :: Async.Task(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
-Async.cancel :: Async.Task(a) -&gt;{IO} bool
+Async.cancel :: Async.Task(a) -&gt;{IO.Shared} bool
 Async.cancelled :: Async.Token -&gt;{IO} bool
-Async.close :: Async.Channel(a) -&gt;{IO} bool
+Async.close :: Async.Channel(a) -&gt;{IO.Shared} bool
 Async.receive :: Async.Channel(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
 Async.runFor :: u64 -&gt; (Async.Token -&gt;{IO} a) -&gt;{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -&gt; a -&gt; Async.Wait -&gt;{IO} Result(Async.Error, ())
@@ -635,11 +1006,8 @@ Locale.named :: Text -&gt; Option(Locale.Locale)
 Locale.ordinal :: Locale.Locale -&gt; Decimal.Decimal -&gt; Locale.Category
 Locale.shortDate :: Locale.Locale -&gt; Calendar.Date -&gt; Text
 Locale.version :: () -&gt; Text
-</code></pre></div><p><a href="../source/runtime/generate_locales.py.html">数据生成程序</a>会在读取 <a href="https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0">CLDR 49 数据包</a>之前核对 SHA-256 摘要。<a href="../source/tests/locale/verify.py.html">对照程序</a>已经使用原始数据和复数样例验证了 24515 项结果。我们可以先把数据包保存到 <code>target/cldr-49.zip</code>，再执行以下命令。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B runtime/generate_locales.py target/cldr-49.zip
-rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
-python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
-</code></pre></div><h2 id="压缩和解压">压缩和解压</h2>
+</code></pre></div><p>区域设置模块使用了 <a href="https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0">Unicode CLDR 49</a> 的数据。</p>
+<h2 id="压缩和解压">压缩和解压</h2>
 <p><code>Compression.compress</code> 已经支持了 <a href="https://www.rfc-editor.org/rfc/rfc1951">DEFLATE</a>、<a href="https://www.rfc-editor.org/rfc/rfc1950">zlib</a> 和 <a href="https://www.rfc-editor.org/rfc/rfc1952">gzip</a>。编码器会在固定霍夫曼编码和未压缩块之间选择较短的结果，并且会把 gzip 的修改时间写为零。解码器还会读取动态霍夫曼编码。当前接口会一次性接收完整的字节数组。</p>
 <p><code>Compression.decompress</code> 的第二个参数规定了解压后的最大字节数。解码器会先检查数据结构和总长度，再分配输出空间并校验内容。多个连续的 gzip 成员会共用一个上限，但是每个成员都会使用独立的历史窗口和校验值。原始 DEFLATE 数据没有校验和。解码器会拒绝带有预设字典的 zlib 数据和多余的尾部数据。</p>
 <p><code>Compression.At</code> 会记录解码器发现错误时的输入字节位置和原因。位置会从零开始计算。输入提前结束时，位置会等于输入的总长度。校验失败时，位置会指向对应的校验字段。<a href="../source/examples/compression.eidos.html">压缩示例</a>已经演示了三个格式的往返验证。</p>
@@ -658,12 +1026,20 @@ Compression.UnsupportedDictionary :: Compression.Reason
 Compression.Zlib :: Compression.Format
 Compression.compress :: Compression.Format -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
 Compression.decompress :: Compression.Format -&gt; usize -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
-</code></pre></div><p><a href="../source/tests/compression/verify.py.html">独立验证程序</a>已经用 Python 的 zlib 1.3.1 核对了 2927 项结果。我们可以在项目根目录中先编译<a href="../source/tests/compression/verify.rs.html">测试程序</a>，再运行以下命令验证两种实现之间的数据交换。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
-python -B tests/compression/verify.py target/verify-codec.exe
 </code></pre></div><h2 id="常用编码转换">常用编码转换</h2>
 <p><a href="../source/examples/encoding.eidos.html">编码示例</a>已经展示了二进制数据、URI 组件和 UTF-16 字节序的转换。<a href="../source/stdlib/encoding.eidos.html">编码模块</a>会按照 <a href="https://www.rfc-editor.org/rfc/rfc4648">RFC 4648</a>的规则生成大写的 Base16、带填充的 Base32 和 Base64，以及省略填充的 Base64Url。解码器会接受小写十六进制数字，但是会拒绝非法字符、错误长度、不规范的填充和非零的剩余位。</p>
 <p><code>Encoding.percentEncode</code> 会保留 <a href="https://www.rfc-editor.org/rfc/rfc3986#section-2.3">RFC 3986</a>中规定的非保留字符。<code>Encoding.percentDecode</code> 会把加号当成普通字节。UTF-16 接口会按照调用者选择的字节序转换数据，并且会保留输入中的字节顺序标记。错误位置会从输入的第零个字节开始计算。</p>
+<p><code>Encoding.appendLE(out, n)</code> 和 <code>Encoding.appendBE(out, n)</code> 会分别按小端和大端字节序追加整数。<code>n</code> 的类型会决定追加的字节数。我们可以把返回的数组传给下一次写入。如果程序还会读取原数组，原数组的内容就会保持不变。</p>
+<p>我们可以用 <code>Encoding.readLE(bytes, offset)</code> 按小端字节序读取整数，也可以用 <code>Encoding.readBE(bytes, offset)</code> 按大端字节序读取整数。偏移量会从零开始计算，结果类型会决定要读取的字节数。缓冲区还可以包含其他数据。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    bytes: <b class="type">Array</b>(<b class="type">u8</b>) = [<b class="value">99</b>, <b class="value">1</b>, <b class="value">2</b>, <b class="value">3</b>, <b class="value">4</b>];
+    little: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readLE(bytes, <b class="value">1</b>);
+    big: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readBE(bytes, <b class="value">1</b>);
+    missing: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readLE(bytes, <b class="value">2</b>);
+    (little, big, missing, <b class="type">Array</b>.slice(bytes, <b class="value">1</b>, <b class="value">3</b>))
+}
+</code></pre></div><p>这段程序会返回 <code>(Some(67305985), Some(16909060), None, Some([1, 2]))</code>。因为从偏移量二开始只剩下三个字节，所以程序无法再读取一个 <code>u32</code>。如果字节不足或者填充位中存在非零值，这两个函数都会返回 <code>None</code>。</p>
+<p><code>Array.slice(xs, first, end)</code> 会返回从 <code>first</code> 开始到 <code>end</code> 之前的元素。对于合法的空区间，这个函数会返回 <code>Some([])</code>。如果下标越界或者起点大于终点，这个函数就会返回 <code>None</code>。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Encoding.At :: usize -&gt; Encoding.Reason -&gt; Encoding.Error
 Encoding.Base16 :: Encoding.Alphabet
 Encoding.Base32 :: Encoding.Alphabet
@@ -680,6 +1056,10 @@ Encoding.fromUtf16BE :: Array(u8) -&gt; Result(Encoding.Error, Text)
 Encoding.fromUtf16LE :: Array(u8) -&gt; Result(Encoding.Error, Text)
 Encoding.percentDecode :: Text -&gt; Result(Encoding.Error, Array(u8))
 Encoding.percentEncode :: Array(u8) -&gt; Text
+Encoding.readBE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a)
+Encoding.readLE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a)
+Encoding.appendLE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a)
+Encoding.appendBE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a)
 Encoding.utf16BE :: Text -&gt; Array(u8)
 Encoding.utf16LE :: Text -&gt; Array(u8)
 </code></pre></div><h2 id="正则表达式">正则表达式</h2>
@@ -748,8 +1128,10 @@ Parser.tryToken :: a -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (a, u
 </code></pre></div><h2 id="编译期语法和反射">编译期语法和反射</h2>
 <p><a href="macros.html">宏接口</a>会在编译期间处理语法树。<code>isLiteral</code>、<code>isIdentifier</code> 和 <code>isEmpty</code> 会检查输入。<code>split</code> 会在最外层切分词法树，<code>parse</code> 会把词法树转换为表达式。<code>fresh</code> 会产生独立的名称。<code>integer</code>、<code>text</code>、<code>tuple</code>、<code>lambda</code>、<code>apply</code>、<code>call</code> 和 <code>cases</code> 会构造对应的语法节点。<code>resource</code> 会读取清单中声明的文本资源。</p>
 <p><code>reflect</code>、<code>variants</code>、<code>typeOf</code> 和 <code>fieldName</code> 会使用<a href="../source/stdlib/reflection.eidos.html">反射数据类型</a>描述声明、构造器与字段。<code>atField</code> 会把生成的表达式定位到字段。<code>error</code>、<code>fail</code>、<code>failDeclaration</code> 和 <code>failField</code> 会分别报告词法树、表达式、声明和字段的错误。</p>
+<p>宏可以用 <code>literalText</code> 和 <code>literalInteger</code> 提取文本或 <code>i32</code> 字面量。<code>letIn</code> 会引入局部绑定。依赖类型的宏可以通过 <code>variantsOf</code> 获取构造器。派生宏可以通过 <code>fieldRules</code> 读取验证规则。<a href="macros.html">宏指南</a>提供了使用示例。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Syntax.apply :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.bindPattern :: Syntax(Pattern) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
 Syntax.call :: Syntax(Expr) -&gt; List(Syntax(Expr)) -&gt; Syntax(Expr)
 Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -&gt; Syntax(Expr)
 Syntax.error :: Syntax(Tokens) -&gt; Text -&gt; Syntax(Expr)
@@ -757,24 +1139,39 @@ Syntax.fail :: Text -&gt; Syntax(Expr)
 Syntax.failDeclaration :: Text -&gt; Implementation(Syntax(Expr))
 Syntax.failField :: (Syntax(Expr), i32) -&gt; Text -&gt; Syntax(Expr)
 Syntax.fieldName :: (Syntax(Expr), i32) -&gt; Text
+Syntax.fieldRules :: (Syntax(Expr), i32) -&gt; List((Text, Option(Syntax(Expr))))
 Syntax.fresh :: () -&gt; Syntax(Expr)
 Syntax.integer :: i32 -&gt; Syntax(Expr)
 Syntax.isEmpty :: Syntax(Tokens) -&gt; bool
 Syntax.isIdentifier :: Syntax(Expr) -&gt; bool
 Syntax.isLiteral :: Syntax(Expr) -&gt; bool
+Syntax.jsonDefault :: (Syntax(Expr), i32) -&gt; Option(Syntax(Expr))
+Syntax.jsonNames :: (Syntax(Expr), i32) -&gt; List(Text)
+Syntax.jsonSkip :: (Syntax(Expr), i32) -&gt; bool
 Syntax.lambda :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.literalInteger :: Syntax(Expr) -&gt; Option(i32)
+Syntax.literalText :: Syntax(Expr) -&gt; Option(Text)
 Syntax.parse :: Syntax(Tokens) -&gt; Syntax(Expr)
+Syntax.parsePattern :: Syntax(Tokens) -&gt; Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -&gt; Declaration(Syntax(Expr))
 Syntax.resource :: Text -&gt; Text
 Syntax.split :: Syntax(Tokens) -&gt; Text -&gt; Option((Syntax(Tokens), Syntax(Tokens)))
 Syntax.text :: Text -&gt; Syntax(Expr)
+Syntax.textCases :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr)
+Syntax.textLevels :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr)
+Syntax.textTable :: Syntax(Expr) -&gt; List((Text, i32)) -&gt; Syntax(Expr)
 Syntax.tuple :: List(Syntax(Expr)) -&gt; Syntax(Expr)
 Syntax.typeOf :: Syntax(Expr) -&gt; FieldType
 Syntax.variants :: (Syntax(Expr), i32) -&gt; FieldType -&gt; List(Variant(Syntax(Expr)))
-</code></pre></div><p><a href="../source/stdlib/syntax.eidos.html">标准语法宏</a>已经提供了顺序绑定 <code>@do</code>、管道 <code>@pipe</code>、短路选择 <code>@when</code>、数组推导 <code>@collect</code> 和向量宽度查询 <code>@lanesOf</code>。<a href="../source/stdlib/derive.eidos.html">声明宏</a>会通过 <code>@derive</code> 派生 <code>Functor</code>、<code>Accessors</code>、<code>Serialize</code> 和 <code>Deserialize</code>。<a href="macros.html">编译器</a>还会处理常量求值 <code>@eval</code>、类型名称查询 <code>@typeName</code> 和动态协议封装 <code>@pack</code>。</p>
+Syntax.variantsOf :: Syntax(Expr) -&gt; List(Variant(Syntax(Expr)))
+</code></pre></div><p>我们在编写宏时，可以用 <code>Syntax.textCases(input, false)</code> 处理 <code>@lookup</code> 的表体。如果程序需要按状态和词法单元选择动作，就可以传入 <code>true</code> 来处理 <code>@parseTable</code> 的表体。这两个调用都会生成选择相应表达式的代码。</p>
+<p><code>Syntax.textLevels(input, true)</code> 会读取 <code>@staticIndex</code> 中用逗号分隔的键。传入 <code>false</code> 时，编译器会按 <code>@precedence</code> 的写法读取分组。两种调用生成的代码都会从 <code>1</code> 开始编号，并且会在未命中时返回零。标准宏 <code>@staticIndex</code> 会将编号转换成从零开始的可选下标。</p>
+<p>如果宏已经有了键和编号的列表，就可以用 <code>Syntax.textTable</code> 直接生成查找代码。每个键只能出现一次，并且编号必须是正整数。生成的表达式只会计算一次查询键，并且会在查找失败时返回零。<a href="macros.html">宏指南</a>已经列出了这些表的用法。</p>
+<p><a href="../source/stdlib/syntax.eidos.html">标准语法宏</a>已经提供了顺序绑定 <code>@do</code>、管道 <code>@pipe</code>、短路选择 <code>@when</code>、数组推导 <code>@collect</code> 和向量宽度查询 <code>@lanesOf</code>。<a href="../source/stdlib/derive.eidos.html">声明宏</a>会通过 <code>@derive</code> 派生 <code>Functor</code>、<code>Accessors</code>、<code>Updates</code>、<code>Serialize</code>、<code>Deserialize</code>、<code>Binary</code> 和 <code>Validate</code>。我们可以在<a href="records.html">同一份记录声明</a>中同时指定 <code>Binary</code>、<code>Json</code> 和 <code>Validate</code>。<a href="macros.html">编译器</a>还会处理常量求值 <code>@eval</code>、类型名称查询 <code>@typeName</code> 和动态协议封装 <code>@pack</code>。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#协议与序列化">协议与序列化</a><a href="#unicode-与-json">Unicode 与 JSON</a><a href="#可选值与结果">可选值与结果</a><a href="#命令行与文本">命令行与文本</a><a href="#数组与链表">数组与链表</a><a href="#队列映射与集合">队列、映射与集合</a><a href="#哈希映射与哈希集合">哈希映射与哈希集合</a><a href="#图与节点">图与节点</a><a href="#运行时任意精度整数">运行时任意精度整数</a><a href="#任意精度十进制数">任意精度十进制数</a><a href="#数值和向量">数值和向量</a><a href="#日期时间和时区">日期、时间和时区</a><a href="#随机数">随机数</a><a href="#环境变量目录和进程">环境变量、目录和进程</a><a href="#路径">路径</a><a href="#文件并行计算与外部回调">文件、并行计算与外部回调</a><a href="#网络通信">网络通信</a><a href="#异步任务和通道">异步任务和通道</a><a href="#地区格式和复数规则">地区格式和复数规则</a><a href="#压缩和解压">压缩和解压</a><a href="#常用编码转换">常用编码转换</a><a href="#正则表达式">正则表达式</a><a href="#解析组合子">解析组合子</a><a href="#编译期语法和反射">编译期语法和反射</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#开发者怎样阅读输入输出接口的签名">开发者怎样阅读输入输出接口的签名</a><a href="#协议与序列化">协议与序列化</a><a href="#二进制记录与数据验证">二进制记录与数据验证</a><a href="#unicode-与-json">Unicode 与 JSON</a><a href="#可选值与结果">可选值与结果</a><a href="#命令行与文本">命令行与文本</a><a href="#数组与链表">数组与链表</a><a href="#队列映射与集合">队列、映射与集合</a><a href="#哈希映射与哈希集合">哈希映射与哈希集合</a><a href="#图与节点">图与节点</a><a href="#浮点数的位表示">浮点数的位表示</a><a href="#如何把精确数值编码成二进制浮点数">如何把精确数值编码成二进制浮点数</a><a href="#运行时任意精度整数">运行时任意精度整数</a><a href="#任意精度十进制数">任意精度十进制数</a><a href="#数值和向量">数值和向量</a><a href="#日期时间和时区">日期、时间和时区</a><a href="#随机数">随机数</a><a href="#环境变量目录和进程">环境变量、目录和进程</a><a href="#裸机内存">裸机内存</a><a href="#处理器与设备寄存器">处理器与设备寄存器</a><a href="#路径">路径</a><a href="#文件并行计算与外部回调">文件、并行计算与外部回调</a><a href="#网络通信">网络通信</a><a href="#异步任务和通道">异步任务和通道</a><a href="#地区格式和复数规则">地区格式和复数规则</a><a href="#压缩和解压">压缩和解压</a><a href="#常用编码转换">常用编码转换</a><a href="#正则表达式">正则表达式</a><a href="#解析组合子">解析组合子</a><a href="#编译期语法和反射">编译期语法和反射</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

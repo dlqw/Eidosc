@@ -22,38 +22,65 @@
   </div>
 </div></header>
 <main class="wrap source" id="main"><h1>stdlib/text.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Text :: module {</span>
-<span id="L2">    hexDigit :: u8 -&gt; u8 {</span>
-<span id="L3">        (n) if (n &lt; 10) =&gt; n + 48,</span>
-<span id="L4">        (n) =&gt; n + 87,</span>
-<span id="L5">    }</span>
-<span id="L6"></span>
-<span id="L7">    escapeByte :: Array(u8) -&gt; u8 -&gt; Array(u8) {</span>
-<span id="L8">        (out, c) if (c == 34 || c == 92) =&gt; Array.append(Array.append(out, 92), c),</span>
-<span id="L9">        (out, c) if (c &lt; 32) =&gt; {</span>
-<span id="L10">            prefix := Array.append(Array.append(Array.append(Array.append(out, 92), 117), 48), 48);</span>
-<span id="L11">            high := c / 16;</span>
-<span id="L12">            Array.append(Array.append(prefix, hexDigit(high)), hexDigit(c - high * 16))</span>
-<span id="L13">        },</span>
-<span id="L14">        (out, c) =&gt; Array.append(out, c),</span>
-<span id="L15">    }</span>
-<span id="L16"></span>
-<span id="L17">    pub jsonString :: Text -&gt; Text {</span>
-<span id="L18">        (s) =&gt; {</span>
-<span id="L19">            bytes := fold(escapeByte, [34], Text.bytes(s));</span>
-<span id="L20">            Text.fromBytes(Array.append(bytes, 34)) orelse &quot;\&quot;\&quot;&quot;</span>
-<span id="L21">        },</span>
-<span id="L22">    }</span>
-<span id="L23"></span>
-<span id="L24">    @noalloc</span>
-<span id="L25">    pub isEmpty :: Text -&gt; bool {</span>
-<span id="L26">        (s) =&gt; Text.byteLength(s) == 0,</span>
+<span id="L2">    pub foldLines :: (s -&gt; Text -&gt;{e} s) -&gt; s -&gt; Text -&gt;{e} s {</span>
+<span id="L3">        (step, initial, text) =&gt; fold(step, initial, Text.lines(text)),</span>
+<span id="L4">    }</span>
+<span id="L5"></span>
+<span id="L6">    pub foldSplit :: (s -&gt; Text -&gt;{e} s) -&gt; s -&gt; Text -&gt; Text -&gt;{e} s {</span>
+<span id="L7">        (step, initial, separator, text) =&gt; fold(step, initial, Text.split(separator, text)),</span>
+<span id="L8">    }</span>
+<span id="L9"></span>
+<span id="L10">    // The scanner already knows these lengths. This ordinary definition</span>
+<span id="L11">    // preserves the same evaluation order on every other backend.</span>
+<span id="L12">    foldLinesBySize :: (s -&gt; usize -&gt;{e} s) -&gt; s -&gt; Text -&gt;{e} s {</span>
+<span id="L13">        (step, initial, text) =&gt; fold(fn(a, row) { step(a, Text.byteLength(row)) }, initial, Text.lines(text)),</span>
+<span id="L14">    }</span>
+<span id="L15"></span>
+<span id="L16">    foldSplitBySize :: (s -&gt; usize -&gt;{e} s) -&gt; s -&gt; Text -&gt; Text -&gt;{e} s {</span>
+<span id="L17">        (step, initial, separator, text) =&gt;</span>
+<span id="L18">            fold(fn(a, field) { step(a, Text.byteLength(field)) }, initial, Text.split(separator, text)),</span>
+<span id="L19">    }</span>
+<span id="L20"></span>
+<span id="L21">    pub lineCount :: Text -&gt; usize {</span>
+<span id="L22">        (text) =&gt; Array.size(Text.lines(text)),</span>
+<span id="L23">    }</span>
+<span id="L24"></span>
+<span id="L25">    pub splitCount :: Text -&gt; Text -&gt; usize {</span>
+<span id="L26">        (separator, text) =&gt; Array.size(Text.split(separator, text)),</span>
 <span id="L27">    }</span>
 <span id="L28"></span>
-<span id="L29">    pub concat :: Array(Text) -&gt; Text {</span>
-<span id="L30">        (parts) =&gt; Text.join(&quot;&quot;, parts),</span>
-<span id="L31">    }</span>
-<span id="L32">}</span>
-<span id="L33"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L29">    hexDigit :: u8 -&gt; u8 {</span>
+<span id="L30">        (n) if (n &lt; 10) =&gt; n + 48,</span>
+<span id="L31">        (n) =&gt; n + 87,</span>
+<span id="L32">    }</span>
+<span id="L33"></span>
+<span id="L34">    escapeByte :: Array(u8) -&gt; u8 -&gt; Array(u8) {</span>
+<span id="L35">        (out, c) if (c == 34 || c == 92) =&gt; Array.append(Array.append(out, 92), c),</span>
+<span id="L36">        (out, c) if (c &lt; 32) =&gt; {</span>
+<span id="L37">            prefix := Array.append(Array.append(Array.append(Array.append(out, 92), 117), 48), 48);</span>
+<span id="L38">            high := c / 16;</span>
+<span id="L39">            Array.append(Array.append(prefix, hexDigit(high)), hexDigit(c - high * 16))</span>
+<span id="L40">        },</span>
+<span id="L41">        (out, c) =&gt; Array.append(out, c),</span>
+<span id="L42">    }</span>
+<span id="L43"></span>
+<span id="L44">    pub jsonString :: Text -&gt; Text {</span>
+<span id="L45">        (s) =&gt; {</span>
+<span id="L46">            bytes := fold(escapeByte, [34], Text.bytes(s));</span>
+<span id="L47">            Text.fromBytes(Array.append(bytes, 34)) orelse &quot;\&quot;\&quot;&quot;</span>
+<span id="L48">        },</span>
+<span id="L49">    }</span>
+<span id="L50"></span>
+<span id="L51">    @noalloc</span>
+<span id="L52">    pub isEmpty :: Text -&gt; bool {</span>
+<span id="L53">        (s) =&gt; Text.byteLength(s) == 0,</span>
+<span id="L54">    }</span>
+<span id="L55"></span>
+<span id="L56">    pub concat :: Array(Text) -&gt; Text {</span>
+<span id="L57">        (parts) =&gt; Text.join(&quot;&quot;, parts),</span>
+<span id="L58">    }</span>
+<span id="L59">}</span>
+<span id="L60"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

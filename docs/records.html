@@ -1,0 +1,167 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>二进制编解码与数据验证 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 二进制编解码与数据验证">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/docs/records.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/docs/records.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/docs/records.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/records.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" aria-current="page">二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 二进制编解码与数据验证</div><h1 id="程序怎样保存和验证记录">程序怎样保存和验证记录</h1>
+<p>一份订单的二进制格式可能完全正确，但是其中的商品数量可能为零。我们可以在同一份类型声明中写明数据格式和业务规则。程序会在读取时检查格式，并且会在调用 <code>validate</code> 时检查业务规则。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Binary</b>, <b class="type">Json</b>, <b class="type">Validate</b>, <b class="type">Updates</b>)
+<b class="type">Line</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Line</b>(<b class="key">@nonEmpty</b> <b class="key">@maxLength</b>(<b class="value">12</b>) sku: <b class="type">Text</b>, <b class="key">@min</b>(<b class="value">1</b>) quantity: <b class="type">u16</b>)
+}
+
+<b class="key">@derive</b>(<b class="type">Binary</b>, <b class="type">Json</b>, <b class="type">Validate</b>)
+<b class="type">Order</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Order</b>(<b class="key">@nonEmpty</b> lines: <b class="type">Array</b>(<b class="type">Line</b>))
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    item <b class="op">:=</b> <b class="type">Line</b>(<b class="value">&quot;A&quot;</b>, <b class="value">2</b>);
+    order <b class="op">:=</b> <b class="type">Order</b>([item, <b class="type">Line</b>.withQuantity(item, <b class="value">0</b>)]);
+    bytes <b class="op">:=</b> <b class="type">Binary</b>.encode(order);
+    saved: <b class="type">Result</b>(<b class="type">Binary</b>.<b class="type">Error</b>, <b class="type">Order</b>) = <b class="type">Binary</b>.decode(bytes);
+    problem <b class="op">:=</b> <b class="fn">map</b>(<b class="type">Validation</b>.path, <b class="type">Result</b>.error(validate(order)));
+    (bytes, saved, problem, serialize(item))
+}
+</code></pre></div><p>程序会生成 <code>[2, 1, 65, 2, 0, 1, 65, 0, 0]</code>。第一个字节表示订单中有两行。每一行都会依次保存商品编号的字节数、编号的 UTF-8 字节和两个字节的数量。<code>saved</code> 的结果类型会告诉 <code>Binary.decode</code> 应该读取哪一种值。解码器会还原两行记录，包括数量为零的第二行。</p>
+<p><code>validate(order)</code> 会返回第一个违反规则的位置，所以 <code>problem</code> 的值为 <code>Some(&quot;lines[1].quantity&quot;)</code>。因为 <code>Line.withQuantity</code> 保留了原来的商品记录，所以 <code>serialize(item)</code> 仍然会返回 JSON 文本 <code>{&quot;Line&quot;:{&quot;sku&quot;:&quot;A&quot;,&quot;quantity&quot;:2}}</code>。</p>
+<h2 id="程序怎样检查字段">程序怎样检查字段</h2>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">positive</b> <b class="op">::</b> <b class="type">u64</b> <b class="op">-&gt;</b> bool { (x) <b class="op">=&gt;</b> x &gt; <b class="value">0</b> }
+
+<b class="key">@derive</b>(<b class="type">Validate</b>)
+<b class="type">User</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">User</b>(<b class="key">@validate</b>(<b class="fn">positive</b>) id: <b class="type">u64</b>, <b class="key">@minLength</b>(<b class="value">2</b>) name: <b class="type">Text</b>, <b class="key">@min</b>(<b class="value">1</b>) <b class="key">@max</b>(<b class="value">120</b>) age: <b class="type">u8</b>)
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    (validate(<b class="type">User</b>(<b class="value">1</b>, <b class="value">&quot;林😀&quot;</b>, <b class="value">18</b>)), validate(<b class="type">User</b>(<b class="value">0</b>, <b class="value">&quot;Li&quot;</b>, <b class="value">18</b>)))
+}
+</code></pre></div><p>第一次调用会返回 <code>Ok(())</code>。第二次调用会在字段 <code>id</code> 上返回 <code>Validation.Rejected</code>。自定义的判断函数会接收一个字段值并返回布尔值。这个函数必须是纯函数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>字段标注</th>
+<th>验证器会检查哪些条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@min(k)</code> 和 <code>@max(k)</code></td>
+<td>验证器会检查可排序的值是否在指定范围内。上下边界都包含在范围内。</td>
+</tr>
+<tr>
+<td><code>@nonEmpty</code></td>
+<td>验证器会检查长度是否大于零。</td>
+</tr>
+<tr>
+<td><code>@minLength(n)</code> 和 <code>@maxLength(n)</code></td>
+<td>验证器会检查长度是否在包含上下边界的范围内。文本会按 Unicode 标量值计数。其他字段会使用 <code>Collections.size</code>。</td>
+</tr>
+<tr>
+<td><code>@validate(predicate)</code></td>
+<td>验证器会检查 <code>predicate(value)</code> 是否返回 <code>true</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>派生的验证器会按声明顺序检查字段。它会先检查当前字段上的规则，再检查嵌套的值。构造、更新和解码都不会自动触发验证。程序应当在需要保证数据有效时调用 <code>validate</code>。</p>
+<p><code>Validation.At(segments, reason)</code> 会保留路径和原因。<code>Validation.path</code> 会用字段名和从零开始的下标显示路径。未命名的字段会依次使用 <code>field0</code>、<code>field1</code> 等名称。映射条目的下标后面还会带有 <code>key</code> 或 <code>value</code>。因为下标取决于遍历顺序，所以哈希映射中的下标可能会改变。<code>None</code> 会通过验证。<code>Some</code>、<code>Ok</code> 和 <code>Err</code> 会检查各自携带的值。嵌套的自定义类型也需要实现 <code>Validate</code>。</p>
+<h2 id="程序怎样读取一条完整的消息">程序怎样读取一条完整的消息</h2>
+<p><code>@derive(Binary)</code> 会生成 <code>BinaryCodec</code> 的实现。我们也可以写成 <code>@derive(BinaryCodec)</code>。<code>Binary.encode(value)</code> 会写入一个值。<code>Binary.decode(bytes)</code> 会读取一个值，并且会在末尾还有多余字节时返回错误。</p>
+<p>如果输入需要更严格的限制，我们可以使用 <code>Binary.decodeWithLimits(depth, items, bytes)</code>。解码器默认会允许 256 层嵌套，并且会把所有集合的条目总数限制在 16,777,216 以内。字节数组也会占用条目数。因为条目数不会限制文本字段的字节数或输入缓冲区的大小，所以需要控制内存的程序还应当限制输入本身的长度。</p>
+<p>解码器会用 <code>Binary.At(offset, reason)</code> 返回从零开始的字节偏移和错误原因。程序可以据此区分输入截断、整数编码无效、标签未知、UTF-8 无效、数值不符合要求、末尾有多余数据以及超出嵌套或条目限制等情况。</p>
+<h2 id="程序怎样依次读取多个字段">程序怎样依次读取多个字段</h2>
+<p>我们接下来会把每次读取成功后返回的输入传给下一个读取函数。<code>readBinary</code> 也会为实现了 <code>BinaryCodec</code> 的类型返回后续输入。写入时，<code>writeBinary(out, value)</code> 会把值追加到已有的字节数组中。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">readPair</b> <b class="op">::</b> <b class="type">Array</b>(<b class="type">u8</b>) <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">Binary</b>.<b class="type">Error</b>, (<b class="type">Text</b>, <b class="type">u16</b>)) {
+    (bytes) <b class="op">=&gt;</b> {
+        (next, name) <b class="op">:=</b> <b class="type">Binary</b>.readText(<b class="type">Binary</b>.start(bytes))?;
+        (end, <b class="fn">n</b>) <b class="op">:=</b> <b class="type">Binary</b>.readFixed(next)?;
+        <b class="key">match</b> (<b class="type">Binary</b>.done(end)) {
+            (true) <b class="op">=&gt;</b> <b class="type">Ok</b>((name, <b class="fn">n</b>)),
+            (false) <b class="op">=&gt;</b> <b class="type">Err</b>(<b class="type">Binary</b>.<b class="type">At</b>(<b class="type">Binary</b>.offset(end), <b class="type">Binary</b>.<b class="type">TrailingData</b>)),
+        }
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    <b class="fn">n</b>: <b class="type">u16</b> = <b class="value">513</b>;
+    bytes <b class="op">:=</b> <b class="type">Binary</b>.encode((<b class="value">&quot;A&quot;</b>, <b class="fn">n</b>));
+    (<b class="fn">readPair</b>(bytes), <b class="fn">readPair</b>([<b class="value">1</b>, <b class="value">65</b>, <b class="value">1</b>]))
+}
+</code></pre></div><p>第一次调用会读到 <code>(&quot;A&quot;, 513)</code>。第二次调用会返回 <code>Err(At(2, Truncated))</code>，因为整数从偏移量 2 开始，但是输入只剩下一个字节了。</p>
+<h2 id="程序怎样保持格式兼容">程序怎样保持格式兼容</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>数据类型</th>
+<th>编码器会写入哪些内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>联合类型</td>
+<td>单一构造器会省略标签。多个构造器会按声明顺序使用从零开始的标签。编码器会按声明顺序写入字段。</td>
+</tr>
+<tr>
+<td><code>usize</code>、标签和长度</td>
+<td>编码器会从低位开始，每个字节写入六位数据。第 6 位表示后续还有数据，第 7 位始终为零。解码器会拒绝冗余的高位分组和溢出。</td>
+</tr>
+<tr>
+<td>固定位宽的整数和 <code>isize</code></td>
+<td>编码器会按小端顺序写入完整的字节。最后一个字节中没有用到的高位必须为零。</td>
+</tr>
+<tr>
+<td><code>f32</code> 和 <code>f64</code></td>
+<td>编码器会按小端顺序保存全部 32 位或 64 位，包括零的符号位和 NaN 的原始位模式。</td>
+</tr>
+<tr>
+<td><code>bool</code>、<code>Option</code> 和 <code>Result</code></td>
+<td>字节 0 会表示 <code>false</code>、<code>None</code> 或 <code>Err</code>。字节 1 会表示 <code>true</code>、<code>Some</code> 或 <code>Ok</code>。编码器随后会写入构造器携带的值。</td>
+</tr>
+<tr>
+<td><code>Text</code></td>
+<td>编码器会先写入 UTF-8 的字节数，再写入文本的字节。</td>
+</tr>
+<tr>
+<td>数组、链表和队列</td>
+<td>编码器会先写入元素个数，再按遍历顺序写入元素。字节数组会整段复制。</td>
+</tr>
+<tr>
+<td><code>Dict</code> 和 <code>Set</code></td>
+<td>编码器会先写入条目数，再按严格递增的顺序写入键。字典的值会紧跟在对应的键后面。解码器会拒绝重复或乱序的键。</td>
+</tr>
+<tr>
+<td>单位类型以及含有二到四个字段的元组</td>
+<td>单位类型不会占用字节。编码器会依次写入元组的字段。</td>
+</tr>
+</tbody>
+</table></div>
+<p>当链表中的整数采用定长编码，并且位宽是 8 的倍数时，解码器会先检查输入长度，再直接构造链表。例如，程序读取 <code>List(u16)</code> 时会省去中间数组。如果输入在第三个元素中途结束，错误位置仍会指向第三个元素的起始字节。<code>usize</code> 使用了变长编码，<code>u13</code> 需要检查高位，所以解码器会按原顺序逐个读取这两种类型的元素。</p>
+<p>字节流本身不包含字段名和格式版本号。<code>@jsonSkip</code> 等 JSON 标注只会影响 JSON。如果文件需要跨版本使用，程序应当保存格式版本，并且为需要支持的每种布局保留读取方法。因为调整字段或构造器的顺序可能会改变旧数据的含义，所以即使解码成功，程序也需要核对格式版本。对于哈希容器，我们可以先把数据转换成约定好的有序表示，再进行编码。</p>
+<p><a href="api.html">接口参考</a>列出了函数签名。<a href="macros.html">宏指南</a>说明了程序怎样为 JSON 字段设置名称、别名和默认值。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样检查字段">程序怎样检查字段</a><a href="#程序怎样读取一条完整的消息">程序怎样读取一条完整的消息</a><a href="#程序怎样依次读取多个字段">程序怎样依次读取多个字段</a><a href="#程序怎样保持格式兼容">程序怎样保持格式兼容</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

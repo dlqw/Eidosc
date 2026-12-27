@@ -23,8 +23,40 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" aria-current="page">Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Functions, types and modules</div><h1 id="functions-types-and-modules">Functions, types and modules</h1>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" aria-current="page">Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Functions, types and modules</div><h1 id="functions-types-and-modules">Functions, types and modules</h1>
+<h2 id="concise-code-and-runtime-costs">Concise code and runtime costs</h2>
+<p>In the <a href="../source/examples/inventory/movement/parse.eidos.html">inventory parser</a>, <code>[id, item, quantity]</code> matches exactly three fields. You decide which quantities are valid and what to return for a malformed row. The compiler handles length checks and extraction. The <a href="../source/examples/inventory/src/report.eidos.html">report</a> uses <code>Dict.mapEntries(Balance, stock)</code> to construct balances in key order.</p>
+<p>Eidos aims for zero-cost abstractions. Unused features should add no runtime work. A feature you use should cost as little as a direct implementation with the same guarantees. For example, reading a field through a locally inferred type needs no runtime search for a matching record type.</p>
+<p>A <a href="records.html">record declaration</a> can specify its binary representation and validation rules. The compiler generates methods for its actual field types. Calling <code>Binary.encode(item)</code> writes the fields in declaration order without looking up their names at runtime. Calling <code>validate(item)</code> separately lets the program choose where it needs validation. <a href="macros.html#look-up-text-and-parse-tokens">Text lookup tables</a> also move work to compilation. The generated lookup evaluates the key once.</p>
+<p>You can sum an array by matching its elements.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@tailrec</b>
+<b class="fn">total</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">Array</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">i32</b> {
+    (acc, []) <b class="op">=&gt;</b> acc,
+    (acc, [x, ..xs]) <b class="op">=&gt;</b> <b class="fn">total</b>(acc + x, xs),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">total</b>(<b class="value">0</b>, [<b class="value">2</b>, <b class="value">4</b>, <b class="value">6</b>]);
+</code></pre></div><p>This program returns <code>12</code>. The only use of <code>xs</code> is as the second argument of the next recursive call. The compiler advances an index into the original array, avoiding a copy of the remaining elements at each step. Returning <code>xs</code> or using it more than once can require a new array.</p>
+<p>Likewise, <code>@collect{ x &lt;- range(0, n); if x % 2 == 0; x }</code> iterates over the integers directly. It still builds the result array of even numbers. If you only need a total, pass the result of a comprehension to <code>fold</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">total</b> <b class="op">::</b> <b class="type">Array</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">i32</b> {
+    (xs) <b class="op">=&gt;</b> {
+        scores <b class="op">:=</b> <b class="key">@collect</b>{ x <b class="op">&lt;-</b> xs; <b class="key">if</b> x &gt; <b class="value">0</b>; x * <b class="value">2</b> };
+        fold(<b class="key">fn</b>(sum, score) { sum + score }, <b class="value">0</b>, scores)
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">total</b>([<b class="value">3</b>, -<b class="value">1</b>, <b class="value">4</b>]);
+</code></pre></div><p>This program returns <code>14</code>. Only the fold uses <code>scores</code>, and computing each score has no observable effects. The compiler can filter, double and sum in one pass. Add <a href="compiler.html#locate-costs-in-source-code"><code>--performance-report</code></a> to a native build to see <code>P301</code> at the fold. The input array still needs storage.</p>
+<p>Returning <code>scores</code> as well would require keeping the array. For callbacks that print or can fail, the compiler combines traversals only when it can preserve evaluation order and error behavior.</p>
+<p>You can put the fold in a helper. This example returns <code>10</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">sum</b> <b class="op">::</b> <b class="type">Array</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">i32</b> { (xs) <b class="op">=&gt;</b> fold(<b class="key">fn</b>(<b class="fn">n</b>, x) { <b class="fn">n</b> + x }, <b class="value">0</b>, xs) }
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">sum</b>(range(<b class="value">1</b>, <b class="value">5</b>));
+</code></pre></div><p>The native compiler can see that <code>sum</code> reads the input once and add the integers from 1 through 4 directly. If the caller also uses the array, the compiler keeps it.</p>
+<p>A fold can assemble a path in input order.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> fold(<b class="key">fn</b>(s, x) { <b class="type">Text</b>.concat([s, <b class="value">&quot;/&quot;</b>, x]) }, <b class="value">&quot;root&quot;</b>, [<b class="value">&quot;a&quot;</b>, <b class="value">&quot;b&quot;</b>]);
+</code></pre></div><p>The result is <code>&quot;root/a/b&quot;</code>. The callback uses <code>s</code> only as the prefix, so the compiler collects the fragments and joins them once at the end. Fragment expressions still run in input order. Reading the length of <code>s</code> inside the callback would require intermediate strings.</p>
+<p>When the LLVM backend can identify the callback, <code>Array.tryFold</code> and <code>Array.foldRight</code> can pass both arguments directly. This avoids constructing a temporary function for the second argument on each iteration. <code>Array.tryFold</code> still stops at the first error. The callback itself and storage for the result can still require memory.</p>
 <h2 id="function-signatures-and-bodies">Function signatures and bodies</h2>
 <h3 id="reading-the-arrows">Reading the arrows</h3>
 <p><code>-&gt;</code> associates to the right, so <code>a -&gt; b -&gt; c</code> means <code>a -&gt; (b -&gt; c)</code>. The comma in <code>(a, b)</code> pairs two values. In <code>Result(a, b)</code> it separates type arguments. The compiler never implicitly packs or unpacks a tuple to match an expected type.</p>
@@ -138,6 +170,43 @@ firstExplicit :: match {
 </tbody>
 </table></div>
 <p>The coverage checker specializes a pattern matrix by constructor, adding columns for fields. It reconstructs missing inputs from uncovered rows. Integers and strings need a catch-all pattern for complete coverage. Guarded rows do not exclude later branches. Code generation can share constructor tests while preserving guard order.</p>
+<h3 id="matching-a-value-immediately">Matching a value immediately</h3>
+<p>Starting in 1.3.1, the subjects can precede the branches. This function reports whether the first flag is off. An empty array returns <code>false</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">firstDisabled</b> <b class="op">::</b> <b class="type">Array</b>(bool) <b class="op">-&gt;</b> bool {
+    (flags) <b class="op">=&gt;</b> <b class="key">match</b> (flags[<b class="value">0</b>]) {
+        (<b class="type">Some</b>(flag)) <b class="op">=&gt;</b> !flag,
+        (<b class="type">None</b>) <b class="op">=&gt;</b> false,
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> (<b class="fn">firstDisabled</b>([false]), <b class="fn">firstDisabled</b>([]));
+</code></pre></div><p>The result is <code>(true, false)</code>. Indexing returns <code>Option(bool)</code> here, so the <code>Some</code> branch can negate the extracted flag. Alternatively, use <code>flags[0] orelse true</code> to supply a default. Prefix <code>!</code> takes a <code>bool</code> and evaluates its operand once. The meaning of <code>!=</code> is unchanged.</p>
+<p><code>xs[i]</code> evaluates <code>xs</code> first and <code>i</code> second, once each. It uses <code>Collections.at(i, xs)</code> from the <a href="../source/stdlib/collections.eidos.html"><code>Collections.Indexable</code> protocol</a>, even when a local function is named <code>at</code>. The index must have type <code>usize</code>. Arrays and lists return <code>None</code> for out-of-range indices. <code>Dict.Map</code> and <code>HashMap.Map</code> with <code>usize</code> keys return <code>None</code> for missing keys.</p>
+<p><code>match (x, y) { … }</code> evaluates its subjects once from left to right and applies the same anonymous function as <code>match { … }(x, y)</code>. Each branch must match exactly two arguments here, or the compiler reports <code>E101</code>. Write <code>match ((x, y)) { … }</code> for one pair and <code>match () { … }</code> for unit. A standalone <code>match { … }</code> remains a function value that can be partially applied or passed to <code>map</code>.</p>
+<p>Both spellings keep the same return boundary. In <code>match (read()?) { … }</code>, the <code>?</code> in the subject returns a failure from the enclosing function. A <code>?</code> in a branch returns only from the anonymous function. To propagate its failure further, write <code>match (x) { … }?</code>.</p>
+<h3 id="passing-a-matching-function-to-map">Passing a matching function to <code>map</code></h3>
+<p>Put the subject first when you want to read the value before the branches. To reuse the branches, bind <code>match { … }</code> to a name and pass the resulting function to <code>map</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    value <b class="op">:=</b> <b class="type">Some</b>(<b class="value">7</b>);
+    first <b class="op">:=</b> <b class="key">match</b> (value) { (<b class="type">Some</b>(<b class="fn">n</b>)) <b class="op">=&gt;</b> <b class="fn">n</b>, (<b class="type">None</b>) <b class="op">=&gt;</b> <b class="value">0</b>, };
+    last <b class="op">:=</b> <b class="key">match</b> { (<b class="type">Some</b>(<b class="fn">n</b>)) <b class="op">=&gt;</b> <b class="fn">n</b>, (<b class="type">None</b>) <b class="op">=&gt;</b> <b class="value">0</b>, }(value);
+    unwrap <b class="op">:=</b> <b class="key">match</b> { (<b class="type">Some</b>(<b class="fn">n</b>)) <b class="op">=&gt;</b> <b class="fn">n</b>, (<b class="type">None</b>) <b class="op">=&gt;</b> <b class="value">0</b>, };
+    (first, last, [value, <b class="type">None</b>].<b class="fn">map</b>(unwrap))
+}
+</code></pre></div><p>The result is <code>(7, 7, [7, 0])</code>. Both <code>first</code> and <code>last</code> already hold the integer <code>7</code>. The binding <code>unwrap</code> has no argument yet, so <code>map</code> can apply it to each element.</p>
+<p>With a two-argument rule, <code>step := match { (x, y) =&gt; x + y, }(10);</code> is a partial application. It returns a function waiting for the second argument. The subject-first form requires the full branch arity, so <code>match (10) { (x, y) =&gt; x + y, }</code> produces <code>E101</code>.</p>
+<h3 id="block-results-and-semicolons">Block results and semicolons</h3>
+<p>A block evaluates statements in source order. An expression statement <code>expr;</code> requires an inferred result of <code>()</code>. The semicolon supplies no type information. A final expression without a semicolon gives the block its value. An empty block or one ending in a statement or binding returns <code>()</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">record</b> <b class="op">::</b> (<b class="type">Text</b> <b class="op">-&gt;</b>{e} ()) <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b>{e} () {
+    (log, event) <b class="op">=&gt;</b> log(event),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    <b class="fn">record</b>(println, <b class="value">&quot;one&quot;</b>);
+    _ <b class="op">:=</b> trace(<b class="value">7</b>);
+    <b class="value">42</b>
+}
+</code></pre></div><p>This prints <code>&quot;one&quot;</code> and <code>7</code>, then returns <code>42</code>. Use <code>_ := expr;</code> to explicitly discard any result. Both <code>42;</code> and the partial application <code>record(println);</code> produce <code>E306</code>. For <code>save()?;</code>, the enclosing function must support propagation and the success value must have type <code>()</code>. A semicolon alone never propagates errors. The semicolons in <code>x := 42;</code> and <code>answer :: () =&gt; 42;</code> still terminate a binding and a declaration respectively.</p>
 <h2 id="function-application">Function application</h2>
 <p><code>f(x, y)</code> and <code>f(x)(y)</code> both apply <code>x</code> and then <code>y</code>. A bare <code>f</code> refers to the function itself. <code>f()</code> supplies unit. Whitespace alone cannot express application.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>add :: i32 -&gt; i32 -&gt; i32 {
@@ -268,6 +337,109 @@ stage :: i32 -&gt;{IO} i32 -&gt; i32 {
 </table></div>
 <p>Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.</p>
 <p>Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the <a href="compiler.html#closures-and-node-reuse">memory report</a>.</p>
+<h3 id="argument-order-in-map">Argument order in <code>map</code></h3>
+<p>The <code>Functor.map</code> signature is <code>(a -&gt; b) -&gt; f(a) -&gt; f(b)</code>. Partial application fixes the leftmost argument first. That makes <code>map(f)</code> a reusable transformation. In a chain, the receiver appears first in the source and still supplies the last parameter.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What to reuse</th>
+<th>Expression</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One transformation</td>
+<td><code>shift := map(add(10));</code></td>
+<td>Apply <code>shift</code> to different arrays.</td>
+</tr>
+<tr>
+<td>One array</td>
+<td><code>onXs := f =&gt; xs.map(f);</code></td>
+<td>Apply different transformations to the original <code>xs</code>.</td>
+</tr>
+<tr>
+<td>The previous result</td>
+<td><code>xs.map(add(10)).map(n =&gt; n * 2)</code></td>
+<td>Double each element of the array returned by the first call.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">add</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> { (<b class="fn">n</b>, x) <b class="op">=&gt;</b> <b class="fn">n</b> + x }
+<b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> [<b class="value">1</b>, <b class="value">2</b>];
+    shift <b class="op">:=</b> <b class="fn">map</b>(<b class="fn">add</b>(<b class="value">10</b>));
+    onXs <b class="op">:=</b> f <b class="op">=&gt;</b> xs.<b class="fn">map</b>(f);
+    (shift(xs), shift([<b class="value">3</b>, <b class="value">4</b>]), xs.<b class="fn">map</b>(<b class="fn">add</b>(<b class="value">10</b>)), onXs(<b class="fn">add</b>(<b class="value">1</b>)), onXs(<b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> * <b class="value">2</b>))
+}
+</code></pre></div><p>The result is <code>([11, 12], [13, 14], [11, 12], [2, 3], [2, 4])</code>. The calls <code>map(add(10), xs)</code>, <code>map(add(10))(xs)</code> and <code>xs.map(add(10))</code> use the same protocol implementation.</p>
+<p>Reversing the signature would let <code>map(xs)</code> capture the array, but existing calls to <code>map(add(10))</code> would lose their meaning. Accepting both orders would require a rule for deciding which parameter a single argument supplies. Eidos keeps one signature. Passing an array as the first argument in <code>map(xs, add(10))</code> produces <code>E202</code>.</p>
+<h4 id="evaluation-order">Evaluation order</h4>
+<p>Each expression runs once, in source order. Suppose <code>makeStep()</code> prints <code>&quot;rule&quot;</code> before returning a function and <code>readValues()</code> prints <code>&quot;data&quot;</code> before returning an array.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Call</th>
+<th>First output</th>
+<th>Second output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>map(makeStep(), readValues())</code></td>
+<td><code>&quot;rule&quot;</code></td>
+<td><code>&quot;data&quot;</code></td>
+</tr>
+<tr>
+<td><code>readValues().map(makeStep())</code></td>
+<td><code>&quot;data&quot;</code></td>
+<td><code>&quot;rule&quot;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>To rewrite the chain as a plain call while preserving the log, bind <code>xs := readValues();</code> first, then call <code>map(makeStep(), xs)</code>.</p>
+<h4 id="giving-a-field-access-enough-type-information">Giving a field access enough type information</h4>
+<p>The explicit callback signature below also works in Eidos 1.5.0.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Point</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Point</b>(score: <b class="type">i32</b>) }
+
+<b class="fn">readScore</b> <b class="op">::</b> <b class="type">Point</b> <b class="op">-&gt;</b> <b class="type">i32</b> { (p) <b class="op">=&gt;</b> p.score }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    points <b class="op">:=</b> [<b class="type">Point</b>(<b class="value">2</b>), <b class="type">Point</b>(<b class="value">3</b>)];
+    (<b class="fn">map</b>(<b class="fn">readScore</b>, points), points.<b class="fn">map</b>(<b class="fn">readScore</b>))
+}
+</code></pre></div><p>Both calls return <code>[2, 3]</code>.</p>
+<p>With the type checker in Eidos 1.6.0, you can also write <code>map(p =&gt; p.score, points)</code> or <code>points.map(p =&gt; p.score)</code>. When checking a callback that reads or updates a field, the checker can use the parameter type supplied by the callee and the other arguments of the same call. Runtime evaluation order stays the same.</p>
+<p>The checker can also use a later call within the same definition. Both arrays in this result are <code>[2, 7]</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Player</b>(score: <b class="type">i32</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    read <b class="op">:=</b> p <b class="op">=&gt;</b> p.score;
+    scores <b class="op">:=</b> <b class="fn">map</b>(p <b class="op">=&gt;</b> p.score);
+    players <b class="op">:=</b> [<b class="type">Player</b>(<b class="value">2</b>), <b class="type">Player</b>(<b class="value">7</b>)];
+    (players.<b class="fn">map</b>(read), scores(players))
+}
+</code></pre></div><p>In 1.7.0 a private function can also get its receiver type from callers in the same module. This example returns [2, 7].</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Player</b>(score: <b class="type">i32</b>) }
+<b class="fn">read</b> <b class="op">::</b> (p) <b class="op">=&gt;</b> p.score;
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">map</b>(<b class="fn">read</b>, [<b class="type">Player</b>(<b class="value">2</b>), <b class="type">Player</b>(<b class="value">7</b>)]);
+</code></pre></div><p>All uses must agree on the record type. The checker reports <code>E101</code> when it lacks evidence, for example if nothing calls the reader. A field name alone cannot select a type. Public functions still need a signature, and ordinary visibility rules apply to every field.</p>
+<p>Eidos 1.6.0 also uses the actual argument when checking an immediately applied lambda or match. Both <code>(p =&gt; p.score)(Point(2))</code> and <code>match (Point(2)) { (p) =&gt; p.score }</code> return <code>2</code>. The comprehension <code>@collect{ p &lt;- points; p.score }</code> returns <code>[2, 3]</code>.</p>
+<h3 id="named-construction-and-parameter-patterns">Named construction and parameter patterns</h3>
+<p>The <a href="../source/examples/pattern_bindings.eidos.html">player example</a> constructs a value by name and updates one field from a local variable.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Player</b>(name: <b class="type">Text</b>, score: <b class="type">i32</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    player <b class="op">:=</b> <b class="type">Player</b> { score = <b class="value">2</b>, name = <b class="value">&quot;Lin&quot;</b> };
+    score <b class="op">:=</b> <b class="value">7</b>;
+    players <b class="op">:=</b> [player, player with { score }];
+    <b class="fn">map</b>(<b class="key">fn</b>(<b class="type">Player</b> { score, .. }) { score }, players)
+}
+</code></pre></div><p>The result is <code>[2, 7]</code>. Named construction requires a constructor with names for every field. Supply each field exactly once. Initializers run once in source order before the constructor takes their values in declaration order. An early return through <code>?</code> skips subsequent initializers. In construction and updates, <code>score</code> is shorthand for <code>score = score</code>.</p>
+<p>An <code>fn</code> parameter can destructure a tuple or a single-constructor value. For example, <code>fn((a, b)) { a + b }</code> takes one pair. Each pattern must match every possible argument. Use <code>match</code> to handle alternatives such as <code>Some</code> and <code>None</code>. The same rule applies to <a href="macros.html#local-syntax">macro bindings</a>.</p>
+<h3 id="match-arrays-and-update-nested-records">Match arrays and update nested records</h3>
+<p>In the <a href="../source/examples/inventory/movement/parse.eidos.html">inventory parser</a>, <code>[id, item, quantity]</code> matches exactly three elements. Use <code>[]</code> for an empty array, <code>[first, ..]</code> for any nonempty array and <code>[first, ..rest]</code> to bind its suffix. A rest pattern can appear only once, at the end. Use <code>match</code> when the pattern can fail. A plain binding must accept every possible input.</p>
+<p>The <a href="../source/examples/scoreboard.eidos.html">scoreboard</a> uses <code>team with { lead.score = 7 }</code> to return a new team. The original value remains available. The compiler can reuse storage for eligible nodes even when a helper function rebuilds the node. If the caller keeps the old value, the update preserves it. The base and each right-hand side run once, in source order. Siblings can share a prefix. Replacing both <code>lead</code> and <code>lead.score</code> in one update is an error. An early return via <code>?</code> skips all subsequent expressions.</p>
 <h2 id="higher-kinds-and-protocols">Higher kinds and protocols</h2>
 <p>A kind describes the arguments a type expression still accepts. <code>i32</code> has kind <code>Type</code>. <code>List</code> needs an element type, so it has kind <code>Type -&gt; Type</code>.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Result :: union(err, a) { Err(err), Ok(a) }
@@ -326,10 +498,54 @@ pub liftTwice :: (a -&gt; a) -&gt; f(a) -&gt; f(a) where Functor(f) {
     (id) =&gt; (id(42), id(true)),
 }
 </code></pre></div><p><code>map</code> should preserve identity and composition. The checker cannot prove these laws for arbitrary implementations. Fusion requires a verified standard operation or an independent proof of equivalence.</p>
-<p>The <a href="../source/src/prelude.eidos.html">prelude</a> provides <code>Traverse.mapEffect</code> for effectful callbacks. It visits elements in container order and preserves the callback's effects in its result arrow. <code>Functor.map</code> requires a pure callback. Optimizations must preserve the order and number of observable calls.</p>
-<p><a href="api.html#hash-maps-and-hash-sets">Hash containers</a> use <code>Hashable</code> or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with <code>Dict.InvalidKey</code>. The compiler warns with <code>W104</code> when a legacy insertion might receive NaN.</p>
+<p>The prelude provides <code>Traverse.mapEffect</code> for effectful callbacks. It visits elements in container order and preserves the callback's effects in its result arrow. <code>Functor.map</code> requires a pure callback. Optimizations must preserve the order and number of observable calls.</p>
+<p><a href="api.html#hash-maps-and-hash-sets">Hash containers</a> use <code>Hashable</code> or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with <code>Dict.InvalidKey</code>. The compiler warns with <code>W104</code> when <code>Dict.insert</code>, <code>Set.insert</code> or <code>Dict.update</code> might receive NaN. Use <code>tryUpdate</code> to handle an invalid key explicitly.</p>
 <h2 id="effects-and-encapsulation">Effects and encapsulation</h2>
 <p>The effect row on an arrow specifies the operations that application may perform. <code>a -&gt; b</code> is pure. <code>a -&gt;{IO} b</code> permits input and output. <code>a -&gt;{IO, ..e} b</code> also permits effects in <code>e</code>. The notation <code>-&gt;{e}</code> represents a whole row variable.</p>
+<h3 id="restricting-io">Restricting IO</h3>
+<p>Starting in 1.4.0, a function can permit individual operations from the <a href="api.html#reading-io-signatures">15 IO members</a>. The following program prints one message when the callback runs.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">audit</b> <b class="op">::</b> <b class="type">Text</b> <b class="op">-&gt;</b>{<b class="type">IO</b>.<b class="type">ConsoleWrite</b>} () { (s) <b class="op">=&gt;</b> println(s) }
+
+<b class="fn">ready</b> <b class="op">::</b> (<b class="type">Text</b> <b class="op">-&gt;</b>{e} a) <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b> () <b class="op">-&gt;</b>{e} a {
+    (send, value) <b class="op">=&gt;</b> <b class="key">fn</b>() { send(value) },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">-&gt;</b>{<b class="type">IO</b>.<b class="type">ConsoleWrite</b>} () {
+    () <b class="op">=&gt;</b> {
+        click <b class="op">:=</b> <b class="fn">ready</b>(<b class="fn">audit</b>, <b class="value">&quot;saved&quot;</b>);
+        click();
+    },
+}
+</code></pre></div><p><code>ready(audit, &quot;saved&quot;)</code> creates a closure without performing IO. Calling <code>click()</code> invokes <code>audit</code>, which calls <code>println</code>. Both the returned closure and <code>main</code> carry <code>IO.ConsoleWrite</code>. Change the bound on <code>main</code> to <code>IO.FileRead</code> and the checker reports <code>E304</code> at <code>click()</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Row or label</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IO</code> and <code>IO.Clock</code></td>
+<td><code>IO</code> covers all members and reserves room for unclassified operations. Listing every known member still excludes an operation declared with broad <code>IO</code>.</td>
+</tr>
+<tr>
+<td><code>Clock</code>, <code>Network</code>, <code>Build</code> and <code>FFI</code></td>
+<td>Single names stay independent. <code>Network</code> and <code>IO.Network</code> are distinct. Only effect rows recognize the special <code>IO.</code> prefix.</td>
+</tr>
+<tr>
+<td><code>{IO.Clock, IO, ..e}</code></td>
+<td>Duplicate and covered labels disappear. The printed row is <code>{IO, ..e}</code> because the tail can still contain unrelated labels.</td>
+</tr>
+<tr>
+<td><code>{IO.FileRead, ..a, ..b}</code></td>
+<td>Fixed labels precede open tails. When later arguments can decide which tail must contain a label, partial application preserves that constraint. <code>{e}</code> and <code>{..e}</code> both denote a single row variable.</td>
+</tr>
+</tbody>
+</table></div>
+<p>A callback can perform fewer effects than its upper bound permits. Comparing functions reverses the direction for their inputs. A callback supplied to a function selected by a branch must satisfy every possible branch. An already bound <code>Box(Text -&gt;{IO.ConsoleWrite} ())</code> retains its exact type. If the receiving API needs <code>Box(Text -&gt;{IO} ())</code>, give the function a broad signature before wrapping it.</p>
+<p>A function promising to propagate exactly <code>e</code> cannot also print a log message for every <code>e</code>. Declare the additional effect on its result arrow as <code>-&gt;{IO.ConsoleWrite, ..e}</code>. Guards and <code>@eval</code> still require pure expressions. <code>unsafe</code> preserves the effects of its body.</p>
+<h3 id="reusing-callbacks-and-encapsulating-types">Reusing callbacks and encapsulating types</h3>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pub applyTwice :: (a -&gt;{e} a) -&gt; a -&gt;{e} a {
     (f, x) =&gt; f(f(x)),
 }
@@ -350,11 +566,69 @@ Port :: module {
 <p>The design draws on <a href="https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types/">Koka's row-polymorphic effects</a>. Eidos uses sets of labels and represents recoverable failure with <code>Result</code>. An empty effect row rules out external operations and observable shared writes. It does not prove termination, absence of allocation or suitability for parallel execution.</p>
 <p>Module names are private by default. Public functions require signatures. <code>pub Port :: opaque union</code> exposes the type name and kind only. Clients can call <code>Port.create(0)</code> and receive <code>None</code>. Constructing, matching or reflecting on its hidden representation produces <code>E401</code>. Opaque values display as <code>&lt;opaque&gt;</code> in nested fields, constant evaluation and traces. Types and value constructors have separate name resolution.</p>
 <p><code>dyn Display</code> packages a value with its protocol dictionary. A dynamically callable method takes the receiver first. Its other arguments and result cannot expose the hidden type, and the method cannot retain unresolved type parameters. Ordinary protocol calls use static evidence.</p>
-<p>Scoped <a href="api.html#files-parallel-computation-and-foreign-callbacks">file operations</a> combine <code>IO</code> with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces <code>E402</code>. A callback's early return through <code>?</code> still closes the file. Close failures cannot replace an earlier callback error.</p>
-<p><a href="../source/stdlib/path.eidos.html">Path normalization</a>, <a href="../source/stdlib/calendar.eidos.html">calendar arithmetic</a> and <a href="../source/stdlib/random.eidos.html">seeded random sequences</a> are pure. Environment, directory, process, clock and system seed operations require <code>IO</code> and cannot run during constant evaluation.</p>
+<p>Scoped <a href="api.html#files-parallel-computation-and-foreign-callbacks">file operations</a> combine <code>IO.FileRead</code> or <code>IO.FileWrite</code> with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces <code>E402</code>. A callback's early return through <code>?</code> still closes the file. Close failures cannot replace an earlier callback error.</p>
+<p><a href="../source/stdlib/path.eidos.html">Path normalization</a>, <a href="../source/stdlib/calendar.eidos.html">calendar arithmetic</a> and <a href="../source/stdlib/random.eidos.html">seeded random sequences</a> are pure. Environment, directory, process, clock and system seed operations use the corresponding IO members and cannot run during constant evaluation.</p>
+<h3 id="building-an-array-conditionally">Building an array conditionally</h3>
+<p>Use <code>match</code> inside a <code>buildArray</code> callback when a value determines whether to append another element. Here the last channel carries opacity.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">channels</b> <b class="op">::</b> bool <b class="op">-&gt;</b> <b class="type">Array</b>(<b class="type">Text</b>) {
+    (alpha) <b class="op">=&gt;</b> buildArray(out <b class="op">=&gt;</b> {
+        _ <b class="op">:=</b> push(out, <b class="value">&quot;R&quot;</b>);
+        _ <b class="op">:=</b> push(out, <b class="value">&quot;G&quot;</b>);
+        _ <b class="op">:=</b> push(out, <b class="value">&quot;B&quot;</b>);
+        <b class="key">match</b> (alpha) {
+            (true) <b class="op">=&gt;</b> push(out, <b class="value">&quot;A&quot;</b>),
+            (false) <b class="op">=&gt;</b> (),
+        }
+    }),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> (<b class="fn">channels</b>(false), <b class="fn">channels</b>(true));
+</code></pre></div><p>This returns <code>([&quot;R&quot;, &quot;G&quot;, &quot;B&quot;], [&quot;R&quot;, &quot;G&quot;, &quot;B&quot;, &quot;A&quot;])</code>. Since both paths push the first three channels, the native compiler can reserve three slots on the first push. The array grows if the program needs a fourth slot. Look for <code>P307</code> in the <a href="compiler.html#locate-costs-in-source-code">performance report</a> to see the initial reservation.</p>
+<p>Use the builder directly in the callback. A branch can call <code>push</code> on the builder, but storing the handle in a variable or capturing it in a function for later use produces <code>E402</code>.</p>
+<h3 id="scoped-buffers">Scoped buffers</h3>
+<p>A helper can read a borrowed buffer if the compiler can identify a fully applied synchronous call and verify all branches and their callees. The callback that obtained the handle may write to it. A borrowing helper cannot mutate it or pass it to another thread.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">peek</b> <b class="op">::</b> (b) <b class="op">=&gt;</b> <b class="type">Memory</b>.blockRead8(b, <b class="value">0</b>);
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="type">Memory</b>.withBuffer(<b class="value">8</b>, b <b class="op">=&gt;</b> {
+    _ <b class="op">:=</b> <b class="type">Memory</b>.blockWrite8(b, <b class="value">0</b>, <b class="value">42</b>);
+    <b class="fn">peek</b>(b)
+});
+</code></pre></div><p>This example returns <code>Some(Some(42))</code>. Allocation failure yields an outer <code>None</code>. An out-of-bounds read yields an inner <code>None</code>.</p>
+<h3 id="type-aliases-interpolation-and-alternative-patterns">Type aliases, interpolation and alternative patterns</h3>
+<p>The following example combines all three features. You can run it with the <a href="compiler.html">standalone SDK</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Response</b> <b class="op">::</b> alias(a) <b class="type">Result</b>(<b class="type">Text</b>, a);
+<b class="type">Sample</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Measured</b>(<b class="type">i32</b>), <b class="type">Estimated</b>(<b class="type">i32</b>), <b class="type">Absent</b> }
+
+<b class="fn">describe</b> <b class="op">::</b> <b class="type">Sample</b> <b class="op">-&gt;</b> <b class="type">Response</b>(<b class="type">Text</b>) {
+    (<b class="type">Measured</b>(<b class="fn">n</b>) | <b class="type">Estimated</b>(<b class="fn">n</b>)) <b class="key">if</b> (<b class="fn">n</b> &gt;= <b class="value">0</b>) <b class="op">=&gt;</b> <b class="type">Ok</b>(f<b class="value">&quot;reading {{{n}}}&quot;</b>),
+    (<b class="type">Absent</b>) <b class="op">=&gt;</b> <b class="type">Err</b>(<b class="value">&quot;no reading&quot;</b>),
+    (_) <b class="op">=&gt;</b> <b class="type">Err</b>(<b class="value">&quot;negative&quot;</b>),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">describe</b>(<b class="type">Estimated</b>(<b class="value">7</b>));
+</code></pre></div><p>The result is <code>Ok(&quot;reading {7}&quot;)</code>. An alias gives a type another spelling without creating a constructor, runtime wrapper or separate protocol instance. All arguments are required. Names resolve where the alias is declared. The compiler checks kinds, visibility and cycles before using the expanded type.</p>
+<p>Alternatives share a single argument position and must bind the same names with compatible types. The first match supplies the bindings. A failing guard moves on to the next branch. Local bindings do not accept alternatives.</p>
+<p>The <code>f</code> prefix must touch the opening quote. Double either brace to insert it literally. Each embedded expression runs once, left to right. Text passes through unchanged and other values use built-in <code>show</code>. The enclosing function remains the return target for <code>?</code>. Ordinary strings retain literal braces.</p>
+<h3 id="reading-and-matching-named-fields">Reading and matching named fields</h3>
+<p>Direct reads evaluate the receiver once. The compiler must know its type, which must have a single accessible constructor with an explicitly named field. Generic fields use the receiver's type arguments. Opaque representations stay private.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Pilot</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Pilot</b>(hull: <b class="type">i32</b>, shield: <b class="type">i32</b>, score: <b class="type">i32</b>) }
+
+<b class="fn">award</b> <b class="op">::</b> <b class="type">Pilot</b> <b class="op">-&gt;</b> <b class="type">Pilot</b> {
+    (p) <b class="op">=&gt;</b> p with { score = p.score + <b class="value">100</b> },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    p <b class="op">:=</b> <b class="type">Pilot</b>(<b class="value">5</b>, <b class="value">16</b>, <b class="value">50</b>);
+    <b class="type">Pilot</b> { score = total, hull, .. } <b class="op">:=</b> <b class="fn">award</b>(p);
+    (p.score, total, hull)
+}
+</code></pre></div><p>This returns <code>(50, 150, 5)</code>. The pattern binds <code>score</code> to <code>total</code> and <code>hull</code> to a variable of the same name. A final <code>..</code> skips the remaining fields, including unnamed ones. Without <code>..</code>, list all fields. The original record retains its score.</p>
+<p>Branch patterns such as <code>Pilot { hull = hp, shield = 0, .. }</code> test and bind fields by name. They can also select a variant of a multi-constructor type. Local destructuring requires every nested pattern to succeed. Use a branch for literals and refutable constructor choices.</p>
+<p><code>p.f(x)</code> keeps the existing chained call rules. Use <code>(p.f)(x)</code> to read a function-valued field and call it. The combined example exercises both forms.</p>
 <h2 id="surface-syntax">Surface syntax</h2>
-<p>Source files use UTF-8. Newlines count as whitespace and <code>//</code> begins a line comment. In the grammar, <code>lower</code> and <code>upper</code> denote identifiers that start with lowercase and uppercase letters. <code>path</code> permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as <code>::</code>, <code>:=</code>, <code>=&gt;</code> and <code>-&gt;</code> take precedence over their parts.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>function    = [ &quot;pub&quot; ] lower &quot;::&quot; ( typed | ordinary | matching ) ;
+<p>Source files use UTF-8. Newlines count as whitespace and <code>//</code> begins a line comment. In the grammar, <code>lower</code> and <code>upper</code> denote identifiers that start with lowercase and uppercase letters. <code>path</code> permits a qualified name. Keywords are reserved. After a receiver, <code>.name</code> reads a field and <code>.name(args)</code> makes a chained call. Uppercase paths resolve to modules or constructors. Tokens such as <code>::</code>, <code>:=</code>, <code>=&gt;</code> and <code>-&gt;</code> take precedence over their parts.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>import      = &quot;use&quot; upper { &quot;.&quot; upper } &quot;.&quot; ( item | &quot;{&quot; item { &quot;,&quot; item } [ &quot;,&quot; ] &quot;}&quot; ) &quot;;&quot; ;
+item        = lower [ &quot;as&quot; lower ] | upper [ &quot;as&quot; upper ] ;
+function    = [ &quot;pub&quot; ] lower &quot;::&quot; ( typed | ordinary | matching ) ;
 typed       = signature arms ;
 ordinary    = formals ( block | &quot;=&gt;&quot; expr &quot;;&quot; ) ;
 formals     = &quot;(&quot; [ name { &quot;,&quot; name } [ &quot;,&quot; ] ] &quot;)&quot; ;
@@ -362,22 +636,29 @@ name        = lower | &quot;_&quot; ;
 matching    = &quot;match&quot; arms ;
 arms        = &quot;{&quot; arm { &quot;,&quot; arm } [ &quot;,&quot; ] &quot;}&quot; ;
 arm         = &quot;(&quot; [ pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] ] &quot;)&quot; [ &quot;if&quot; &quot;(&quot; expr &quot;)&quot; ] &quot;=&gt;&quot; expr ;
-pattern     = &quot;_&quot; | lower | literal | ctor [ &quot;(&quot; pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] &quot;)&quot; ]
+pattern     = simple { &quot;|&quot; simple } ;
+simple      = &quot;_&quot; | lower | literal | named | ctor [ &quot;(&quot; pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] &quot;)&quot; ]
             | &quot;(&quot; &quot;)&quot; | &quot;(&quot; pattern &quot;,&quot; pattern { &quot;,&quot; pattern } &quot;)&quot; ;
+named       = ctor &quot;{&quot; entry { &quot;,&quot; entry } [ &quot;,&quot; &quot;..&quot; ] [ &quot;,&quot; ] &quot;}&quot; ;
+entry       = lower [ &quot;=&quot; pattern ] ;
 ctor        = upper { &quot;.&quot; upper } ;
 path        = lower | ctor [ &quot;.&quot; lower ] ;
-block       = &quot;{&quot; { binding } expr &quot;}&quot; ;
-binding     = binder &quot;:=&quot; expr &quot;;&quot; | lower &quot;:&quot; type &quot;=&quot; expr &quot;;&quot; ;
-binder      = name | &quot;(&quot; binder &quot;,&quot; binder { &quot;,&quot; binder } &quot;)&quot; ;
+block       = &quot;{&quot; { statement } [ expr ] &quot;}&quot; ;
+statement   = binding | expr &quot;;&quot; ;
+binding     = binder ( &quot;:=&quot; | &quot;:&quot; type &quot;=&quot; ) expr &quot;;&quot; ;
+binder      = name | named | &quot;(&quot; binder &quot;,&quot; binder { &quot;,&quot; binder } &quot;)&quot; ;
 expr        = lower &quot;=&gt;&quot; expr | fallback ;
 fallback    = infix [ &quot;orelse&quot; fallback ] ;
-infix       = postfix { operator postfix } ;
-postfix     = atom { args | &quot;.&quot; lower args | &quot;?&quot; } ;
+infix       = prefix { operator prefix } ;
+prefix      = ( &quot;!&quot; | &quot;-&quot; ) prefix | postfix ;
+postfix     = atom { args | &quot;[&quot; expr [ &quot;,&quot; ] &quot;]&quot; | &quot;.&quot; lower [ args ] | &quot;?&quot; | &quot;with&quot; &quot;{&quot; edit { &quot;,&quot; edit } [ &quot;,&quot; ] &quot;}&quot; } ;
+edit        = lower &quot;=&quot; expr ;
 args        = &quot;(&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;)&quot; ;
-atom        = path | literal | &quot;fn&quot; formals block | matching | block
+interpolated = 'f&quot;' { textPart | &quot;{{&quot; | &quot;}}&quot; | &quot;{&quot; expr &quot;}&quot; } '&quot;' ;
+atom        = path | literal | interpolated | &quot;fn&quot; formals block | matching | &quot;match&quot; args arms | block
             | &quot;(&quot; &quot;)&quot; | &quot;(&quot; expr { &quot;,&quot; expr } &quot;)&quot; | &quot;[&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;]&quot;
             | &quot;unsafe&quot; block | &quot;quote&quot; &quot;{&quot; tokens &quot;}&quot; | &quot;@&quot; path ( args | &quot;{&quot; tokens &quot;}&quot; ) ;
-</code></pre></div><p>Calls, method chains and postfix <code>?</code> bind first, from left to right. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. <code>orelse</code> binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write <code>Nil</code> for a nullary constructor.</p>
+</code></pre></div><p>Calls, indexing, field access, method chains and postfix <code>?</code> bind first, from left to right. Prefix <code>!</code> and unary minus bind next, before infix operators. For example, <code>!xs[0]?</code> means <code>!(xs[0]?)</code>. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. <code>orelse</code> binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write <code>Nil</code> for a nullary constructor.</p>
 <p>Whitespace-only application produces <code>E001</code>. Leading vertical bars on pattern rows produce <code>E002</code>. Put parameters in parentheses and separate branches with commas. An empty parameter or pattern list denotes a single unit argument.</p>
 <p>Integer literals take their contextual type or default to <code>i32</code>. Out-of-range literals are errors. Numeric operations can retain generalizable constraints. Array elements must have one type. Empty arrays need context.</p>
 <p>A type name beginning with <code>i</code> or <code>u</code> followed by decimal digits denotes an integer width. The valid range is 1 to 65,535 with no leading zeros. <code>i0</code>, <code>u07</code> and <code>u65536</code> are errors. <code>Int(7)</code> denotes <code>i7</code> and <code>UInt(24)</code> denotes <code>u24</code>. Binary operations require the same width and sign. See <a href="arithmetic.html">integer arithmetic</a>.</p>
@@ -393,11 +674,13 @@ row         = &quot;{&quot; ( lower | upper { &quot;,&quot; upper } [ &quot;,&qu
 constraints = &quot;where&quot; constraint { &quot;,&quot; constraint } ;
 constraint  = upper &quot;(&quot; type &quot;)&quot; ;
 module      = { declaration } ;
-declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+declaration = { attribute } ( function | datatype | alias | protocol | instance | namespace | macro | foreign ) ;
 attribute   = &quot;@&quot; path [ &quot;(&quot; tokens &quot;)&quot; ] ;
+alias       = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;alias&quot; [ &quot;(&quot; lower { &quot;,&quot; lower } [ &quot;,&quot; ] &quot;)&quot; ] type &quot;;&quot; ;
 datatype    = [ &quot;pub&quot; ] upper &quot;::&quot; [ &quot;opaque&quot; ] &quot;union&quot; [ &quot;(&quot; lower { &quot;,&quot; lower } &quot;)&quot; ]
               &quot;{&quot; variant { &quot;,&quot; variant } [ &quot;,&quot; ] &quot;}&quot; ;
-variant     = upper [ &quot;(&quot; type { &quot;,&quot; type } &quot;)&quot; ] ;
+variant     = upper [ &quot;(&quot; field { &quot;,&quot; field } [ &quot;,&quot; ] &quot;)&quot; ] ;
+field       = [ lower &quot;:&quot; ] type ;
 protocol    = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;protocol&quot; &quot;(&quot; lower &quot;:&quot; kind &quot;)&quot; &quot;{&quot; member { member } &quot;}&quot; ;
 kind        = kindAtom [ &quot;-&gt;&quot; kind ] ;
 kindAtom    = &quot;Type&quot; | &quot;Row&quot; | &quot;Nat&quot; | &quot;(&quot; kind &quot;)&quot; ;
@@ -418,8 +701,8 @@ e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
 </code></pre></div><p><code>letrec</code> binds functions only. Direct recursion through strict values is invalid. Mutually recursive functions share an environment without strong references to themselves. A multi-argument function lowers to nested unary functions with pattern matching at the innermost level. The compiler retains the original grouping for multi-argument entries.</p>
 <p>Protocol constraints become dictionary parameters and dynamic packages become existential types. Module visibility is checked before lowering. <a href="macros.html">Macros</a> produce ordinary declarations. The core checker independently verifies types, effects, fields and branch coverage.</p>
 </article>
-      <aside class="outline"><strong>On this page</strong><a href="#function-signatures-and-bodies">Function signatures and bodies</a><a href="#function-application">Function application</a><a href="#higher-kinds-and-protocols">Higher kinds and protocols</a><a href="#effects-and-encapsulation">Effects and encapsulation</a><a href="#surface-syntax">Surface syntax</a><a href="#typed-core">Typed core</a></aside>
+      <aside class="outline"><strong>On this page</strong><a href="#concise-code-and-runtime-costs">Concise code and runtime costs</a><a href="#function-signatures-and-bodies">Function signatures and bodies</a><a href="#function-application">Function application</a><a href="#higher-kinds-and-protocols">Higher kinds and protocols</a><a href="#effects-and-encapsulation">Effects and encapsulation</a><a href="#surface-syntax">Surface syntax</a><a href="#typed-core">Typed core</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

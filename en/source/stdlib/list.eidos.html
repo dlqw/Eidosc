@@ -48,201 +48,207 @@
 <span id="L25">        (xs) =&gt; reverseInto(xs, Nil),</span>
 <span id="L26">    }</span>
 <span id="L27"></span>
-<span id="L28">    @tailrec</span>
-<span id="L29">    mapInto :: (a -&gt;{e} b) -&gt; List(a) -&gt; List(b) -&gt;{e} List(b) {</span>
-<span id="L30">        (_, Nil, out) =&gt; out,</span>
-<span id="L31">        (f, Cons(x, xs), out) =&gt; mapInto(f, xs, Cons(f(x), out)),</span>
+<span id="L28">    // Each prefix link must point to a different suffix. Both passes</span>
+<span id="L29">    // are tail recursive so appending never consumes the native stack.</span>
+<span id="L30">    pub append :: List(a) -&gt; a -&gt; List(a) {</span>
+<span id="L31">        (xs, x) =&gt; reverseInto(reverse(xs), Cons(x, Nil)),</span>
 <span id="L32">    }</span>
 <span id="L33"></span>
-<span id="L34">    pub mapReverse :: (a -&gt;{e} b) -&gt; List(a) -&gt;{e} List(b) {</span>
-<span id="L35">        (f, xs) =&gt; mapInto(f, xs, Nil),</span>
-<span id="L36">    }</span>
-<span id="L37"></span>
-<span id="L38">    @tailrec</span>
-<span id="L39">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} s {</span>
-<span id="L40">        (_, state, Nil) =&gt; state,</span>
-<span id="L41">        (f, state, Cons(x, xs)) =&gt; foldLeft(f, f(state, x), xs),</span>
+<span id="L34">    @tailrec</span>
+<span id="L35">    mapInto :: (a -&gt;{e} b) -&gt; List(a) -&gt; List(b) -&gt;{e} List(b) {</span>
+<span id="L36">        (_, Nil, out) =&gt; out,</span>
+<span id="L37">        (f, Cons(x, xs), out) =&gt; mapInto(f, xs, Cons(f(x), out)),</span>
+<span id="L38">    }</span>
+<span id="L39"></span>
+<span id="L40">    pub mapReverse :: (a -&gt;{e} b) -&gt; List(a) -&gt;{e} List(b) {</span>
+<span id="L41">        (f, xs) =&gt; mapInto(f, xs, Nil),</span>
 <span id="L42">    }</span>
 <span id="L43"></span>
 <span id="L44">    @tailrec</span>
-<span id="L45">    pub find :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} Option(a) {</span>
-<span id="L46">        (_, Nil) =&gt; None,</span>
-<span id="L47">        (p, Cons(x, xs)) =&gt; match {</span>
-<span id="L48">            (true) =&gt; Some(x),</span>
-<span id="L49">            (false) =&gt; find(p, xs),</span>
-<span id="L50">        }(p(x)),</span>
-<span id="L51">    }</span>
-<span id="L52"></span>
-<span id="L53">    pub fromArray :: Array(a) -&gt; List(a) {</span>
-<span id="L54">        (xs) =&gt; reverse(fold(fn(out, x) { Cons(x, out) }, Nil, xs)),</span>
-<span id="L55">    }</span>
-<span id="L56"></span>
-<span id="L57">    @tailrec</span>
-<span id="L58">    appendInto :: List(a) -&gt; Array(a) -&gt; Array(a) {</span>
-<span id="L59">        (Nil, out) =&gt; out,</span>
-<span id="L60">        (Cons(x, xs), out) =&gt; appendInto(xs, Array.append(out, x)),</span>
+<span id="L45">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} s {</span>
+<span id="L46">        (_, state, Nil) =&gt; state,</span>
+<span id="L47">        (f, state, Cons(x, xs)) =&gt; foldLeft(f, f(state, x), xs),</span>
+<span id="L48">    }</span>
+<span id="L49"></span>
+<span id="L50">    @tailrec</span>
+<span id="L51">    pub find :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} Option(a) {</span>
+<span id="L52">        (_, Nil) =&gt; None,</span>
+<span id="L53">        (p, Cons(x, xs)) =&gt; match {</span>
+<span id="L54">            (true) =&gt; Some(x),</span>
+<span id="L55">            (false) =&gt; find(p, xs),</span>
+<span id="L56">        }(p(x)),</span>
+<span id="L57">    }</span>
+<span id="L58"></span>
+<span id="L59">    pub fromArray :: Array(a) -&gt; List(a) {</span>
+<span id="L60">        (xs) =&gt; Array.foldRight(fn(x, out) { Cons(x, out) }, Nil, xs),</span>
 <span id="L61">    }</span>
 <span id="L62"></span>
-<span id="L63">    pub toArray :: List(a) -&gt; Array(a) {</span>
-<span id="L64">        (xs) =&gt; appendInto(xs, []),</span>
-<span id="L65">    }</span>
-<span id="L66"></span>
-<span id="L67">    @tailrec</span>
-<span id="L68">    takeInto :: usize -&gt; List(a) -&gt; List(a) -&gt; List(a) {</span>
-<span id="L69">        (0, _, out) =&gt; reverse(out),</span>
-<span id="L70">        (_, Nil, out) =&gt; reverse(out),</span>
-<span id="L71">        (n, Cons(x, xs), out) =&gt; takeInto(n - 1, xs, Cons(x,out)),</span>
-<span id="L72">    }</span>
-<span id="L73"></span>
-<span id="L74">    pub take :: usize -&gt; List(a) -&gt; List(a) {</span>
-<span id="L75">        (n, xs) =&gt; takeInto(n, xs, Nil),</span>
-<span id="L76">    }</span>
-<span id="L77"></span>
-<span id="L78">    @tailrec</span>
-<span id="L79">    pub drop :: usize -&gt; List(a) -&gt; List(a) {</span>
-<span id="L80">        (0, xs) =&gt; xs,</span>
-<span id="L81">        (_, Nil) =&gt; Nil,</span>
-<span id="L82">        (n, Cons(_, xs)) =&gt; drop(n - 1, xs),</span>
-<span id="L83">    }</span>
-<span id="L84"></span>
-<span id="L85">    @tailrec</span>
-<span id="L86">    splitPrefix :: (a -&gt;{e} bool) -&gt; List(a) -&gt; List(a) -&gt;{e} (List(a),List(a)) {</span>
-<span id="L87">        (_, Nil, out) =&gt; (reverse(out), Nil),</span>
-<span id="L88">        (p, Cons(x, xs), out) =&gt; match {</span>
-<span id="L89">            (true) =&gt; splitPrefix(p, xs, Cons(x,out)),</span>
-<span id="L90">            (false) =&gt; (reverse(out), Cons(x,xs)),</span>
-<span id="L91">        }(p(x)),</span>
-<span id="L92">    }</span>
-<span id="L93"></span>
-<span id="L94">    pub span :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} (List(a),List(a)) {</span>
-<span id="L95">        (p, xs) =&gt; splitPrefix(p, xs, Nil),</span>
-<span id="L96">    }</span>
-<span id="L97"></span>
-<span id="L98">    pub takeWhile :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} List(a) {</span>
-<span id="L99">        (p, xs) =&gt; {</span>
-<span id="L100">            (front, _) := span(p,xs);</span>
-<span id="L101">            front</span>
-<span id="L102">        },</span>
-<span id="L103">    }</span>
-<span id="L104"></span>
-<span id="L105">    @tailrec</span>
-<span id="L106">    pub dropWhile :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} List(a) {</span>
-<span id="L107">        (_, Nil) =&gt; Nil,</span>
-<span id="L108">        (p, Cons(x,xs)) =&gt; match {</span>
-<span id="L109">            (true) =&gt; dropWhile(p,xs),</span>
-<span id="L110">            (false) =&gt; Cons(x,xs),</span>
-<span id="L111">        }(p(x)),</span>
-<span id="L112">    }</span>
-<span id="L113"></span>
-<span id="L114">    @tailrec</span>
-<span id="L115">    zipInto :: (a -&gt; b -&gt;{e} c) -&gt; List(a) -&gt; List(b) -&gt; List(c) -&gt;{e} List(c) {</span>
-<span id="L116">        (f, Cons(a,xs), Cons(b,ys), out) =&gt; zipInto(f, xs, ys, Cons(f(a,b),out)),</span>
-<span id="L117">        (_, _, _, out) =&gt; reverse(out),</span>
+<span id="L63">    @tailrec</span>
+<span id="L64">    appendInto :: List(a) -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L65">        (Nil, out) =&gt; out,</span>
+<span id="L66">        (Cons(x, xs), out) =&gt; appendInto(xs, Array.append(out, x)),</span>
+<span id="L67">    }</span>
+<span id="L68"></span>
+<span id="L69">    pub toArray :: List(a) -&gt; Array(a) {</span>
+<span id="L70">        (xs) =&gt; appendInto(xs, []),</span>
+<span id="L71">    }</span>
+<span id="L72"></span>
+<span id="L73">    @tailrec</span>
+<span id="L74">    takeInto :: usize -&gt; List(a) -&gt; List(a) -&gt; List(a) {</span>
+<span id="L75">        (0, _, out) =&gt; reverse(out),</span>
+<span id="L76">        (_, Nil, out) =&gt; reverse(out),</span>
+<span id="L77">        (n, Cons(x, xs), out) =&gt; takeInto(n - 1, xs, Cons(x,out)),</span>
+<span id="L78">    }</span>
+<span id="L79"></span>
+<span id="L80">    pub take :: usize -&gt; List(a) -&gt; List(a) {</span>
+<span id="L81">        (n, xs) =&gt; takeInto(n, xs, Nil),</span>
+<span id="L82">    }</span>
+<span id="L83"></span>
+<span id="L84">    @tailrec</span>
+<span id="L85">    pub drop :: usize -&gt; List(a) -&gt; List(a) {</span>
+<span id="L86">        (0, xs) =&gt; xs,</span>
+<span id="L87">        (_, Nil) =&gt; Nil,</span>
+<span id="L88">        (n, Cons(_, xs)) =&gt; drop(n - 1, xs),</span>
+<span id="L89">    }</span>
+<span id="L90"></span>
+<span id="L91">    @tailrec</span>
+<span id="L92">    splitPrefix :: (a -&gt;{e} bool) -&gt; List(a) -&gt; List(a) -&gt;{e} (List(a),List(a)) {</span>
+<span id="L93">        (_, Nil, out) =&gt; (reverse(out), Nil),</span>
+<span id="L94">        (p, Cons(x, xs), out) =&gt; match {</span>
+<span id="L95">            (true) =&gt; splitPrefix(p, xs, Cons(x,out)),</span>
+<span id="L96">            (false) =&gt; (reverse(out), Cons(x,xs)),</span>
+<span id="L97">        }(p(x)),</span>
+<span id="L98">    }</span>
+<span id="L99"></span>
+<span id="L100">    pub span :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} (List(a),List(a)) {</span>
+<span id="L101">        (p, xs) =&gt; splitPrefix(p, xs, Nil),</span>
+<span id="L102">    }</span>
+<span id="L103"></span>
+<span id="L104">    pub takeWhile :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} List(a) {</span>
+<span id="L105">        (p, xs) =&gt; {</span>
+<span id="L106">            (front, _) := span(p,xs);</span>
+<span id="L107">            front</span>
+<span id="L108">        },</span>
+<span id="L109">    }</span>
+<span id="L110"></span>
+<span id="L111">    @tailrec</span>
+<span id="L112">    pub dropWhile :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} List(a) {</span>
+<span id="L113">        (_, Nil) =&gt; Nil,</span>
+<span id="L114">        (p, Cons(x,xs)) =&gt; match {</span>
+<span id="L115">            (true) =&gt; dropWhile(p,xs),</span>
+<span id="L116">            (false) =&gt; Cons(x,xs),</span>
+<span id="L117">        }(p(x)),</span>
 <span id="L118">    }</span>
 <span id="L119"></span>
-<span id="L120">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; List(a) -&gt; List(b) -&gt;{e} List(c) {</span>
-<span id="L121">        (f, xs, ys) =&gt; zipInto(f, xs, ys, Nil),</span>
-<span id="L122">    }</span>
-<span id="L123"></span>
-<span id="L124">    pub zip :: List(a) -&gt; List(b) -&gt; List((a,b)) {</span>
-<span id="L125">        (xs, ys) =&gt; zipWith(fn(a,b) { (a,b) }, xs, ys),</span>
-<span id="L126">    }</span>
-<span id="L127"></span>
-<span id="L128">    pub unzip :: List((a,b)) -&gt; (List(a),List(b)) {</span>
-<span id="L129">        (xs) =&gt; {</span>
-<span id="L130">            (left,right) := foldLeft(match {</span>
-<span id="L131">                ((l,r),(a,b)) =&gt; (Cons(a,l),Cons(b,r)),</span>
-<span id="L132">            }, (Nil,Nil), xs);</span>
-<span id="L133">            (reverse(left),reverse(right))</span>
-<span id="L134">        },</span>
-<span id="L135">    }</span>
-<span id="L136"></span>
-<span id="L137">    pub flatMap :: (a -&gt;{e} List(b)) -&gt; List(a) -&gt;{e} List(b) {</span>
-<span id="L138">        (f, xs) =&gt; reverse(foldLeft(fn(out,x) { reverseInto(f(x),out) }, Nil, xs)),</span>
-<span id="L139">    }</span>
-<span id="L140"></span>
-<span id="L141">    pub filterMap :: (a -&gt;{e} Option(b)) -&gt; List(a) -&gt;{e} List(b) {</span>
-<span id="L142">        (f, xs) =&gt; reverse(foldLeft(fn(out,x) {</span>
-<span id="L143">            match {</span>
-<span id="L144">                (None) =&gt; out,</span>
-<span id="L145">                (Some(y)) =&gt; Cons(y,out),</span>
-<span id="L146">            }(f(x))</span>
-<span id="L147">        }, Nil, xs)),</span>
-<span id="L148">    }</span>
-<span id="L149"></span>
-<span id="L150">    @tailrec</span>
-<span id="L151">    indexedInto :: (usize -&gt; a -&gt;{e} b) -&gt; List(a) -&gt; usize -&gt; List(b) -&gt;{e} List(b) {</span>
-<span id="L152">        (_, Nil, _, out) =&gt; reverse(out),</span>
-<span id="L153">        (f, Cons(x,xs), i, out) =&gt; indexedInto(f, xs, i + 1, Cons(f(i,x),out)),</span>
+<span id="L120">    @tailrec</span>
+<span id="L121">    zipInto :: (a -&gt; b -&gt;{e} c) -&gt; List(a) -&gt; List(b) -&gt; List(c) -&gt;{e} List(c) {</span>
+<span id="L122">        (f, Cons(a,xs), Cons(b,ys), out) =&gt; zipInto(f, xs, ys, Cons(f(a,b),out)),</span>
+<span id="L123">        (_, _, _, out) =&gt; reverse(out),</span>
+<span id="L124">    }</span>
+<span id="L125"></span>
+<span id="L126">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; List(a) -&gt; List(b) -&gt;{e} List(c) {</span>
+<span id="L127">        (f, xs, ys) =&gt; zipInto(f, xs, ys, Nil),</span>
+<span id="L128">    }</span>
+<span id="L129"></span>
+<span id="L130">    pub zip :: List(a) -&gt; List(b) -&gt; List((a,b)) {</span>
+<span id="L131">        (xs, ys) =&gt; zipWith(fn(a,b) { (a,b) }, xs, ys),</span>
+<span id="L132">    }</span>
+<span id="L133"></span>
+<span id="L134">    pub unzip :: List((a,b)) -&gt; (List(a),List(b)) {</span>
+<span id="L135">        (xs) =&gt; {</span>
+<span id="L136">            (left,right) := foldLeft(match {</span>
+<span id="L137">                ((l,r),(a,b)) =&gt; (Cons(a,l),Cons(b,r)),</span>
+<span id="L138">            }, (Nil,Nil), xs);</span>
+<span id="L139">            (reverse(left),reverse(right))</span>
+<span id="L140">        },</span>
+<span id="L141">    }</span>
+<span id="L142"></span>
+<span id="L143">    pub flatMap :: (a -&gt;{e} List(b)) -&gt; List(a) -&gt;{e} List(b) {</span>
+<span id="L144">        (f, xs) =&gt; reverse(foldLeft(fn(out,x) { reverseInto(f(x),out) }, Nil, xs)),</span>
+<span id="L145">    }</span>
+<span id="L146"></span>
+<span id="L147">    pub filterMap :: (a -&gt;{e} Option(b)) -&gt; List(a) -&gt;{e} List(b) {</span>
+<span id="L148">        (f, xs) =&gt; reverse(foldLeft(fn(out,x) {</span>
+<span id="L149">            match {</span>
+<span id="L150">                (None) =&gt; out,</span>
+<span id="L151">                (Some(y)) =&gt; Cons(y,out),</span>
+<span id="L152">            }(f(x))</span>
+<span id="L153">        }, Nil, xs)),</span>
 <span id="L154">    }</span>
 <span id="L155"></span>
-<span id="L156">    pub mapIndexed :: (usize -&gt; a -&gt;{e} b) -&gt; List(a) -&gt;{e} List(b) {</span>
-<span id="L157">        (f, xs) =&gt; indexedInto(f, xs, 0, Nil),</span>
-<span id="L158">    }</span>
-<span id="L159"></span>
-<span id="L160">    pub any :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} bool {</span>
-<span id="L161">        (p, xs) =&gt; Option.isSome(List.find(p, xs)),</span>
-<span id="L162">    }</span>
-<span id="L163"></span>
-<span id="L164">    pub all :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} bool {</span>
-<span id="L165">        (p, xs) =&gt; Option.isNone(List.find(x =&gt; p(x) == false, xs)),</span>
-<span id="L166">    }</span>
-<span id="L167"></span>
-<span id="L168">    pub partition :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} (List(a), List(a)) {</span>
-<span id="L169">        (p, xs) =&gt; {</span>
-<span id="L170">            (left,right) := foldLeft(match {</span>
-<span id="L171">                ((yes,no),x) =&gt; match {</span>
-<span id="L172">                    (true) =&gt; (Cons(x,yes),no),</span>
-<span id="L173">                    (false) =&gt; (yes,Cons(x,no)),</span>
-<span id="L174">                }(p(x)),</span>
-<span id="L175">            }, (Nil,Nil), xs);</span>
-<span id="L176">            (reverse(left),reverse(right))</span>
-<span id="L177">        },</span>
-<span id="L178">    }</span>
-<span id="L179"></span>
-<span id="L180">    pub foldRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} s {</span>
-<span id="L181">        (step, initial, xs) =&gt; foldLeft(fn(state,x) { step(x,state) }, initial, reverse(xs)),</span>
-<span id="L182">    }</span>
-<span id="L183"></span>
-<span id="L184">    pub scanLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} List(s) {</span>
-<span id="L185">        (step, initial, xs) =&gt; {</span>
-<span id="L186">            (_, out) := foldLeft(match {</span>
-<span id="L187">                ((state, values), x) =&gt; {</span>
-<span id="L188">                    next := step(state, x);</span>
-<span id="L189">                    (next, Cons(next, values))</span>
-<span id="L190">                },</span>
-<span id="L191">            }, (initial, Cons(initial, Nil)), xs);</span>
-<span id="L192">            reverse(out)</span>
-<span id="L193">        },</span>
-<span id="L194">    }</span>
-<span id="L195"></span>
-<span id="L196">    pub scanRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} List(s) {</span>
-<span id="L197">        (step, initial, xs) =&gt; {</span>
-<span id="L198">            (_, out) := foldRight(match {</span>
-<span id="L199">                (x, (state, values)) =&gt; {</span>
-<span id="L200">                    next := step(x, state);</span>
-<span id="L201">                    (next, Cons(next, values))</span>
-<span id="L202">                },</span>
-<span id="L203">            }, (initial, Cons(initial, Nil)), xs);</span>
-<span id="L204">            out</span>
-<span id="L205">        },</span>
-<span id="L206">    }</span>
-<span id="L207"></span>
-<span id="L208">    pub groupBy :: (a -&gt;{e} k) -&gt; List(a) -&gt;{e} List((k,List(a))) where Ordered(k) {</span>
-<span id="L209">        (key,xs) =&gt; fromArray(map(match {</span>
-<span id="L210">            ((k,values)) =&gt; (k,fromArray(values)),</span>
-<span id="L211">        }, Array.groupBy(key, toArray(xs)))),</span>
+<span id="L156">    @tailrec</span>
+<span id="L157">    indexedInto :: (usize -&gt; a -&gt;{e} b) -&gt; List(a) -&gt; usize -&gt; List(b) -&gt;{e} List(b) {</span>
+<span id="L158">        (_, Nil, _, out) =&gt; reverse(out),</span>
+<span id="L159">        (f, Cons(x,xs), i, out) =&gt; indexedInto(f, xs, i + 1, Cons(f(i,x),out)),</span>
+<span id="L160">    }</span>
+<span id="L161"></span>
+<span id="L162">    pub mapIndexed :: (usize -&gt; a -&gt;{e} b) -&gt; List(a) -&gt;{e} List(b) {</span>
+<span id="L163">        (f, xs) =&gt; indexedInto(f, xs, 0, Nil),</span>
+<span id="L164">    }</span>
+<span id="L165"></span>
+<span id="L166">    pub any :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} bool {</span>
+<span id="L167">        (p, xs) =&gt; Option.isSome(List.find(p, xs)),</span>
+<span id="L168">    }</span>
+<span id="L169"></span>
+<span id="L170">    pub all :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} bool {</span>
+<span id="L171">        (p, xs) =&gt; Option.isNone(List.find(x =&gt; p(x) == false, xs)),</span>
+<span id="L172">    }</span>
+<span id="L173"></span>
+<span id="L174">    pub partition :: (a -&gt;{e} bool) -&gt; List(a) -&gt;{e} (List(a), List(a)) {</span>
+<span id="L175">        (p, xs) =&gt; {</span>
+<span id="L176">            (left,right) := foldLeft(match {</span>
+<span id="L177">                ((yes,no),x) =&gt; match {</span>
+<span id="L178">                    (true) =&gt; (Cons(x,yes),no),</span>
+<span id="L179">                    (false) =&gt; (yes,Cons(x,no)),</span>
+<span id="L180">                }(p(x)),</span>
+<span id="L181">            }, (Nil,Nil), xs);</span>
+<span id="L182">            (reverse(left),reverse(right))</span>
+<span id="L183">        },</span>
+<span id="L184">    }</span>
+<span id="L185"></span>
+<span id="L186">    pub foldRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} s {</span>
+<span id="L187">        (step, initial, xs) =&gt; foldLeft(fn(state,x) { step(x,state) }, initial, reverse(xs)),</span>
+<span id="L188">    }</span>
+<span id="L189"></span>
+<span id="L190">    pub scanLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} List(s) {</span>
+<span id="L191">        (step, initial, xs) =&gt; {</span>
+<span id="L192">            (_, out) := foldLeft(match {</span>
+<span id="L193">                ((state, values), x) =&gt; {</span>
+<span id="L194">                    next := step(state, x);</span>
+<span id="L195">                    (next, Cons(next, values))</span>
+<span id="L196">                },</span>
+<span id="L197">            }, (initial, Cons(initial, Nil)), xs);</span>
+<span id="L198">            reverse(out)</span>
+<span id="L199">        },</span>
+<span id="L200">    }</span>
+<span id="L201"></span>
+<span id="L202">    pub scanRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; List(a) -&gt;{e} List(s) {</span>
+<span id="L203">        (step, initial, xs) =&gt; {</span>
+<span id="L204">            (_, out) := foldRight(match {</span>
+<span id="L205">                (x, (state, values)) =&gt; {</span>
+<span id="L206">                    next := step(x, state);</span>
+<span id="L207">                    (next, Cons(next, values))</span>
+<span id="L208">                },</span>
+<span id="L209">            }, (initial, Cons(initial, Nil)), xs);</span>
+<span id="L210">            out</span>
+<span id="L211">        },</span>
 <span id="L212">    }</span>
 <span id="L213"></span>
-<span id="L214">    pub sortBy :: (a -&gt;{e} k) -&gt; List(a) -&gt;{e} List(a) where Ordered(k) {</span>
-<span id="L215">        (key, xs) =&gt; fromArray(Array.sortBy(key, toArray(xs))),</span>
-<span id="L216">    }</span>
-<span id="L217"></span>
-<span id="L218">    pub sort :: List(a) -&gt; List(a) where Ordered(a) {</span>
-<span id="L219">        (xs) =&gt; sortBy(x =&gt; x, xs),</span>
-<span id="L220">    }</span>
-<span id="L221">}</span>
-<span id="L222"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<span id="L214">    pub groupBy :: (a -&gt;{e} k) -&gt; List(a) -&gt;{e} List((k,List(a))) where Ordered(k) {</span>
+<span id="L215">        (key,xs) =&gt; fromArray(map(match {</span>
+<span id="L216">            ((k,values)) =&gt; (k,fromArray(values)),</span>
+<span id="L217">        }, Array.groupBy(key, toArray(xs)))),</span>
+<span id="L218">    }</span>
+<span id="L219"></span>
+<span id="L220">    pub sortBy :: (a -&gt;{e} k) -&gt; List(a) -&gt;{e} List(a) where Ordered(k) {</span>
+<span id="L221">        (key, xs) =&gt; fromArray(Array.sortBy(key, toArray(xs))),</span>
+<span id="L222">    }</span>
+<span id="L223"></span>
+<span id="L224">    pub sort :: List(a) -&gt; List(a) where Ordered(a) {</span>
+<span id="L225">        (xs) =&gt; sortBy(x =&gt; x, xs),</span>
+<span id="L226">    }</span>
+<span id="L227">}</span>
+<span id="L228"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

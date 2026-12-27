@@ -23,39 +23,33 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" aria-current="page">Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Macros and reflection</div><h1 id="macros-and-compile-time-evaluation">Macros and compile-time evaluation</h1>
-<p>Eidos checks and runs pure macro functions in a separate compile-time environment. Try the <a href="../source/examples/syntax.eidos.html">syntax example</a> from the repository root. Use <code>expand</code> to inspect what the compiler generates, then compare interpreted and native execution.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/syntax.eidos
-cargo run --locked -- interpret examples/syntax.eidos
-cargo run --locked -- run examples/syntax.eidos
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" aria-current="page">Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Macros and reflection</div><h1 id="macros-and-compile-time-evaluation">Macros and compile-time evaluation</h1>
+<p>Eidos checks and runs pure macro functions in a separate compile-time environment. Set up the <a href="compiler.html#run-a-source-file">standalone compiler</a> and try the <a href="../source/examples/syntax.eidos.html">syntax example</a> from the repository root. Use <code>expand</code> to inspect what the compiler generates, then compare interpreted and native execution.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler expand examples/syntax.eidos
+&amp; $compiler interpret examples/syntax.eidos
+&amp; $compiler run examples/syntax.eidos --standalone
 </code></pre></div><p>Both runs print these two lines.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>7
 ((7, 7), Some(8))
 </code></pre></div><h2 id="calling-ordinary-functions">Calling ordinary functions</h2>
 <p>In the <a href="../source/examples/staged.eidos.html">staged example</a>, one function runs at two different stages.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/staged.eidos
-cargo run --locked -- interpret examples/staged.eidos
-cargo run --locked -- run examples/staged.eidos
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler expand examples/staged.eidos
+&amp; $compiler interpret examples/staged.eidos
+&amp; $compiler run examples/staged.eidos --standalone
 </code></pre></div><p>The compiler checks <code>addOne</code> and <code>adjust</code>, expands <code>@adjust(scale(20))</code> into <code>scale(20) + 1</code> in <code>fixed</code> and checks <code>scale</code>. Expanding <code>@fixed(trace(1))</code> computes an offset of 41. At runtime the program logs <code>1</code> once, then prints <code>(42, 6)</code>. The second value comes from <code>scale(3)</code>.</p>
 <p>A pure helper can run in a macro and in ordinary code. For a closed expression such as <code>@eval(6 * 7)</code>, the compiler evaluates the expression and embeds its value directly. Calls that need runtime input or effects cannot run inside <code>@eval</code>.</p>
-<p>Ordinary helpers may be mutually recursive. If checking macro <code>m</code> requires <code>helper</code> and checking <code>helper</code> requires expansion of <code>@m</code>, the compiler reports <code>E502</code> with the cycle <code>m -&gt; helper -&gt; m</code>.</p>
+<p>Ordinary helpers may be mutually recursive. If checking macro <code>m</code> requires <code>helper</code> and checking <code>helper</code> requires expansion of <code>@m</code>, the scheduler reports <code>E502</code>.</p>
 <h2 id="protocol-dispatch-at-compile-time">Protocol dispatch at compile time</h2>
-<p>The <a href="../source/src/eval/execute.rs.html">evaluator</a> runs checked intermediate code. Macros, <code>@eval</code> and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.</p>
-<p>The <a href="../source/tests/macros.rs.html">protocol tests</a> define <code>Measure</code> for integers and booleans. A generic call to <code>measure(41)</code> selects the integer implementation. The boolean method can still depend on the macro. The <a href="../source/src/expand/dependencies/methods.rs.html">analyzer</a> tracks dependencies by method and type, so only a cycle through a required method blocks expansion.</p>
-<p>For dynamic dispatch the <a href="../source/src/expand/dependencies/methods/flow.rs.html">receiver analysis</a> traces <code>@pack</code> through local bindings, constructor fields and tuples. It distinguishes individual calls to a generic wrapper.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>wrap :: (x) =&gt; @pack(Metric, x);
-apply :: (f, x) =&gt; f(x);
-answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {
-    (_) =&gt; Syntax.integer(apply(first, wrap(40)) + apply(second, wrap(true)))
-}
-</code></pre></div><p>The <a href="../source/src/expand/dependencies/methods/flow/callbacks.rs.html">callback analysis</a> associates the two calls through <code>apply</code> with <code>first</code> and <code>second</code> respectively. It tracks positions in array literals and considers callbacks in maps, filters and folds. After a filter, every surviving element may move. Unknown indices, indirect calls and unbounded recursive shapes can add conservative dependencies.</p>
-<p>The <a href="../source/src/expand/hygiene/schedule/bootstrap.rs.html">bootstrap test</a> builds the <a href="../source/stdlib/syntax.eidos.html">syntax macros</a> and <a href="../source/stdlib/derive.eidos.html">derivers</a> from the core and prelude, then uses them to re-expand the originals. It compares function bodies, signatures and IR.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --lib checked_library_rebuilds_its_own_sources
-cargo test --locked --test macros --test project
-</code></pre></div><h2 id="names-in-reflection">Names in reflection</h2>
+<p>The self-hosted evaluator runs checked intermediate code. Macros, <code>@eval</code> and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.</p>
+<p>The dependency analysis follows references from prepared macro functions and their helpers to the library bodies needed at this stage. Generic and dynamic calls can choose an implementation during evaluation, so the compiler retains every implementation of a referenced protocol. A pending typed macro can introduce new calls during inference. In that case the compiler includes the complete set of bodies for that stage.</p>
+<p>Within a single compilation, later layers share the type and instance environment and reuse verified functions and lifted closures. The scheduler can also pass verified standard library functions to the local macro stage. It rechecks them if library resolution changes, the project overrides arithmetic, or the project declares protocols or instances. The constant evaluator lowers the combined dependencies of all <code>@eval</code> sites once. The full program check still validates runtime functions outside that set.</p>
+<p>From the repository root, run the following command to see how much time the compiler spends preparing and expanding macros.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler check examples/readings.eidos --offline --timings
+</code></pre></div><p>The <code>expand library=</code> line breaks down <code>check expand</code> in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The <code>bodies</code> count includes lifted closures. The <code>inherited</code> count includes each verified function passed to the local stage once, together with its closures. It is zero when no local stage is needed or the compiler must recheck the library. Sum only the <code>check</code> lines for the total. Typed calls during program inference and constant evaluation contribute to <code>solve</code>.</p>
+<h2 id="names-in-reflection">Names in reflection</h2>
 <p>In the <a href="../source/examples/reflection.eidos.html">reflection example</a> a user constructor named <code>Constructor</code> belongs to <code>Reading</code>. A macro can still match <code>Reflection.Constructor</code>. Derivers retain their own references to reflection types.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/reflection.eidos
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler run examples/reflection.eidos --standalone
 </code></pre></div><p>The result is <code>(Constructor(42), 7, Raw(Expr(5)), Declaration)</code>. Reflection constructs <code>Constructor(41)</code> at compile time. The derived <code>map</code> increments its payload at runtime.</p>
 <h2 id="evaluate-an-expression-once">Evaluate an expression once</h2>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>duplicate :: macro Syntax(Expr) -&gt; Syntax(Expr) {
@@ -63,9 +57,9 @@ cargo test --locked --test macros --test project
     (x) =&gt; quote { saved := $x; (saved, saved) },
 }
 </code></pre></div><p>An expression macro receives unevaluated syntax. For a literal, <code>duplicate</code> emits two copies. For a call such as <code>trace(saved)</code>, it binds the result once and uses the binding twice.</p>
-<p><a href="../source/src/expand/hygiene.rs.html">Hygienic expansion</a> keeps the generated <code>saved</code> distinct from a caller's variable with the same spelling.</p>
+<p>Hygienic expansion keeps the generated <code>saved</code> distinct from a caller's variable with the same spelling.</p>
 <h2 id="local-syntax">Local syntax</h2>
-<p>The <a href="../source/src/parse/tokens.rs.html">parser</a> balances delimiters and preserves source positions inside <code>@name{...}</code>. A macro taking <code>Syntax(Tokens)</code> must produce <code>Syntax(Expr)</code>.</p>
+<p>The parser balances delimiters and preserves source positions inside <code>@name{...}</code>. A macro taking <code>Syntax(Tokens)</code> must produce <code>Syntax(Expr)</code>.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -102,13 +96,31 @@ cargo test --locked --test macros --test project
 <td><code>Syntax.lambda(name, body)</code></td>
 <td>Construct a function with the given binding and body.</td>
 </tr>
+<tr>
+<td><code>Syntax.parsePattern(input)</code></td>
+<td>In 1.6.0, parse the complete token tree as <code>Syntax(Pattern)</code> and reject trailing tokens.</td>
+</tr>
+<tr>
+<td><code>Syntax.bindPattern(pattern, body)</code></td>
+<td>Construct a single-argument lambda whose parameter binds the names of the pattern in its body.</td>
+</tr>
 </tbody>
 </table></div>
 <p>The example's <code>@pair</code> ignores separators inside <code>@do</code>. The <a href="../source/stdlib/syntax.eidos.html">sequential binding macro</a> then constructs <code>bind</code> calls from the last line backward. The selected protocol implementation determines whether later computations run.</p>
+<p>The <a href="../source/stdlib/syntax.eidos.html">1.6.0 standard macros</a> accept patterns on the left of both <code>&lt;-</code> and <code>:=</code>. In <code>@do</code>, <code>&lt;-</code> binds a successful result. In <code>@collect</code> it visits each element. In either macro, <code>:=</code> evaluates an ordinary expression once each time execution reaches that clause. The binding is visible in subsequent clauses.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    points <b class="op">:=</b> <b class="type">Queue</b>.fromArray([(<b class="value">2</b>, <b class="value">3</b>), (<b class="value">4</b>, <b class="value">5</b>)]);
+    sums <b class="op">:=</b> <b class="key">@collect</b>{ (x, y) <b class="op">&lt;-</b> points; total <b class="op">:=</b> x + y; <b class="key">if</b> total &gt; <b class="value">5</b>; total };
+    bonus <b class="op">:=</b> <b class="key">@do</b>{ pair <b class="op">&lt;-</b> <b class="type">Some</b>((<b class="value">2</b>, <b class="value">3</b>)); (a, b) <b class="op">:=</b> pair; <b class="type">Some</b>(a + b) };
+    (sums, bonus)
+}
+</code></pre></div><p>This returns <code>([9], Some(5))</code>. The Bind protocol propagates the callback's effects. A failed step returning <code>None</code> or <code>Err</code> skips all later clauses, including their effects. Use an explicit <code>match</code> for patterns that can fail.</p>
+<p>In the <a href="../source/examples/pattern_bindings.eidos.html">player example</a>, a misspelled <code>p.nmae</code> highlights <code>nmae</code>. Using the integer <code>p.score</code> directly as a condition highlights the expression and reports the expected boolean type. Both diagnostics retain the expansion location.</p>
+<p>Patterns must match every input. A refutable binding such as <code>Some(x) &lt;- xs</code> triggers <code>E102</code>. Use <code>match</code> to decide what happens on failure. Template bindings scope over their bodies, and spliced arguments keep the caller's bindings.</p>
 <h2 id="pipelines-and-comprehensions">Pipelines and comprehensions</h2>
 <p>Inspect the expansion of the <a href="../source/examples/comprehensions.eidos.html">comprehension example</a>.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/comprehensions.eidos
-cargo run --locked -- run examples/comprehensions.eidos
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler expand examples/comprehensions.eidos
+&amp; $compiler run examples/comprehensions.eidos --standalone
 </code></pre></div><p>The first two lines come from <code>trace</code>. The last line is the result.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>1
 2
@@ -127,7 +139,7 @@ cargo run --locked -- run examples/comprehensions.eidos
 </tr>
 <tr>
 <td><code>@collect{ x &lt;- xs; y &lt;- range(0, x); if y &gt; 0; (x, y) }</code></td>
-<td>Fold over <code>xs</code> in order, then visit each inner range. <a href="../source/src/ir/fusion.rs.html">Fusion</a> eliminates the single-use range array. Only positive <code>y</code> values reach the final expression and append.</td>
+<td><a href="../source/stdlib/collections.eidos.html"><code>Collections.foldLeft</code></a> visits arrays, lists, queues, ordered sets or hash sets. The macro appends matching results to an array. Hash sets have no guaranteed sort order.</td>
 </tr>
 <tr>
 <td><code>@when(len(pairs) &gt; 0, pairs, trace([]))</code></td>
@@ -135,15 +147,15 @@ cargo run --locked -- run examples/comprehensions.eidos
 </tr>
 </tbody>
 </table></div>
-<p>The <a href="../source/src/llvm/update.rs.html">native backend</a> copies a shared array on append and reuses a unique buffer, growing it when necessary.</p>
+<p>The native backend copies a shared array on append and reuses a unique buffer, growing it when necessary.</p>
 <p><code>fold</code> and <code>filter</code> run callbacks in index order. Their effects occur when the array argument arrives. A comprehension generates ordinary functions. Within one of those functions, <code>?</code> returns from the innermost function. Use <code>expand</code> to inspect the boundaries.</p>
 <h2 id="derive-protocol-instances">Derive protocol instances</h2>
 <p>Run the <a href="../source/examples/derive.eidos.html">declaration macro example</a>.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/derive.eidos
-cargo run --locked -- run examples/derive.eidos
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler expand examples/derive.eidos
+&amp; $compiler run examples/derive.eidos --standalone
 </code></pre></div><p>The result shows the generated label and mapped packet.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>(&quot;Packet(Text, i32)&quot;, Packet(&quot;data&quot;, 42))
-</code></pre></div><p>The <a href="../source/stdlib/reflection.eidos.html">reflection interface</a> supplies the qualified type name, parameter names and kinds, constructors and fields. The macro returns an <code>Implementation</code> with the protocol, prerequisites and syntax trees for its methods. The <a href="../source/src/expand/declaration.rs.html">compiler</a> uses the protocol's kind to select the target and checks the generated methods like handwritten code.</p>
+</code></pre></div><p>The <a href="../source/stdlib/reflection.eidos.html">reflection interface</a> supplies the qualified type name, parameter names and kinds, constructors and fields. The macro returns an <code>Implementation</code> with the protocol, prerequisites and syntax trees for its methods. The compiler uses the protocol's kind to select the target and checks the generated methods like handwritten code.</p>
 <p><code>autoLabel</code> generates <code>label</code> for the complete <code>Packet(a, b)</code> type. <code>Functor</code> expects a constructor with one parameter left, so the compiler registers <code>Packet(a)</code>. Its map transforms only the second field.</p>
 <p>In the <a href="../source/examples/derived_functions.eidos.html">function field example</a>, the function in <code>Query(f, a)</code> returns <code>f(a)</code>. The derived function calls the original and maps its result. Creating <code>scaled</code> performs no IO. The program prints <code>7</code> before querying indices <code>1</code>, <code>9</code> and <code>0</code>.</p>
 <p>In <code>Visit(a)</code>, the field <code>(a -&gt; i32) -&gt; i32</code> reverses variance twice. Given <code>g</code> from <code>a</code> to <code>b</code> and a consumer <code>k</code> of <code>b</code>, the deriver passes <code>x =&gt; k(g(x))</code> to the original field. A field of type <code>a -&gt; i32</code> would need the reverse transformation. The deriver reports <code>E501</code> there.</p>
@@ -182,7 +194,38 @@ cargo run --locked -- run examples/derive.eidos
 </tbody>
 </table></div>
 <p>Outside the defining module, an opaque type exposes its name and kind only. Reflection cannot reveal hidden constructors.</p>
-<h2 id="accessors-and-json">Accessors and JSON</h2>
+<h2 id="updating-records">Updating records</h2>
+<p>Use <code>with</code> to update named fields of a single-constructor type. This works without deriving accessors. This example returns <code>(11, 42, 21, 7, 9)</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Accessors</b>, <b class="type">Updates</b>)
+<b class="type">Point</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Point</b>(x: <b class="type">i32</b>, y: <b class="type">i32</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    original <b class="op">:=</b> <b class="type">Point</b>(<b class="value">11</b>, <b class="value">42</b>);
+    moved <b class="op">:=</b> original with { y = <b class="value">7</b>, x = <b class="value">21</b> };
+    last <b class="op">:=</b> <b class="type">Point</b>.withY(moved, <b class="value">9</b>);
+    (<b class="type">Point</b>.x(original), <b class="type">Point</b>.y(original), <b class="type">Point</b>.x(moved), <b class="type">Point</b>.y(moved), <b class="type">Point</b>.y(last))
+}
+</code></pre></div><p>The compiler evaluates the original record once, then evaluates each replacement once in source order. An early return from <code>?</code> skips later replacements. One constructor call assembles the fields in declaration order. The input and all untouched fields retain their values.</p>
+<p>For a reusable pure function, <a href="../source/stdlib/derive.eidos.html">derive</a> <code>Updates</code>. Each function takes the original record followed by the replacement. Unnamed fields get names such as <code>withField0</code>. Only the declaring module can update an opaque representation or call its derived update functions.</p>
+<p>Empty or duplicate assignments produce <code>E001</code>. An unknown field or multiple constructors produce <code>E101</code>. The result must retain the input type (<code>E202</code>). Access violations produce <code>E401</code>. Deriving <code>Updates</code> on a type with multiple constructors produces <code>E501</code>.</p>
+<h3 id="update-a-field-from-its-previous-value">Update a field from its previous value</h3>
+<p>Use <a href="../source/examples/record_modifiers.eidos.html"><code>@derive(Modifiers)</code></a> when a replacement depends on the current field. <code>Item.modifyStock</code> takes a record and calls its callback once with the stock count. The callback must return the same field type. Its effects are also the effects of the generated function. Other fields retain their values.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Modifiers</b>)
+<b class="type">Item</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Item</b>(name: <b class="type">Text</b>, stock: <b class="type">i32</b>) }
+
+<b class="fn">receive</b> <b class="op">::</b> <b class="type">Item</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">Item</b> {
+    (item, amount) <b class="op">=&gt;</b> <b class="type">Item</b>.modifyStock(item, <b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> + amount),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    original <b class="op">:=</b> <b class="type">Item</b>(<b class="value">&quot;tea&quot;</b>, <b class="value">8</b>);
+    (original, <b class="fn">receive</b>(original, <b class="value">5</b>))
+}
+</code></pre></div><p>The result is <code>(Item(&quot;tea&quot;, 8), Item(&quot;tea&quot;, 13))</code>. The original record still holds the previous count. Unnamed fields get names such as <code>modifyField0</code>. Only the defining module can call a modifier on an opaque type. A type with multiple constructors produces <code>E501</code>.</p>
+<p>To see just the relevant expansion steps, pass a macro name to <code>expand --macro</code>. Add <code>--entry</code> to restrict the search to one declaration. With <code>--json</code>, each step includes source locations. The command exits with status 1 when no expansion matches.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc expand examples/record_modifiers.eidos --entry Item --macro Modifiers --offline
+eidosc type examples/record_modifiers.eidos --entry Item.modifyStock --offline
+</code></pre></div><h2 id="accessors-and-json">Accessors and JSON</h2>
 <p>The <a href="../source/examples/serialization.eidos.html">serialization example</a> includes a record and a recursive tree. Named fields retain their declaration order. The compiler rejects duplicate names within one constructor.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Accessors</b>, <b class="type">Serialize</b>)
 <b class="type">Packet</b> <b class="op">::</b> <b class="key">union</b>(a) { <b class="type">Packet</b>(label: <b class="type">Text</b>, payload: a) }
@@ -225,14 +268,120 @@ cargo run --locked -- run examples/derive.eidos
 </tbody>
 </table></div>
 <p>Other field types need a <code>Serialize</code> instance.</p>
-<p>The <a href="../source/examples/json_decode.eidos.html">decoding example</a> derives both <code>Serialize</code> and <code>Deserialize</code>. Generated decoders construct fields in declaration order and reject unknown fields. Generic value parameters receive <code>Deserialize</code> constraints.</p>
+<p>The <a href="../source/examples/json_decode.eidos.html">decoding example</a> derives both <code>Serialize</code> and <code>Deserialize</code>. Generated decoders construct fields in declaration order and reject unknown fields. Only value parameters used by included fields need the corresponding protocol bounds.</p>
+<h3 id="evolving-a-json-record">Evolving a JSON record</h3>
+<p>In 1.6.0, <code>@derive(Json)</code> requests both instances. An existing derivation named <code>Json</code> in scope takes precedence. The <a href="../source/examples/scoreboard.eidos.html">scoreboard example</a> reads <code>{&quot;Player&quot;:{&quot;name&quot;:&quot;Lin&quot;}}</code> and can immediately write it back as <code>{&quot;Player&quot;:{&quot;display_name&quot;:&quot;Lin&quot;,&quot;score&quot;:0}}</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Json</b>)
+<b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Player</b>(
+        <b class="key">@jsonName</b>(<b class="value">&quot;display_name&quot;</b>) <b class="key">@jsonAlias</b>(<b class="value">&quot;name&quot;</b>) name: <b class="type">Text</b>,
+        <b class="key">@jsonDefault</b>(<b class="value">0</b>) score: <b class="type">i32</b>,
+        <b class="key">@jsonSkip</b> cache: <b class="type">Option</b>(<b class="type">Text</b>)
+    )
+}
+</code></pre></div><div class="table"><table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@jsonName(&quot;display_name&quot;)</code></td>
+<td>Read and write the given key. Source code still reads <code>player.name</code>.</td>
+</tr>
+<tr>
+<td><code>@jsonAlias(&quot;name&quot;, &quot;nickname&quot;)</code></td>
+<td>Accept old spellings on input. Supplying multiple names for one field reports <code>DuplicateKey</code> at the second key.</td>
+</tr>
+<tr>
+<td><code>@jsonDefault(0)</code></td>
+<td>Evaluate the default only when the key is missing. A present value, including <code>null</code>, must still decode at the declared type.</td>
+</tr>
+<tr>
+<td><code>@jsonSkip</code></td>
+<td>Omit the field on output and ignore its original key on input. Decoding uses the declared default, or <code>None</code> for an optional field. Other skipped fields require a default when deriving <code>Deserialize</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Names and aliases must be unique within a constructor. Skipped fields cannot declare new names or aliases. Macro authors can query <code>Syntax.jsonNames</code>, <code>Syntax.jsonDefault</code> and <code>Syntax.jsonSkip</code> with a constructor and a zero-based field index.</p>
+<h2 id="look-up-text-and-parse-tokens">Look up text and parse tokens</h2>
+<p>Use a table when the keys are known at compile time. The key expression can still come from a file or a user. This example recognizes two spellings of a command, then looks up its code and position.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">transition</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b> <b class="type">Text</b> {
+    (state, token) <b class="op">=&gt;</b> <b class="key">@parseTable</b>{
+        state, token;
+        <b class="value">0</b>, <b class="value">&quot;start&quot;</b> | <b class="value">&quot;begin&quot;</b> <b class="op">=&gt;</b> <b class="value">&quot;open&quot;</b>;
+        <b class="value">1</b>, <b class="value">&quot;stop&quot;</b> <b class="op">=&gt;</b> <b class="value">&quot;close&quot;</b>;
+        _ <b class="op">=&gt;</b> <b class="value">&quot;error&quot;</b>
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    action <b class="op">:=</b> <b class="fn">transition</b>(<b class="value">0</b>, <b class="value">&quot;begin&quot;</b>);
+    code <b class="op">:=</b> <b class="key">@lookup</b>{ action; <b class="value">&quot;open&quot;</b> <b class="op">=&gt;</b> <b class="value">10</b>; <b class="value">&quot;close&quot;</b> <b class="op">=&gt;</b> <b class="value">20</b>; _ <b class="op">=&gt;</b> <b class="value">0</b> };
+    column <b class="op">:=</b> <b class="key">@staticIndex</b>{ action; <b class="value">&quot;open&quot;</b>, <b class="value">&quot;close&quot;</b> };
+    level <b class="op">:=</b> <b class="key">@precedence</b>{ <b class="value">&quot;-&quot;</b>; <b class="value">&quot;||&quot;</b>; <b class="value">&quot;&amp;&amp;&quot;</b>; <b class="value">&quot;+&quot;</b> | <b class="value">&quot;-&quot;</b>; <b class="value">&quot;*&quot;</b> | <b class="value">&quot;/&quot;</b> };
+    (code, column, level, <b class="fn">transition</b>(<b class="value">0</b>, <b class="value">&quot;stop&quot;</b>))
+}
+</code></pre></div><p>The result is <code>(10, Some(0), 3, &quot;error&quot;)</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Macro</th>
+<th>Result on a match</th>
+<th>Result on a miss</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@lookup</code></td>
+<td>The expression after <code>=&gt;</code>. Use <code>|</code> to share a branch between keys.</td>
+<td>The final <code>_</code> branch.</td>
+</tr>
+<tr>
+<td><code>@parseTable</code></td>
+<td>The action for the state and token together. States in the table are nonnegative integer literals.</td>
+<td>The final <code>_</code> branch, including unknown states.</td>
+</tr>
+<tr>
+<td><code>@staticIndex</code></td>
+<td><code>Some(i)</code> with a zero-based <code>usize</code> position in the list.</td>
+<td><code>None</code>.</td>
+</tr>
+<tr>
+<td><code>@precedence</code></td>
+<td>A <code>usize</code> level starting at 1. Semicolons separate levels from lowest to highest. Alternatives share a level.</td>
+<td>Zero.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keys must be text literals. A key can occur once per state. The compiler reports duplicates and missing fallbacks in action tables. Matching is exact, including Unicode spelling. A table evaluates the state before the token, evaluates each input once and runs only the selected action. It groups literal keys by byte length and distinguishing bytes at compile time, then checks the entire candidate. No runtime dictionary is constructed.</p>
+<p>Table parsing counts each input token toward the evaluation budget. Nested delimiters and separators inside strings stay in the same entry. Generated expressions also count toward the syntax budget. If an exceptionally large table exceeds a limit, <code>E503</code> identifies the macro invocation.</p>
+<h2 id="generate-code-from-a-union-type">Generate code from a union type</h2>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Event</b> <b class="op">::</b> <b class="key">union</b>(a) { <b class="type">Idle</b>, <b class="type">Received</b>(a), <b class="type">Closed</b> }
+
+<b class="fn">caseCount</b> <b class="op">::</b> <b class="key">macro</b> <b class="type">Typed</b>(a) <b class="op">-&gt;</b> <b class="type">Typed</b>(<b class="type">i32</b>) {
+    (x) <b class="op">=&gt;</b> <b class="type">Syntax</b>.integer(<b class="type">Int</b>.wrapCast(<b class="type">List</b>.size(<b class="type">Syntax</b>.variantsOf(x)))),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    event <b class="op">:=</b> <b class="type">Received</b>(<b class="value">17</b>);
+    (<b class="key">@caseName</b>(event), <b class="key">@caseIndex</b>(event), <b class="key">@caseCount</b>(event))
+}
+</code></pre></div><p>This program returns <code>(&quot;Received&quot;, 1, 3)</code>. <code>@caseName</code> and <code>@caseIndex</code> inspect the active constructor. The index starts at zero and changes if you reorder constructors. <code>@caseCount</code> uses <code>Syntax.variantsOf</code> to count every constructor of the argument's type at expansion time. The argument itself still evaluates once at runtime.</p>
+<p>The macro needs a fully determined union type and access to the constructors. If the payload type is ambiguous, give the argument a type, for example <code>event: Event(i32) = Idle;</code>. An opaque type keeps its constructors private outside the defining module.</p>
+<p>For a field-based example, <a href="records.html">derive JSON, a binary codec and validation together</a>. A custom deriver can read validation annotations with <code>Syntax.fieldRules</code>. Use <code>Syntax.letIn((pattern, value), body)</code> to introduce a local binding in generated code. A binding preserves the enclosing context for <code>?</code>.</p>
+<h2 id="inspect-reuse-after-an-edit">Inspect reuse after an edit</h2>
+<p>Run <code>eidosc check . --cache-stats --explain-cache</code>, edit one macro argument and run the same command again. When expansion runs, <code>reusedExpansions</code> counts reused calls and <code>executedExpansions</code> counts calls evaluated in this check. An unchanged project can reuse the entire check before visiting any macro.</p>
+<p>The compiler checks the macro input, the types used by typed macros, definitions and metadata read during expansion, and any resources the macro read. For example, a change to a reflected field can invalidate a derive even when the <code>@derive</code> line is unchanged. Use <code>--no-cache</code> for an independent check.</p>
 <h2 id="typed-macro-arguments">Typed macro arguments</h2>
-<p>The <a href="../source/stdlib/syntax.eidos.html">standard library</a> declares <code>lanesOf</code> as <code>Typed(a) -&gt; Typed(i32)</code>. For a <code>Simd(f32, 8)</code> input the <a href="../source/src/check/typed.rs.html">checker</a> constrains the input and output types and binds the argument to a fresh variable. The macro queries <code>Syntax.typeOf</code> and emits <code>8</code> with <code>Syntax.integer</code>.</p>
+<p>The <a href="../source/stdlib/syntax.eidos.html">standard library</a> declares <code>lanesOf</code> as <code>Typed(a) -&gt; Typed(i32)</code>. For a <code>Simd(f32, 8)</code> input the checker constrains the input and output types and binds the argument to a fresh variable. The macro queries <code>Syntax.typeOf</code> and emits <code>8</code> with <code>Syntax.integer</code>.</p>
 <p>Runtime arguments evaluate once in source order, including arguments that the expansion never reads. If an input type depends on the expansion itself, the checker reports <code>E502</code>.</p>
 <h2 id="compile-time-restrictions">Compile-time restrictions</h2>
-<p>The <a href="../source/src/expand/stage.rs.html">staging environment</a> checks macro functions separately. They cannot read arbitrary files or gain privileges by generating <code>unsafe</code> blocks. The caller's module rechecks the expansion. Diagnostics include the macro's definition site.</p>
-<p><a href="../source/src/expand/dependencies/methods/flow/graph.rs.html">Dependency analysis</a> tracks array indices through bindings, typed macros and forwarded arguments. A known index restricts the method dependencies. An unknown index includes every possible target.</p>
-<p>The <a href="../source/src/expand/hygiene/schedule.rs.html">scheduler</a> counts rechecked typed expansions only on the final pass. Retained expansions still count. Cached derives restore generated functions, instances and the associated costs.</p>
+<p>The staging environment checks macro functions separately. They cannot read arbitrary files or gain privileges by generating <code>unsafe</code> blocks. The caller's module rechecks the expansion. Diagnostics include the macro's definition site.</p>
+<p>Dependency analysis tracks array indices through bindings, typed macros and forwarded arguments. A known index restricts the method dependencies. An unknown index includes every possible target.</p>
+<p>The scheduler counts rechecked typed expansions only on the final pass. Retained expansions still count. Cached derives restore generated functions, instances and the associated costs.</p>
 <p>Exceeding a budget produces <code>E503</code> at the call site.</p>
 <div class="table"><table>
 <thead>
@@ -252,12 +401,12 @@ cargo run --locked -- run examples/derive.eidos
 </tr>
 <tr>
 <td>Generated syntax</td>
-<td>200,000 nodes per compilation. The <a href="../source/src/expand/budget.rs.html">counter</a> checks before copying trees. The highest-cost path can differ from the call that reaches the limit.</td>
+<td>200,000 nodes per compilation. The counter checks before copying trees. The highest-cost path can differ from the call that reaches the limit.</td>
 </tr>
 </tbody>
 </table></div>
 <p>Generated names and literal text have a separate budget of 25,600,000 bytes per compilation. Inserting the same syntax more than once counts each copy.</p>
-<p>The <a href="../source/src/eval/constants.rs.html">constant converter</a> limits each <code>@eval</code> result to 100,000 values, 100,000 bytes of text and 256 nesting levels. Shared fields count each time they appear in the expanded result.</p>
+<p>The constant converter limits each <code>@eval</code> result to 100,000 values, 100,000 bytes of text and 256 nesting levels. Shared fields count each time they appear in the expanded result.</p>
 <h2 id="check-evaluation-order">Check evaluation order</h2>
 <p>Both splices below refer to one fresh local binding. The program logs <code>21</code> once and returns <code>42</code>. The checker verifies the expanded result against the declared output type.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">twice</b> <b class="op">::</b> <b class="key">macro</b> <b class="type">Typed</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">Typed</b>(<b class="type">i32</b>) {
@@ -265,10 +414,10 @@ cargo run --locked -- run examples/derive.eidos
 }
 
 <b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="key">@twice</b>(trace(<b class="value">21</b>));
-</code></pre></div><p>An input whose type depends on the expansion produces <code>E502</code>. Declaration macros also accept module-qualified names in <code>@derive</code>. <a href="../source/tests/macros.rs.html">Cross-module tests</a> check that quoted protocol methods resolve in the defining module.</p>
+</code></pre></div><p>An input whose type depends on the expansion produces <code>E502</code>. Declaration macros also accept module-qualified names in <code>@derive</code>. Protocol methods inside a quote resolve in the module that defines the macro.</p>
 </article>
-      <aside class="outline"><strong>On this page</strong><a href="#calling-ordinary-functions">Calling ordinary functions</a><a href="#protocol-dispatch-at-compile-time">Protocol dispatch at compile time</a><a href="#names-in-reflection">Names in reflection</a><a href="#evaluate-an-expression-once">Evaluate an expression once</a><a href="#local-syntax">Local syntax</a><a href="#pipelines-and-comprehensions">Pipelines and comprehensions</a><a href="#derive-protocol-instances">Derive protocol instances</a><a href="#accessors-and-json">Accessors and JSON</a><a href="#typed-macro-arguments">Typed macro arguments</a><a href="#compile-time-restrictions">Compile-time restrictions</a><a href="#check-evaluation-order">Check evaluation order</a></aside>
+      <aside class="outline"><strong>On this page</strong><a href="#calling-ordinary-functions">Calling ordinary functions</a><a href="#protocol-dispatch-at-compile-time">Protocol dispatch at compile time</a><a href="#names-in-reflection">Names in reflection</a><a href="#evaluate-an-expression-once">Evaluate an expression once</a><a href="#local-syntax">Local syntax</a><a href="#pipelines-and-comprehensions">Pipelines and comprehensions</a><a href="#derive-protocol-instances">Derive protocol instances</a><a href="#updating-records">Updating records</a><a href="#accessors-and-json">Accessors and JSON</a><a href="#look-up-text-and-parse-tokens">Look up text and parse tokens</a><a href="#generate-code-from-a-union-type">Generate code from a union type</a><a href="#inspect-reuse-after-an-edit">Inspect reuse after an edit</a><a href="#typed-macro-arguments">Typed macro arguments</a><a href="#compile-time-restrictions">Compile-time restrictions</a><a href="#check-evaluation-order">Check evaluation order</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

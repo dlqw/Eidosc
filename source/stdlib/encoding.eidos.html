@@ -22,173 +22,199 @@
   </div>
 </div></header>
 <main class="wrap source" id="main"><h1>stdlib/encoding.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Encoding :: module {</span>
-<span id="L2">    // RFC 4648. The URL-safe alphabet uses unpadded output and input.</span>
-<span id="L3">    parameters :: Alphabet -&gt; (usize, usize, Array(u8)) {</span>
-<span id="L4">        (Base16) =&gt; (4, 1, Text.bytes(&quot;0123456789ABCDEF&quot;)),</span>
-<span id="L5">        (Base32) =&gt; (5, 8, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&quot;)),</span>
-<span id="L6">        (Base64) =&gt; (6, 4, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/&quot;)),</span>
-<span id="L7">        (Base64Url) =&gt; (6, 1, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_&quot;)),</span>
-<span id="L8">    }</span>
-<span id="L9">    byte :: u32 -&gt; u8 { (x) =&gt; Int.wrapCast(x) }</span>
-<span id="L10">    widen :: u8 -&gt; u32 { (x) =&gt; Int.wrapCast(x) }</span>
-<span id="L11">    index :: u32 -&gt; usize { (x) =&gt; Int.wrapCast(x) }</span>
-<span id="L12">    symbol :: Array(u8) -&gt; u32 -&gt; u8 {</span>
-<span id="L13">        (alphabet, n) =&gt; Array.get(alphabet, index(n) % Array.size(alphabet)) orelse 0,</span>
-<span id="L14">    }</span>
-<span id="L15"></span>
-<span id="L16">    @tailrec</span>
-<span id="L17">    pad :: usize -&gt; Array(u8) -&gt; Text {</span>
-<span id="L18">        (group, out) if (Array.size(out) % group != 0) =&gt; pad(group, Array.append(out, 61)),</span>
-<span id="L19">        (_, out) =&gt; Text.fromBytes(out) orelse &quot;&quot;,</span>
-<span id="L20">    }</span>
-<span id="L21"></span>
-<span id="L22">    // Only the low 'bits' bits are pending. Older bits disappear when the</span>
-<span id="L23">    // next group is masked or the wrapping shift discards them.</span>
-<span id="L24">    @tailrec</span>
-<span id="L25">    pack :: (usize, usize, Array(u8)) -&gt; Array(u8) -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Text {</span>
-<span id="L26">        ((width, group, chars), xs, i, acc, bits, out) if (bits &gt;= width) =&gt; {</span>
-<span id="L27">            digit := symbol(chars, Int.shiftRight(acc, bits - width));</span>
-<span id="L28">            pack((width, group, chars), xs, i, acc, bits - width, Array.append(out, digit))</span>
-<span id="L29">        },</span>
-<span id="L30">        (config, xs, i, acc, bits, out) =&gt; {</span>
-<span id="L31">            (width, group, chars) := config;</span>
-<span id="L32">            match {</span>
-<span id="L33">                (Some(c)) =&gt; pack(config, xs, i + 1, Int.shiftLeft(acc, 8) + widen(c), bits + 8, out),</span>
-<span id="L34">                (None) if (bits == 0) =&gt; pad(group, out),</span>
-<span id="L35">                (None) =&gt; pad(group, Array.append(out, symbol(chars, Int.shiftLeft(acc, width - bits)))),</span>
-<span id="L36">            }(Array.get(xs, i))</span>
-<span id="L37">        },</span>
-<span id="L38">    }</span>
-<span id="L39"></span>
-<span id="L40">    pub encode :: Alphabet -&gt; Array(u8) -&gt; Text {</span>
-<span id="L41">        (alphabet, xs) =&gt; pack(parameters(alphabet), xs, 0, 0, 0, []),</span>
-<span id="L42">    }</span>
-<span id="L43"></span>
-<span id="L44">    hex :: u8 -&gt; usize -&gt; Result(Error, u32) {</span>
-<span id="L45">        (c, _) if (c &gt;= 48 &amp;&amp; c &lt;= 57) =&gt; Ok(widen(c - 48)),</span>
-<span id="L46">        (c, _) if (c &gt;= 65 &amp;&amp; c &lt;= 70) =&gt; Ok(widen(c - 55)),</span>
-<span id="L47">        (c, _) if (c &gt;= 97 &amp;&amp; c &lt;= 102) =&gt; Ok(widen(c - 87)),</span>
-<span id="L48">        (_, i) =&gt; Err(At(i, InvalidCharacter)),</span>
-<span id="L49">    }</span>
-<span id="L50">    digit :: Alphabet -&gt; u8 -&gt; usize -&gt; Result(Error, u32) {</span>
-<span id="L51">        (Base16, c, i) =&gt; hex(c, i),</span>
-<span id="L52">        (_, c, _) if (c &gt;= 65 &amp;&amp; c &lt;= 90) =&gt; Ok(widen(c - 65)),</span>
-<span id="L53">        (Base32, c, _) if (c &gt;= 50 &amp;&amp; c &lt;= 55) =&gt; Ok(widen(c - 24)),</span>
-<span id="L54">        (Base32, _, i) =&gt; Err(At(i, InvalidCharacter)),</span>
-<span id="L55">        (_, c, _) if (c &gt;= 97 &amp;&amp; c &lt;= 122) =&gt; Ok(widen(c - 71)),</span>
-<span id="L56">        (_, c, _) if (c &gt;= 48 &amp;&amp; c &lt;= 57) =&gt; Ok(widen(c + 4)),</span>
-<span id="L57">        (Base64, 43, _) =&gt; Ok(62),</span>
-<span id="L58">        (Base64, 47, _) =&gt; Ok(63),</span>
-<span id="L59">        (Base64Url, 45, _) =&gt; Ok(62),</span>
-<span id="L60">        (Base64Url, 95, _) =&gt; Ok(63),</span>
-<span id="L61">        (_, _, i) =&gt; Err(At(i, InvalidCharacter)),</span>
-<span id="L62">    }</span>
-<span id="L63"></span>
-<span id="L64">    @tailrec</span>
-<span id="L65">    padding :: Array(u8) -&gt; usize -&gt; usize -&gt; Result(Error, ()) {</span>
-<span id="L66">        (xs, i, end) if (i == end &amp;&amp; i == Array.size(xs)) =&gt; Ok(()),</span>
-<span id="L67">        (_, i, end) if (i == end) =&gt; Err(At(i, InvalidPadding)),</span>
-<span id="L68">        (xs, i, end) if (Array.get(xs, i) == Some(61)) =&gt; padding(xs, i + 1, end),</span>
-<span id="L69">        (_, i, _) =&gt; Err(At(i, InvalidPadding)),</span>
-<span id="L70">    }</span>
-<span id="L71"></span>
-<span id="L72">    finish :: Array(u8) -&gt; usize -&gt; usize -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
-<span id="L73">        (_, i, width, _, _, bits, _) if (bits &gt;= width) =&gt; Err(At(i, InvalidLength)),</span>
-<span id="L74">        (_, i, _, _, acc, bits, _) if (Int.bitAnd(acc, Int.shiftLeft(1, bits) - 1) != 0) =&gt; Err(At(i - 1, NonZeroPadBits)),</span>
-<span id="L75">        (xs, i, _, group, _, _, out) =&gt; {</span>
-<span id="L76">            missing := (group - i % group) % group;</span>
-<span id="L77">            _ := padding(xs, i, i + missing)?;</span>
-<span id="L78">            Ok(out)</span>
-<span id="L79">        },</span>
-<span id="L80">    }</span>
-<span id="L81"></span>
-<span id="L82">    @tailrec</span>
-<span id="L83">    unpack :: (Alphabet, usize, usize) -&gt; Array(u8) -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
-<span id="L84">        (config, xs, i, acc, bits, out) if (bits &gt;= 8) =&gt;</span>
-<span id="L85">            unpack(config, xs, i, acc, bits - 8, Array.append(out, byte(Int.shiftRight(acc, bits - 8)))),</span>
-<span id="L86">        (config, xs, i, acc, bits, out) =&gt; {</span>
-<span id="L87">            (alphabet, width, group) := config;</span>
-<span id="L88">            match {</span>
-<span id="L89">                (None) =&gt; finish(xs, i, width, group, acc, bits, out),</span>
-<span id="L90">                (Some(61)) =&gt; finish(xs, i, width, group, acc, bits, out),</span>
-<span id="L91">                (Some(c)) =&gt; match {</span>
-<span id="L92">                    (Err(e)) =&gt; Err(e),</span>
-<span id="L93">                    (Ok(n)) =&gt; unpack(config, xs, i + 1, Int.shiftLeft(acc, width) + n, bits + width, out),</span>
-<span id="L94">                }(digit(alphabet, c, i)),</span>
-<span id="L95">            }(Array.get(xs, i))</span>
-<span id="L96">        },</span>
-<span id="L97">    }</span>
-<span id="L98"></span>
-<span id="L99">    pub decode :: Alphabet -&gt; Text -&gt; Result(Error, Array(u8)) {</span>
-<span id="L100">        (alphabet, text) =&gt; {</span>
-<span id="L101">            (width, group, _) := parameters(alphabet);</span>
-<span id="L102">            unpack((alphabet, width, group), Text.bytes(text), 0, 0, 0, [])</span>
-<span id="L103">        },</span>
-<span id="L104">    }</span>
-<span id="L105"></span>
-<span id="L106">    // Encode a single URI component. '+' is a literal byte, never a space.</span>
-<span id="L107">    unreserved :: u8 -&gt; bool {</span>
-<span id="L108">        (c) =&gt; (c &gt;= 65 &amp;&amp; c &lt;= 90) || (c &gt;= 97 &amp;&amp; c &lt;= 122) || (c &gt;= 48 &amp;&amp; c &lt;= 57) ||</span>
-<span id="L109">               c == 45 || c == 46 || c == 95 || c == 126,</span>
-<span id="L110">    }</span>
-<span id="L111">    nibble :: u8 -&gt; u8 { (x) if (x &lt; 10) =&gt; x + 48, (x) =&gt; x + 55 }</span>
-<span id="L112">    percent :: Array(u8) -&gt; u8 -&gt; Array(u8) {</span>
-<span id="L113">        (out, c) if (unreserved(c)) =&gt; Array.append(out, c),</span>
-<span id="L114">        (out, c) =&gt; Array.append(Array.append(Array.append(out, 37), nibble(c / 16)), nibble(c % 16)),</span>
-<span id="L115">    }</span>
-<span id="L116">    pub percentEncode :: Array(u8) -&gt; Text {</span>
-<span id="L117">        (xs) =&gt; Text.fromBytes(Array.foldLeft(percent, [], xs)) orelse &quot;&quot;,</span>
-<span id="L118">    }</span>
-<span id="L119">    escaped :: Array(u8) -&gt; usize -&gt; Result(Error, u8) {</span>
-<span id="L120">        (xs, i) if (i + 2 &gt;= Array.size(xs)) =&gt; Err(At(i, InvalidLength)),</span>
-<span id="L121">        (xs, i) =&gt; {</span>
-<span id="L122">            a := hex(Array.get(xs, i + 1) orelse 0, i + 1)?;</span>
-<span id="L123">            b := hex(Array.get(xs, i + 2) orelse 0, i + 2)?;</span>
-<span id="L124">            Ok(byte(a * 16 + b))</span>
-<span id="L125">        },</span>
-<span id="L126">    }</span>
-<span id="L127">    @tailrec</span>
-<span id="L128">    unescape :: Array(u8) -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
-<span id="L129">        (xs, i, out) =&gt; match {</span>
-<span id="L130">            (None) =&gt; Ok(out),</span>
-<span id="L131">            (Some(37)) =&gt; match {</span>
-<span id="L132">                (Ok(c)) =&gt; unescape(xs, i + 3, Array.append(out, c)),</span>
-<span id="L133">                (Err(e)) =&gt; Err(e),</span>
-<span id="L134">            }(escaped(xs, i)),</span>
-<span id="L135">            (Some(c)) =&gt; unescape(xs, i + 1, Array.append(out, c)),</span>
-<span id="L136">        }(Array.get(xs, i)),</span>
-<span id="L137">    }</span>
-<span id="L138">    pub percentDecode :: Text -&gt; Result(Error, Array(u8)) {</span>
-<span id="L139">        (text) =&gt; unescape(Text.bytes(text), 0, []),</span>
-<span id="L140">    }</span>
-<span id="L141"></span>
-<span id="L142">    units :: bool -&gt; Array(u8) -&gt; u16 -&gt; Array(u8) {</span>
-<span id="L143">        (true, out, c) =&gt; Array.append(Array.append(out, Int.wrapCast(c / 256)), Int.wrapCast(c)),</span>
-<span id="L144">        (false, out, c) =&gt; Array.append(Array.append(out, Int.wrapCast(c)), Int.wrapCast(c / 256)),</span>
-<span id="L145">    }</span>
-<span id="L146">    pub utf16BE :: Text -&gt; Array(u8) { (s) =&gt; Array.foldLeft(units(true), [], Unicode.toUtf16(s)) }</span>
-<span id="L147">    pub utf16LE :: Text -&gt; Array(u8) { (s) =&gt; Array.foldLeft(units(false), [], Unicode.toUtf16(s)) }</span>
-<span id="L148">    unit :: bool -&gt; u8 -&gt; u8 -&gt; u16 {</span>
-<span id="L149">        (true, hi, lo) =&gt; Int.wrapCast(widen(hi) * 256 + widen(lo)),</span>
-<span id="L150">        (false, lo, hi) =&gt; Int.wrapCast(widen(hi) * 256 + widen(lo)),</span>
-<span id="L151">    }</span>
-<span id="L152">    @tailrec</span>
-<span id="L153">    readUnits :: bool -&gt; Array(u8) -&gt; usize -&gt; Array(u16) -&gt; Result(Error, Text) {</span>
-<span id="L154">        (_, xs, i, out) if (i == Array.size(xs)) =&gt; match {</span>
-<span id="L155">            (Ok(text)) =&gt; Ok(text),</span>
-<span id="L156">            (Err(Unicode.UnpairedSurrogate(j))) =&gt; Err(At(j * 2, InvalidSurrogate)),</span>
-<span id="L157">            (Err(_)) =&gt; Err(At(i, InvalidSurrogate)),</span>
-<span id="L158">        }(Unicode.fromUtf16(out)),</span>
-<span id="L159">        (_, xs, i, _) if (i + 1 == Array.size(xs)) =&gt; Err(At(i, InvalidLength)),</span>
-<span id="L160">        (big, xs, i, out) =&gt; {</span>
-<span id="L161">            c := unit(big, Array.get(xs, i) orelse 0, Array.get(xs, i + 1) orelse 0);</span>
-<span id="L162">            readUnits(big, xs, i + 2, Array.append(out, c))</span>
-<span id="L163">        },</span>
-<span id="L164">    }</span>
-<span id="L165">    pub fromUtf16BE :: Array(u8) -&gt; Result(Error, Text) { (xs) =&gt; readUnits(true, xs, 0, []) }</span>
-<span id="L166">    pub fromUtf16LE :: Array(u8) -&gt; Result(Error, Text) { (xs) =&gt; readUnits(false, xs, 0, []) }</span>
-<span id="L167">}</span>
-<span id="L168"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L2">    // Tie the wire width to the result type even when the input is empty.</span>
+<span id="L3">    readInteger :: (Array(u8) -&gt; Option(a)) -&gt; Array(u8) -&gt; usize -&gt; a -&gt; Option(a)</span>
+<span id="L4">        where ScalarInteger(a) {</span>
+<span id="L5">        (decode, xs, offset, zero) =&gt; {</span>
+<span id="L6">            count := (Int.width(zero) + 7) / 8;</span>
+<span id="L7">            match (offset &lt;= Array.size(xs) &amp;&amp; count &lt;= Array.size(xs) - offset) {</span>
+<span id="L8">                (true) =&gt; decode(Array.slice(xs, offset, offset + count)?),</span>
+<span id="L9">                (false) =&gt; None,</span>
+<span id="L10">            }</span>
+<span id="L11">        },</span>
+<span id="L12">    }</span>
+<span id="L13">    pub readLE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L14">        (xs, offset) =&gt; readInteger(Int.fromBytesLE, xs, offset, Int.wrapCast(0)),</span>
+<span id="L15">    }</span>
+<span id="L16">    pub readBE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L17">        (xs, offset) =&gt; readInteger(Int.fromBytesBE, xs, offset, Int.wrapCast(0)),</span>
+<span id="L18">    }</span>
+<span id="L19"></span>
+<span id="L20">    // These functions append the exact bytes returned by Int.toBytesLE/BE.</span>
+<span id="L21">    pub appendLE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a) {</span>
+<span id="L22">        (out, value) =&gt; Array.concat(out, Int.toBytesLE(value)),</span>
+<span id="L23">    }</span>
+<span id="L24">    pub appendBE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a) {</span>
+<span id="L25">        (out, value) =&gt; Array.concat(out, Int.toBytesBE(value)),</span>
+<span id="L26">    }</span>
+<span id="L27"></span>
+<span id="L28">    // RFC 4648. The URL-safe alphabet uses unpadded output and input.</span>
+<span id="L29">    parameters :: Alphabet -&gt; (usize, usize, Array(u8)) {</span>
+<span id="L30">        (Base16) =&gt; (4, 1, Text.bytes(&quot;0123456789ABCDEF&quot;)),</span>
+<span id="L31">        (Base32) =&gt; (5, 8, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&quot;)),</span>
+<span id="L32">        (Base64) =&gt; (6, 4, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/&quot;)),</span>
+<span id="L33">        (Base64Url) =&gt; (6, 1, Text.bytes(&quot;ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_&quot;)),</span>
+<span id="L34">    }</span>
+<span id="L35">    byte :: u32 -&gt; u8 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L36">    widen :: u8 -&gt; u32 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L37">    index :: u32 -&gt; usize { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L38">    symbol :: Array(u8) -&gt; u32 -&gt; u8 {</span>
+<span id="L39">        (alphabet, n) =&gt; Array.get(alphabet, index(n) % Array.size(alphabet)) orelse 0,</span>
+<span id="L40">    }</span>
+<span id="L41"></span>
+<span id="L42">    @tailrec</span>
+<span id="L43">    pad :: usize -&gt; Array(u8) -&gt; Text {</span>
+<span id="L44">        (group, out) if (Array.size(out) % group != 0) =&gt; pad(group, Array.append(out, 61)),</span>
+<span id="L45">        (_, out) =&gt; Text.fromBytes(out) orelse &quot;&quot;,</span>
+<span id="L46">    }</span>
+<span id="L47"></span>
+<span id="L48">    // Only the low 'bits' bits are pending. Older bits disappear when the</span>
+<span id="L49">    // next group is masked or the wrapping shift discards them.</span>
+<span id="L50">    @tailrec</span>
+<span id="L51">    pack :: (usize, usize, Array(u8)) -&gt; Array(u8) -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Text {</span>
+<span id="L52">        ((width, group, chars), xs, i, acc, bits, out) if (bits &gt;= width) =&gt; {</span>
+<span id="L53">            digit := symbol(chars, Int.shiftRight(acc, bits - width));</span>
+<span id="L54">            pack((width, group, chars), xs, i, acc, bits - width, Array.append(out, digit))</span>
+<span id="L55">        },</span>
+<span id="L56">        (config, xs, i, acc, bits, out) =&gt; {</span>
+<span id="L57">            (width, group, chars) := config;</span>
+<span id="L58">            match {</span>
+<span id="L59">                (Some(c)) =&gt; pack(config, xs, i + 1, Int.shiftLeft(acc, 8) + widen(c), bits + 8, out),</span>
+<span id="L60">                (None) if (bits == 0) =&gt; pad(group, out),</span>
+<span id="L61">                (None) =&gt; pad(group, Array.append(out, symbol(chars, Int.shiftLeft(acc, width - bits)))),</span>
+<span id="L62">            }(Array.get(xs, i))</span>
+<span id="L63">        },</span>
+<span id="L64">    }</span>
+<span id="L65"></span>
+<span id="L66">    pub encode :: Alphabet -&gt; Array(u8) -&gt; Text {</span>
+<span id="L67">        (alphabet, xs) =&gt; pack(parameters(alphabet), xs, 0, 0, 0, []),</span>
+<span id="L68">    }</span>
+<span id="L69"></span>
+<span id="L70">    hex :: u8 -&gt; usize -&gt; Result(Error, u32) {</span>
+<span id="L71">        (c, _) if (c &gt;= 48 &amp;&amp; c &lt;= 57) =&gt; Ok(widen(c - 48)),</span>
+<span id="L72">        (c, _) if (c &gt;= 65 &amp;&amp; c &lt;= 70) =&gt; Ok(widen(c - 55)),</span>
+<span id="L73">        (c, _) if (c &gt;= 97 &amp;&amp; c &lt;= 102) =&gt; Ok(widen(c - 87)),</span>
+<span id="L74">        (_, i) =&gt; Err(At(i, InvalidCharacter)),</span>
+<span id="L75">    }</span>
+<span id="L76">    digit :: Alphabet -&gt; u8 -&gt; usize -&gt; Result(Error, u32) {</span>
+<span id="L77">        (Base16, c, i) =&gt; hex(c, i),</span>
+<span id="L78">        (_, c, _) if (c &gt;= 65 &amp;&amp; c &lt;= 90) =&gt; Ok(widen(c - 65)),</span>
+<span id="L79">        (Base32, c, _) if (c &gt;= 50 &amp;&amp; c &lt;= 55) =&gt; Ok(widen(c - 24)),</span>
+<span id="L80">        (Base32, _, i) =&gt; Err(At(i, InvalidCharacter)),</span>
+<span id="L81">        (_, c, _) if (c &gt;= 97 &amp;&amp; c &lt;= 122) =&gt; Ok(widen(c - 71)),</span>
+<span id="L82">        (_, c, _) if (c &gt;= 48 &amp;&amp; c &lt;= 57) =&gt; Ok(widen(c + 4)),</span>
+<span id="L83">        (Base64, 43, _) =&gt; Ok(62),</span>
+<span id="L84">        (Base64, 47, _) =&gt; Ok(63),</span>
+<span id="L85">        (Base64Url, 45, _) =&gt; Ok(62),</span>
+<span id="L86">        (Base64Url, 95, _) =&gt; Ok(63),</span>
+<span id="L87">        (_, _, i) =&gt; Err(At(i, InvalidCharacter)),</span>
+<span id="L88">    }</span>
+<span id="L89"></span>
+<span id="L90">    @tailrec</span>
+<span id="L91">    padding :: Array(u8) -&gt; usize -&gt; usize -&gt; Result(Error, ()) {</span>
+<span id="L92">        (xs, i, end) if (i == end &amp;&amp; i == Array.size(xs)) =&gt; Ok(()),</span>
+<span id="L93">        (_, i, end) if (i == end) =&gt; Err(At(i, InvalidPadding)),</span>
+<span id="L94">        (xs, i, end) if (Array.get(xs, i) == Some(61)) =&gt; padding(xs, i + 1, end),</span>
+<span id="L95">        (_, i, _) =&gt; Err(At(i, InvalidPadding)),</span>
+<span id="L96">    }</span>
+<span id="L97"></span>
+<span id="L98">    finish :: Array(u8) -&gt; usize -&gt; usize -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
+<span id="L99">        (_, i, width, _, _, bits, _) if (bits &gt;= width) =&gt; Err(At(i, InvalidLength)),</span>
+<span id="L100">        (_, i, _, _, acc, bits, _) if (Int.bitAnd(acc, Int.shiftLeft(1, bits) - 1) != 0) =&gt; Err(At(i - 1, NonZeroPadBits)),</span>
+<span id="L101">        (xs, i, _, group, _, _, out) =&gt; {</span>
+<span id="L102">            missing := (group - i % group) % group;</span>
+<span id="L103">            _ := padding(xs, i, i + missing)?;</span>
+<span id="L104">            Ok(out)</span>
+<span id="L105">        },</span>
+<span id="L106">    }</span>
+<span id="L107"></span>
+<span id="L108">    @tailrec</span>
+<span id="L109">    unpack :: (Alphabet, usize, usize) -&gt; Array(u8) -&gt; usize -&gt; u32 -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
+<span id="L110">        (config, xs, i, acc, bits, out) if (bits &gt;= 8) =&gt;</span>
+<span id="L111">            unpack(config, xs, i, acc, bits - 8, Array.append(out, byte(Int.shiftRight(acc, bits - 8)))),</span>
+<span id="L112">        (config, xs, i, acc, bits, out) =&gt; {</span>
+<span id="L113">            (alphabet, width, group) := config;</span>
+<span id="L114">            match {</span>
+<span id="L115">                (None) =&gt; finish(xs, i, width, group, acc, bits, out),</span>
+<span id="L116">                (Some(61)) =&gt; finish(xs, i, width, group, acc, bits, out),</span>
+<span id="L117">                (Some(c)) =&gt; match {</span>
+<span id="L118">                    (Err(e)) =&gt; Err(e),</span>
+<span id="L119">                    (Ok(n)) =&gt; unpack(config, xs, i + 1, Int.shiftLeft(acc, width) + n, bits + width, out),</span>
+<span id="L120">                }(digit(alphabet, c, i)),</span>
+<span id="L121">            }(Array.get(xs, i))</span>
+<span id="L122">        },</span>
+<span id="L123">    }</span>
+<span id="L124"></span>
+<span id="L125">    pub decode :: Alphabet -&gt; Text -&gt; Result(Error, Array(u8)) {</span>
+<span id="L126">        (alphabet, text) =&gt; {</span>
+<span id="L127">            (width, group, _) := parameters(alphabet);</span>
+<span id="L128">            unpack((alphabet, width, group), Text.bytes(text), 0, 0, 0, [])</span>
+<span id="L129">        },</span>
+<span id="L130">    }</span>
+<span id="L131"></span>
+<span id="L132">    // Encode a single URI component. '+' is a literal byte, never a space.</span>
+<span id="L133">    unreserved :: u8 -&gt; bool {</span>
+<span id="L134">        (c) =&gt; (c &gt;= 65 &amp;&amp; c &lt;= 90) || (c &gt;= 97 &amp;&amp; c &lt;= 122) || (c &gt;= 48 &amp;&amp; c &lt;= 57) ||</span>
+<span id="L135">               c == 45 || c == 46 || c == 95 || c == 126,</span>
+<span id="L136">    }</span>
+<span id="L137">    nibble :: u8 -&gt; u8 { (x) if (x &lt; 10) =&gt; x + 48, (x) =&gt; x + 55 }</span>
+<span id="L138">    percent :: Array(u8) -&gt; u8 -&gt; Array(u8) {</span>
+<span id="L139">        (out, c) if (unreserved(c)) =&gt; Array.append(out, c),</span>
+<span id="L140">        (out, c) =&gt; Array.append(Array.append(Array.append(out, 37), nibble(c / 16)), nibble(c % 16)),</span>
+<span id="L141">    }</span>
+<span id="L142">    pub percentEncode :: Array(u8) -&gt; Text {</span>
+<span id="L143">        (xs) =&gt; Text.fromBytes(Array.foldLeft(percent, [], xs)) orelse &quot;&quot;,</span>
+<span id="L144">    }</span>
+<span id="L145">    escaped :: Array(u8) -&gt; usize -&gt; Result(Error, u8) {</span>
+<span id="L146">        (xs, i) if (i + 2 &gt;= Array.size(xs)) =&gt; Err(At(i, InvalidLength)),</span>
+<span id="L147">        (xs, i) =&gt; {</span>
+<span id="L148">            a := hex(Array.get(xs, i + 1) orelse 0, i + 1)?;</span>
+<span id="L149">            b := hex(Array.get(xs, i + 2) orelse 0, i + 2)?;</span>
+<span id="L150">            Ok(byte(a * 16 + b))</span>
+<span id="L151">        },</span>
+<span id="L152">    }</span>
+<span id="L153">    @tailrec</span>
+<span id="L154">    unescape :: Array(u8) -&gt; usize -&gt; Array(u8) -&gt; Result(Error, Array(u8)) {</span>
+<span id="L155">        (xs, i, out) =&gt; match {</span>
+<span id="L156">            (None) =&gt; Ok(out),</span>
+<span id="L157">            (Some(37)) =&gt; match {</span>
+<span id="L158">                (Ok(c)) =&gt; unescape(xs, i + 3, Array.append(out, c)),</span>
+<span id="L159">                (Err(e)) =&gt; Err(e),</span>
+<span id="L160">            }(escaped(xs, i)),</span>
+<span id="L161">            (Some(c)) =&gt; unescape(xs, i + 1, Array.append(out, c)),</span>
+<span id="L162">        }(Array.get(xs, i)),</span>
+<span id="L163">    }</span>
+<span id="L164">    pub percentDecode :: Text -&gt; Result(Error, Array(u8)) {</span>
+<span id="L165">        (text) =&gt; unescape(Text.bytes(text), 0, []),</span>
+<span id="L166">    }</span>
+<span id="L167"></span>
+<span id="L168">    units :: bool -&gt; Array(u8) -&gt; u16 -&gt; Array(u8) {</span>
+<span id="L169">        (true, out, c) =&gt; Array.append(Array.append(out, Int.wrapCast(c / 256)), Int.wrapCast(c)),</span>
+<span id="L170">        (false, out, c) =&gt; Array.append(Array.append(out, Int.wrapCast(c)), Int.wrapCast(c / 256)),</span>
+<span id="L171">    }</span>
+<span id="L172">    pub utf16BE :: Text -&gt; Array(u8) { (s) =&gt; Array.foldLeft(units(true), [], Unicode.toUtf16(s)) }</span>
+<span id="L173">    pub utf16LE :: Text -&gt; Array(u8) { (s) =&gt; Array.foldLeft(units(false), [], Unicode.toUtf16(s)) }</span>
+<span id="L174">    unit :: bool -&gt; u8 -&gt; u8 -&gt; u16 {</span>
+<span id="L175">        (true, hi, lo) =&gt; Int.wrapCast(widen(hi) * 256 + widen(lo)),</span>
+<span id="L176">        (false, lo, hi) =&gt; Int.wrapCast(widen(hi) * 256 + widen(lo)),</span>
+<span id="L177">    }</span>
+<span id="L178">    @tailrec</span>
+<span id="L179">    readUnits :: bool -&gt; Array(u8) -&gt; usize -&gt; Array(u16) -&gt; Result(Error, Text) {</span>
+<span id="L180">        (_, xs, i, out) if (i == Array.size(xs)) =&gt; match {</span>
+<span id="L181">            (Ok(text)) =&gt; Ok(text),</span>
+<span id="L182">            (Err(Unicode.UnpairedSurrogate(j))) =&gt; Err(At(j * 2, InvalidSurrogate)),</span>
+<span id="L183">            (Err(_)) =&gt; Err(At(i, InvalidSurrogate)),</span>
+<span id="L184">        }(Unicode.fromUtf16(out)),</span>
+<span id="L185">        (_, xs, i, _) if (i + 1 == Array.size(xs)) =&gt; Err(At(i, InvalidLength)),</span>
+<span id="L186">        (big, xs, i, out) =&gt; {</span>
+<span id="L187">            c := unit(big, Array.get(xs, i) orelse 0, Array.get(xs, i + 1) orelse 0);</span>
+<span id="L188">            readUnits(big, xs, i + 2, Array.append(out, c))</span>
+<span id="L189">        },</span>
+<span id="L190">    }</span>
+<span id="L191">    pub fromUtf16BE :: Array(u8) -&gt; Result(Error, Text) { (xs) =&gt; readUnits(true, xs, 0, []) }</span>
+<span id="L192">    pub fromUtf16LE :: Array(u8) -&gt; Result(Error, Text) { (xs) =&gt; readUnits(false, xs, 0, []) }</span>
+<span id="L193">}</span>
+<span id="L194"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

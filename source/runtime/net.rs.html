@@ -1,0 +1,584 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/net.rs · Eidos</title><meta name="description" content="Eidos · runtime/net.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/source/runtime/net.rs.html">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/net.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Socket ABI shared by the evaluator, generated Rust and the no_std runtime.</span>
+<span id="L2">// Addresses are numeric IPv4/IPv6. All waits use a single monotonic budget.</span>
+<span id="L3">use core::fmt::{self, Write};</span>
+<span id="L4">use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};</span>
+<span id="L5">type Result&lt;T&gt; = core::result::Result&lt;T, i32&gt;;</span>
+<span id="L6">const ADDRESS: i32 = 1;</span>
+<span id="L7">const OPEN: i32 = 2;</span>
+<span id="L8">const BIND: i32 = 3;</span>
+<span id="L9">const LISTEN: i32 = 4;</span>
+<span id="L10">const CONNECT: i32 = 5;</span>
+<span id="L11">const ACCEPT: i32 = 6;</span>
+<span id="L12">const TIMEOUT: i32 = 7;</span>
+<span id="L13">const CLOCK: i32 = 8;</span>
+<span id="L14">const READ: i32 = 9;</span>
+<span id="L15">const WRITE: i32 = 10;</span>
+<span id="L16">const EOF: i32 = 11;</span>
+<span id="L17">const LIMIT: i32 = 12;</span>
+<span id="L18">const LOCAL: i32 = 13;</span>
+<span id="L19">const CLOSE: i32 = 14;</span>
+<span id="L20">const WAIT: i32 = 15;</span>
+<span id="L21"></span>
+<span id="L22">#[cfg(windows)]</span>
+<span id="L23">mod os {</span>
+<span id="L24">    pub type Socket = usize;</span>
+<span id="L25">    pub type Count = i32;</span>
+<span id="L26">    pub type Length = i32;</span>
+<span id="L27">    pub const V6: u16 = 23;</span>
+<span id="L28">    pub const BAD: Socket = usize::MAX;</span>
+<span id="L29">    pub const SEND: i32 = 0;</span>
+<span id="L30">    pub const LEVEL: i32 = 0xffff;</span>
+<span id="L31">    pub const ERROR: i32 = 0x1007;</span>
+<span id="L32">    pub const INPUT: i16 = 0x100;</span>
+<span id="L33">    pub const OUTPUT: i16 = 0x10;</span>
+<span id="L34"></span>
+<span id="L35">    #[link(name = &quot;ws2_32&quot;)]</span>
+<span id="L36">    unsafe extern &quot;system&quot; {</span>
+<span id="L37">        fn WSAStartup(version: u16, data: *mut u8) -&gt; i32;</span>
+<span id="L38">        fn WSACleanup() -&gt; i32;</span>
+<span id="L39">        fn WSAGetLastError() -&gt; i32;</span>
+<span id="L40">        fn WSASocketW(</span>
+<span id="L41">            family: i32,</span>
+<span id="L42">            kind: i32,</span>
+<span id="L43">            protocol: i32,</span>
+<span id="L44">            info: *const u8,</span>
+<span id="L45">            group: u32,</span>
+<span id="L46">            flags: u32,</span>
+<span id="L47">        ) -&gt; Socket;</span>
+<span id="L48">        fn ioctlsocket(fd: Socket, command: i32, value: *mut u32) -&gt; i32;</span>
+<span id="L49">        fn closesocket(fd: Socket) -&gt; i32;</span>
+<span id="L50">        fn WSAPoll(fds: *mut super::Poll, n: u32, ms: i32) -&gt; i32;</span>
+<span id="L51">    }</span>
+<span id="L52">    unsafe extern &quot;system&quot; {</span>
+<span id="L53">        fn SetHandleInformation(handle: usize, mask: u32, flags: u32) -&gt; i32;</span>
+<span id="L54">    }</span>
+<span id="L55">    pub fn begin() -&gt; bool {</span>
+<span id="L56">        let mut data = [0u64; 64];</span>
+<span id="L57">        unsafe { WSAStartup(0x202, data.as_mut_ptr().cast()) == 0 }</span>
+<span id="L58">    }</span>
+<span id="L59">    pub fn end() {</span>
+<span id="L60">        unsafe { WSACleanup() };</span>
+<span id="L61">    }</span>
+<span id="L62">    pub fn open(family: u16, kind: i32) -&gt; Socket {</span>
+<span id="L63">        unsafe { WSASocketW(family as i32, kind, 0, core::ptr::null(), 0, 0x81) }</span>
+<span id="L64">    }</span>
+<span id="L65">    pub fn prepare(s: Socket) -&gt; bool {</span>
+<span id="L66">        let mut on = 1;</span>
+<span id="L67">        unsafe {</span>
+<span id="L68">            SetHandleInformation(s, 1, 0) != 0 &amp;&amp; ioctlsocket(s, 0x8004667eu32 as i32, &amp;mut on) == 0</span>
+<span id="L69">        }</span>
+<span id="L70">    }</span>
+<span id="L71">    pub fn close(s: Socket) -&gt; bool {</span>
+<span id="L72">        unsafe { closesocket(s) == 0 }</span>
+<span id="L73">    }</span>
+<span id="L74">    pub fn poll(p: &amp;mut super::Poll, ms: i32) -&gt; i32 {</span>
+<span id="L75">        unsafe { WSAPoll(p, 1, ms) }</span>
+<span id="L76">    }</span>
+<span id="L77">    pub fn pending(_: i32) -&gt; bool {</span>
+<span id="L78">        matches!(unsafe { WSAGetLastError() }, 10035..=10037)</span>
+<span id="L79">    }</span>
+<span id="L80">    pub fn interrupted(_: i32) -&gt; bool {</span>
+<span id="L81">        unsafe { WSAGetLastError() == 10004 }</span>
+<span id="L82">    }</span>
+<span id="L83">}</span>
+<span id="L84"></span>
+<span id="L85">#[cfg(all(unix, not(eidos_standalone)))]</span>
+<span id="L86">mod os {</span>
+<span id="L87">    pub type Socket = i32;</span>
+<span id="L88">    pub type Count = isize;</span>
+<span id="L89">    pub type Length = usize;</span>
+<span id="L90">    pub const BAD: Socket = -1;</span>
+<span id="L91">    pub const INPUT: i16 = 1;</span>
+<span id="L92">    pub const OUTPUT: i16 = 4;</span>
+<span id="L93">    #[cfg(target_vendor = &quot;apple&quot;)]</span>
+<span id="L94">    pub const V6: u16 = 30;</span>
+<span id="L95">    #[cfg(target_os = &quot;freebsd&quot;)]</span>
+<span id="L96">    pub const V6: u16 = 28;</span>
+<span id="L97">    #[cfg(not(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;)))]</span>
+<span id="L98">    pub const V6: u16 = 10;</span>
+<span id="L99">    const BSD: bool = cfg!(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;));</span>
+<span id="L100">    pub const LEVEL: i32 = if BSD { 0xffff } else { 1 };</span>
+<span id="L101">    pub const ERROR: i32 = if BSD { 0x1007 } else { 4 };</span>
+<span id="L102">    pub const SEND: i32 = if cfg!(target_vendor = &quot;apple&quot;) {</span>
+<span id="L103">        0x80000</span>
+<span id="L104">    } else if BSD {</span>
+<span id="L105">        0x20000</span>
+<span id="L106">    } else {</span>
+<span id="L107">        0x4000</span>
+<span id="L108">    };</span>
+<span id="L109">    const NONBLOCK: i32 = if BSD { 4 } else { 0x800 };</span>
+<span id="L110">    #[cfg(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;))]</span>
+<span id="L111">    type Nfds = u32;</span>
+<span id="L112">    #[cfg(not(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;)))]</span>
+<span id="L113">    type Nfds = usize;</span>
+<span id="L114">    unsafe extern &quot;C&quot; {</span>
+<span id="L115">        fn socket(domain: i32, kind: i32, protocol: i32) -&gt; Socket;</span>
+<span id="L116">        fn fcntl(s: Socket, cmd: i32, ...) -&gt; i32;</span>
+<span id="L117">        #[link_name = &quot;poll&quot;]</span>
+<span id="L118">        fn raw_poll(p: *mut super::Poll, n: Nfds, ms: i32) -&gt; i32;</span>
+<span id="L119">        #[link_name = &quot;close&quot;]</span>
+<span id="L120">        fn raw_close(fd: Socket) -&gt; i32;</span>
+<span id="L121">        #[cfg_attr(</span>
+<span id="L122">            any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;),</span>
+<span id="L123">            link_name = &quot;__error&quot;</span>
+<span id="L124">        )]</span>
+<span id="L125">        #[cfg_attr(target_os = &quot;android&quot;, link_name = &quot;__errno&quot;)]</span>
+<span id="L126">        #[cfg_attr(</span>
+<span id="L127">            not(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;, target_os = &quot;android&quot;)),</span>
+<span id="L128">            link_name = &quot;__errno_location&quot;</span>
+<span id="L129">        )]</span>
+<span id="L130">        fn errno() -&gt; *mut i32;</span>
+<span id="L131">    }</span>
+<span id="L132">    pub fn begin() -&gt; bool {</span>
+<span id="L133">        true</span>
+<span id="L134">    }</span>
+<span id="L135">    pub fn end() {}</span>
+<span id="L136">    pub fn open(family: u16, kind: i32) -&gt; Socket {</span>
+<span id="L137">        let flags = if BSD { 0 } else { 0x80000 | NONBLOCK };</span>
+<span id="L138">        unsafe { socket(family as i32, kind | flags, 0) }</span>
+<span id="L139">    }</span>
+<span id="L140">    pub fn prepare(s: Socket) -&gt; bool {</span>
+<span id="L141">        unsafe { fcntl(s, 2, 1) == 0 &amp;&amp; fcntl(s, 4, NONBLOCK) == 0 }</span>
+<span id="L142">    }</span>
+<span id="L143">    pub fn close(s: Socket) -&gt; bool {</span>
+<span id="L144">        unsafe { raw_close(s) == 0 }</span>
+<span id="L145">    }</span>
+<span id="L146">    pub fn poll(p: &amp;mut super::Poll, ms: i32) -&gt; i32 {</span>
+<span id="L147">        unsafe { raw_poll(p, 1, ms) }</span>
+<span id="L148">    }</span>
+<span id="L149">    pub fn pending(_: i32) -&gt; bool {</span>
+<span id="L150">        let n = unsafe { *errno() };</span>
+<span id="L151">        if BSD {</span>
+<span id="L152">            matches!(n, 35..=37)</span>
+<span id="L153">        } else {</span>
+<span id="L154">            matches!(n, 11 | 114 | 115)</span>
+<span id="L155">        }</span>
+<span id="L156">    }</span>
+<span id="L157">    pub fn interrupted(_: i32) -&gt; bool {</span>
+<span id="L158">        unsafe { *errno() == 4 }</span>
+<span id="L159">    }</span>
+<span id="L160">}</span>
+<span id="L161">#[cfg(not(all(eidos_standalone, target_os = &quot;linux&quot;)))]</span>
+<span id="L162">use os::Count;</span>
+<span id="L163">use os::{Length, Socket};</span>
+<span id="L164"></span>
+<span id="L165">#[repr(C)]</span>
+<span id="L166">struct Poll {</span>
+<span id="L167">    fd: Socket,</span>
+<span id="L168">    events: i16,</span>
+<span id="L169">    returned: i16,</span>
+<span id="L170">}</span>
+<span id="L171"></span>
+<span id="L172">#[repr(C, align(8))]</span>
+<span id="L173">struct Address([u8; 128]);</span>
+<span id="L174"></span>
+<span id="L175">impl Address {</span>
+<span id="L176">    fn new(text: &amp;str, port: u16) -&gt; Result&lt;Self&gt; {</span>
+<span id="L177">        let mut a = Self([0; 128]);</span>
+<span id="L178">        let family = match text.parse::&lt;IpAddr&gt;().map_err(|_| ADDRESS)? {</span>
+<span id="L179">            IpAddr::V4(ip) =&gt; {</span>
+<span id="L180">                a.0[4..8].copy_from_slice(&amp;ip.octets());</span>
+<span id="L181">                2</span>
+<span id="L182">            }</span>
+<span id="L183">            IpAddr::V6(ip) =&gt; {</span>
+<span id="L184">                a.0[8..24].copy_from_slice(&amp;ip.octets());</span>
+<span id="L185">                os::V6</span>
+<span id="L186">            }</span>
+<span id="L187">        };</span>
+<span id="L188">        if cfg!(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;)) {</span>
+<span id="L189">            a.0[0] = if family == 2 { 16 } else { 28 };</span>
+<span id="L190">            a.0[1] = family as u8;</span>
+<span id="L191">        } else {</span>
+<span id="L192">            a.0[..2].copy_from_slice(&amp;family.to_ne_bytes());</span>
+<span id="L193">        }</span>
+<span id="L194">        a.0[2..4].copy_from_slice(&amp;port.to_be_bytes());</span>
+<span id="L195">        Ok(a)</span>
+<span id="L196">    }</span>
+<span id="L197">    fn family(&amp;self) -&gt; u16 {</span>
+<span id="L198">        if cfg!(any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;)) {</span>
+<span id="L199">            self.0[1] as u16</span>
+<span id="L200">        } else {</span>
+<span id="L201">            u16::from_ne_bytes([self.0[0], self.0[1]])</span>
+<span id="L202">        }</span>
+<span id="L203">    }</span>
+<span id="L204">    fn len(&amp;self) -&gt; u32 {</span>
+<span id="L205">        if self.family() == 2 { 16 } else { 28 }</span>
+<span id="L206">    }</span>
+<span id="L207">    fn port(&amp;self) -&gt; u16 {</span>
+<span id="L208">        u16::from_be_bytes([self.0[2], self.0[3]])</span>
+<span id="L209">    }</span>
+<span id="L210">    fn ip(&amp;self) -&gt; Result&lt;IpAddr&gt; {</span>
+<span id="L211">        match self.family() {</span>
+<span id="L212">            2 =&gt; Ok(IpAddr::V4(Ipv4Addr::from(</span>
+<span id="L213">                &lt;[u8; 4]&gt;::try_from(&amp;self.0[4..8]).unwrap(),</span>
+<span id="L214">            ))),</span>
+<span id="L215">            os::V6 =&gt; Ok(IpAddr::V6(Ipv6Addr::from(</span>
+<span id="L216">                &lt;[u8; 16]&gt;::try_from(&amp;self.0[8..24]).unwrap(),</span>
+<span id="L217">            ))),</span>
+<span id="L218">            _ =&gt; Err(ADDRESS),</span>
+<span id="L219">        }</span>
+<span id="L220">    }</span>
+<span id="L221">}</span>
+<span id="L222"></span>
+<span id="L223">#[cfg(all(eidos_standalone, target_os = &quot;linux&quot;))]</span>
+<span id="L224">#[path = &quot;standalone/net.rs&quot;]</span>
+<span id="L225">mod os;</span>
+<span id="L226">#[cfg(all(eidos_standalone, target_os = &quot;linux&quot;))]</span>
+<span id="L227">use os::{accept4, bind, connect, getsockname, getsockopt, listen, recv, recvfrom, send, sendto};</span>
+<span id="L228">#[cfg(not(all(eidos_standalone, target_os = &quot;linux&quot;)))]</span>
+<span id="L229">unsafe extern &quot;system&quot; {</span>
+<span id="L230">    fn bind(s: Socket, addr: *const Address, len: u32) -&gt; i32;</span>
+<span id="L231">    fn listen(s: Socket, backlog: i32) -&gt; i32;</span>
+<span id="L232">    fn connect(s: Socket, addr: *const Address, len: u32) -&gt; i32;</span>
+<span id="L233">    #[cfg(any(target_os = &quot;linux&quot;, target_os = &quot;android&quot;))]</span>
+<span id="L234">    fn accept4(s: Socket, addr: *mut Address, len: *mut u32, flags: i32) -&gt; Socket;</span>
+<span id="L235">    #[cfg(not(any(target_os = &quot;linux&quot;, target_os = &quot;android&quot;)))]</span>
+<span id="L236">    fn accept(s: Socket, addr: *mut Address, len: *mut u32) -&gt; Socket;</span>
+<span id="L237">    fn getsockname(s: Socket, addr: *mut Address, len: *mut u32) -&gt; i32;</span>
+<span id="L238">    fn getsockopt(s: Socket, level: i32, option: i32, value: *mut i32, len: *mut u32) -&gt; i32;</span>
+<span id="L239">    fn send(s: Socket, buf: *const u8, n: Length, flags: i32) -&gt; Count;</span>
+<span id="L240">    fn sendto(</span>
+<span id="L241">        s: Socket,</span>
+<span id="L242">        buf: *const u8,</span>
+<span id="L243">        n: Length,</span>
+<span id="L244">        flags: i32,</span>
+<span id="L245">        addr: *const Address,</span>
+<span id="L246">        len: u32,</span>
+<span id="L247">    ) -&gt; Count;</span>
+<span id="L248">    fn recv(s: Socket, buf: *mut u8, n: Length, flags: i32) -&gt; Count;</span>
+<span id="L249">    fn recvfrom(</span>
+<span id="L250">        s: Socket,</span>
+<span id="L251">        buf: *mut u8,</span>
+<span id="L252">        n: Length,</span>
+<span id="L253">        flags: i32,</span>
+<span id="L254">        addr: *mut Address,</span>
+<span id="L255">        len: *mut u32,</span>
+<span id="L256">    ) -&gt; Count;</span>
+<span id="L257">}</span>
+<span id="L258"></span>
+<span id="L259">struct Budget {</span>
+<span id="L260">    start: u64,</span>
+<span id="L261">    ms: u32,</span>
+<span id="L262">}</span>
+<span id="L263">impl Budget {</span>
+<span id="L264">    fn new(ms: u32) -&gt; Result&lt;Self&gt; {</span>
+<span id="L265">        Ok(Self {</span>
+<span id="L266">            start: super::clock::read(true).ok_or(CLOCK)?,</span>
+<span id="L267">            ms,</span>
+<span id="L268">        })</span>
+<span id="L269">    }</span>
+<span id="L270">    fn remaining(&amp;self) -&gt; Result&lt;u32&gt; {</span>
+<span id="L271">        let elapsed = super::clock::read(true)</span>
+<span id="L272">            .ok_or(CLOCK)?</span>
+<span id="L273">            .saturating_sub(self.start)</span>
+<span id="L274">            / 1_000_000;</span>
+<span id="L275">        Ok(u64::from(self.ms).saturating_sub(elapsed) as u32)</span>
+<span id="L276">    }</span>
+<span id="L277">    fn wait(&amp;self, fd: Socket, writing: bool) -&gt; Result&lt;()&gt; {</span>
+<span id="L278">        let mut poll = Poll {</span>
+<span id="L279">            fd,</span>
+<span id="L280">            events: if writing { os::OUTPUT } else { os::INPUT },</span>
+<span id="L281">            returned: 0,</span>
+<span id="L282">        };</span>
+<span id="L283">        loop {</span>
+<span id="L284">            let ms = self.remaining()?.min(i32::MAX as u32);</span>
+<span id="L285">            match os::poll(&amp;mut poll, ms as i32) {</span>
+<span id="L286">                n if n &lt; 0 &amp;&amp; !os::interrupted(n) =&gt; return Err(WAIT),</span>
+<span id="L287">                n if n &lt;= 0 &amp;&amp; self.remaining()? == 0 =&gt; return Err(TIMEOUT),</span>
+<span id="L288">                n if n &lt;= 0 =&gt; continue,</span>
+<span id="L289">                _ =&gt; return Ok(()),</span>
+<span id="L290">            }</span>
+<span id="L291">        }</span>
+<span id="L292">    }</span>
+<span id="L293">}</span>
+<span id="L294"></span>
+<span id="L295">// Each successful open transfers one socket and, on Windows, one startup</span>
+<span id="L296">// reference. All earlier return paths unwind both using this guard.</span>
+<span id="L297">struct Guard(Socket);</span>
+<span id="L298">impl Drop for Guard {</span>
+<span id="L299">    fn drop(&amp;mut self) {</span>
+<span id="L300">        if self.0 != os::BAD {</span>
+<span id="L301">            os::close(self.0);</span>
+<span id="L302">        }</span>
+<span id="L303">        os::end();</span>
+<span id="L304">    }</span>
+<span id="L305">}</span>
+<span id="L306">fn open(mode: i32, parent: Socket, host: &amp;str, port: u16, ms: u32) -&gt; Result&lt;usize&gt; {</span>
+<span id="L307">    if !os::begin() {</span>
+<span id="L308">        return Err(OPEN);</span>
+<span id="L309">    }</span>
+<span id="L310">    let mut guard = Guard(os::BAD);</span>
+<span id="L311">    if mode == 3 {</span>
+<span id="L312">        let budget = Budget::new(ms)?;</span>
+<span id="L313">        loop {</span>
+<span id="L314">            budget.wait(parent, false)?;</span>
+<span id="L315">            #[cfg(any(target_os = &quot;linux&quot;, target_os = &quot;android&quot;))]</span>
+<span id="L316">            let s = unsafe {</span>
+<span id="L317">                accept4(</span>
+<span id="L318">                    parent,</span>
+<span id="L319">                    core::ptr::null_mut(),</span>
+<span id="L320">                    core::ptr::null_mut(),</span>
+<span id="L321">                    0x80800,</span>
+<span id="L322">                )</span>
+<span id="L323">            };</span>
+<span id="L324">            #[cfg(not(any(target_os = &quot;linux&quot;, target_os = &quot;android&quot;)))]</span>
+<span id="L325">            let s = unsafe { accept(parent, core::ptr::null_mut(), core::ptr::null_mut()) };</span>
+<span id="L326">            #[cfg(all(eidos_standalone, target_os = &quot;linux&quot;))]</span>
+<span id="L327">            let accepted = s &gt;= 0;</span>
+<span id="L328">            #[cfg(not(all(eidos_standalone, target_os = &quot;linux&quot;)))]</span>
+<span id="L329">            let accepted = s != os::BAD;</span>
+<span id="L330">            if accepted {</span>
+<span id="L331">                guard.0 = s;</span>
+<span id="L332">                break;</span>
+<span id="L333">            }</span>
+<span id="L334">            if !os::pending(s as i32) &amp;&amp; !os::interrupted(s as i32) {</span>
+<span id="L335">                return Err(ACCEPT);</span>
+<span id="L336">            }</span>
+<span id="L337">            if budget.remaining()? == 0 {</span>
+<span id="L338">                return Err(TIMEOUT);</span>
+<span id="L339">            }</span>
+<span id="L340">        }</span>
+<span id="L341">        if !os::prepare(guard.0) {</span>
+<span id="L342">            return Err(OPEN);</span>
+<span id="L343">        }</span>
+<span id="L344">    } else {</span>
+<span id="L345">        let addr = Address::new(host, port)?;</span>
+<span id="L346">        let s = os::open(addr.family(), if mode == 2 { 2 } else { 1 });</span>
+<span id="L347">        guard.0 = s;</span>
+<span id="L348">        if s == os::BAD || !os::prepare(s) {</span>
+<span id="L349">            return Err(OPEN);</span>
+<span id="L350">        }</span>
+<span id="L351">        if mode == 0 {</span>
+<span id="L352">            let budget = Budget::new(ms)?;</span>
+<span id="L353">            let status = unsafe { connect(s, &amp;addr, addr.len()) };</span>
+<span id="L354">            if status != 0 {</span>
+<span id="L355">                if !os::pending(status) {</span>
+<span id="L356">                    return Err(CONNECT);</span>
+<span id="L357">                }</span>
+<span id="L358">                budget.wait(s, true)?;</span>
+<span id="L359">                let mut error = 0;</span>
+<span id="L360">                let mut n = 4;</span>
+<span id="L361">                if unsafe { getsockopt(s, os::LEVEL, os::ERROR, &amp;mut error, &amp;mut n) } != 0</span>
+<span id="L362">                    || error != 0</span>
+<span id="L363">                {</span>
+<span id="L364">                    return Err(CONNECT);</span>
+<span id="L365">                }</span>
+<span id="L366">            }</span>
+<span id="L367">        } else {</span>
+<span id="L368">            if unsafe { bind(s, &amp;addr, addr.len()) } != 0 {</span>
+<span id="L369">                return Err(BIND);</span>
+<span id="L370">            }</span>
+<span id="L371">            if mode == 1 &amp;&amp; unsafe { listen(s, 128) } != 0 {</span>
+<span id="L372">                return Err(LISTEN);</span>
+<span id="L373">            }</span>
+<span id="L374">        }</span>
+<span id="L375">    }</span>
+<span id="L376">    let fd = guard.0;</span>
+<span id="L377">    core::mem::forget(guard);</span>
+<span id="L378">    #[cfg(unix)]</span>
+<span id="L379">    let fd = fd as usize;</span>
+<span id="L380">    Ok(fd)</span>
+<span id="L381">}</span>
+<span id="L382"></span>
+<span id="L383">pub struct Request&lt;'a&gt; {</span>
+<span id="L384">    pub mode: i32,</span>
+<span id="L385">    pub handle: usize,</span>
+<span id="L386">    pub host: &amp;'a str,</span>
+<span id="L387">    pub port: u16,</span>
+<span id="L388">    pub ms: u32,</span>
+<span id="L389">    pub limit: usize,</span>
+<span id="L390">    pub data: &amp;'a [u8],</span>
+<span id="L391">}</span>
+<span id="L392"></span>
+<span id="L393">#[derive(Default)]</span>
+<span id="L394">pub struct Reply {</span>
+<span id="L395">    pub code: i32,</span>
+<span id="L396">    pub number: usize,</span>
+<span id="L397">    pub used: usize,</span>
+<span id="L398">    pub peer: Peer,</span>
+<span id="L399">}</span>
+<span id="L400"></span>
+<span id="L401">pub struct Peer([u8; 48], usize);</span>
+<span id="L402">impl Default for Peer {</span>
+<span id="L403">    fn default() -&gt; Self {</span>
+<span id="L404">        Self([0; 48], 0)</span>
+<span id="L405">    }</span>
+<span id="L406">}</span>
+<span id="L407">impl Peer {</span>
+<span id="L408">    pub fn text(&amp;self) -&gt; &amp;str {</span>
+<span id="L409">        core::str::from_utf8(&amp;self.0[..self.1]).unwrap()</span>
+<span id="L410">    }</span>
+<span id="L411">}</span>
+<span id="L412">impl fmt::Write for Peer {</span>
+<span id="L413">    fn write_str(&amp;mut self, s: &amp;str) -&gt; fmt::Result {</span>
+<span id="L414">        let end = self.1 + s.len();</span>
+<span id="L415">        self.0</span>
+<span id="L416">            .get_mut(self.1..end)</span>
+<span id="L417">            .ok_or(fmt::Error)?</span>
+<span id="L418">            .copy_from_slice(s.as_bytes());</span>
+<span id="L419">        self.1 = end;</span>
+<span id="L420">        Ok(())</span>
+<span id="L421">    }</span>
+<span id="L422">}</span>
+<span id="L423"></span>
+<span id="L424">pub fn capacity(mode: i32, limit: usize) -&gt; usize {</span>
+<span id="L425">    match mode {</span>
+<span id="L426">        6 =&gt; limit.min(65536),</span>
+<span id="L427">        8 =&gt; 65536,</span>
+<span id="L428">        _ =&gt; 0,</span>
+<span id="L429">    }</span>
+<span id="L430">}</span>
+<span id="L431">pub fn close(handle: usize) -&gt; bool {</span>
+<span id="L432">    let ok = os::close(handle as Socket);</span>
+<span id="L433">    os::end();</span>
+<span id="L434">    ok</span>
+<span id="L435">}</span>
+<span id="L436">impl Request&lt;'_&gt; {</span>
+<span id="L437">    pub fn run(self, out: &amp;mut [u8]) -&gt; Reply {</span>
+<span id="L438">        debug_assert_eq!(out.len(), capacity(self.mode, self.limit));</span>
+<span id="L439">        let mut reply = Reply::default();</span>
+<span id="L440">        if let Err(code) = self.execute(out, &amp;mut reply) {</span>
+<span id="L441">            reply.code = code;</span>
+<span id="L442">        }</span>
+<span id="L443">        reply</span>
+<span id="L444">    }</span>
+<span id="L445">    fn execute(&amp;self, out: &amp;mut [u8], reply: &amp;mut Reply) -&gt; Result&lt;()&gt; {</span>
+<span id="L446">        let fd = self.handle as Socket;</span>
+<span id="L447">        match self.mode {</span>
+<span id="L448">            0..=3 =&gt; reply.number = open(self.mode, fd, self.host, self.port, self.ms)?,</span>
+<span id="L449">            4 =&gt; {</span>
+<span id="L450">                let mut local = Address([0; 128]);</span>
+<span id="L451">                let mut n = 128;</span>
+<span id="L452">                if unsafe { getsockname(fd, &amp;mut local, &amp;mut n) } != 0 {</span>
+<span id="L453">                    return Err(LOCAL);</span>
+<span id="L454">                }</span>
+<span id="L455">                reply.number = usize::from(local.port());</span>
+<span id="L456">            }</span>
+<span id="L457">            5 | 7 =&gt; {</span>
+<span id="L458">                let dest = if self.mode == 7 {</span>
+<span id="L459">                    let address = Address::new(self.host, self.port)?;</span>
+<span id="L460">                    let max = if address.family() == 2 { 65507 } else { 65527 };</span>
+<span id="L461">                    if self.data.len() &gt; max {</span>
+<span id="L462">                        return Err(LIMIT);</span>
+<span id="L463">                    }</span>
+<span id="L464">                    Some(address)</span>
+<span id="L465">                } else {</span>
+<span id="L466">                    None</span>
+<span id="L467">                };</span>
+<span id="L468">                // Stream retries borrow the unwritten suffix. Datagram</span>
+<span id="L469">                // sends always use the entire buffer.</span>
+<span id="L470">                let offset = if self.mode == 5 { self.limit.min(self.data.len()) } else { 0 };</span>
+<span id="L471">                let budget = Budget::new(self.ms)?;</span>
+<span id="L472">                loop {</span>
+<span id="L473">                    let bytes = &amp;self.data[offset + reply.number..];</span>
+<span id="L474">                    if dest.is_none() &amp;&amp; bytes.is_empty() {</span>
+<span id="L475">                        break;</span>
+<span id="L476">                    }</span>
+<span id="L477">                    if reply.number &gt; 0 &amp;&amp; budget.remaining()? == 0 {</span>
+<span id="L478">                        return Err(TIMEOUT);</span>
+<span id="L479">                    }</span>
+<span id="L480">                    budget.wait(fd, true)?;</span>
+<span id="L481">                    let n = bytes.len().min(i32::MAX as usize) as Length;</span>
+<span id="L482">                    let count = match &amp;dest {</span>
+<span id="L483">                        Some(a) =&gt; unsafe { sendto(fd, bytes.as_ptr(), n, os::SEND, a, a.len()) },</span>
+<span id="L484">                        None =&gt; unsafe { send(fd, bytes.as_ptr(), n, os::SEND) },</span>
+<span id="L485">                    };</span>
+<span id="L486">                    if count &lt; 0 {</span>
+<span id="L487">                        if !os::pending(count as i32) &amp;&amp; !os::interrupted(count as i32) {</span>
+<span id="L488">                            return Err(WRITE);</span>
+<span id="L489">                        }</span>
+<span id="L490">                        if budget.remaining()? == 0 {</span>
+<span id="L491">                            return Err(TIMEOUT);</span>
+<span id="L492">                        }</span>
+<span id="L493">                        continue;</span>
+<span id="L494">                    }</span>
+<span id="L495">                    reply.number += count as usize;</span>
+<span id="L496">                    if dest.is_some() {</span>
+<span id="L497">                        if reply.number != self.data.len() {</span>
+<span id="L498">                            return Err(WRITE);</span>
+<span id="L499">                        }</span>
+<span id="L500">                        break;</span>
+<span id="L501">                    }</span>
+<span id="L502">                    if count == 0 {</span>
+<span id="L503">                        return Err(WRITE);</span>
+<span id="L504">                    }</span>
+<span id="L505">                }</span>
+<span id="L506">            }</span>
+<span id="L507">            6 | 8 =&gt; {</span>
+<span id="L508">                if out.is_empty() {</span>
+<span id="L509">                    return Err(LIMIT);</span>
+<span id="L510">                }</span>
+<span id="L511">                let budget = Budget::new(self.ms)?;</span>
+<span id="L512">                let mut remote = Address([0; 128]);</span>
+<span id="L513">                loop {</span>
+<span id="L514">                    budget.wait(fd, false)?;</span>
+<span id="L515">                    let mut len = 128;</span>
+<span id="L516">                    let count = if self.mode == 6 {</span>
+<span id="L517">                        unsafe { recv(fd, out.as_mut_ptr(), out.len() as Length, 0) }</span>
+<span id="L518">                    } else {</span>
+<span id="L519">                        unsafe {</span>
+<span id="L520">                            recvfrom(</span>
+<span id="L521">                                fd,</span>
+<span id="L522">                                out.as_mut_ptr(),</span>
+<span id="L523">                                out.len() as Length,</span>
+<span id="L524">                                0,</span>
+<span id="L525">                                &amp;mut remote,</span>
+<span id="L526">                                &amp;mut len,</span>
+<span id="L527">                            )</span>
+<span id="L528">                        }</span>
+<span id="L529">                    };</span>
+<span id="L530">                    if count &lt; 0 {</span>
+<span id="L531">                        if !os::pending(count as i32) &amp;&amp; !os::interrupted(count as i32) {</span>
+<span id="L532">                            return Err(READ);</span>
+<span id="L533">                        }</span>
+<span id="L534">                        if budget.remaining()? == 0 {</span>
+<span id="L535">                            return Err(TIMEOUT);</span>
+<span id="L536">                        }</span>
+<span id="L537">                        continue;</span>
+<span id="L538">                    }</span>
+<span id="L539">                    if self.mode == 8 {</span>
+<span id="L540">                        write!(reply.peer, &quot;{}&quot;, remote.ip()?).map_err(|_| ADDRESS)?;</span>
+<span id="L541">                        reply.number = usize::from(remote.port());</span>
+<span id="L542">                    } else if count == 0 {</span>
+<span id="L543">                        return Err(EOF);</span>
+<span id="L544">                    }</span>
+<span id="L545">                    reply.used = count as usize;</span>
+<span id="L546">                    break;</span>
+<span id="L547">                }</span>
+<span id="L548">            }</span>
+<span id="L549">            9 =&gt; {</span>
+<span id="L550">                if !close(self.handle) {</span>
+<span id="L551">                    return Err(CLOSE);</span>
+<span id="L552">                }</span>
+<span id="L553">            }</span>
+<span id="L554">            _ =&gt; return Err(OPEN),</span>
+<span id="L555">        }</span>
+<span id="L556">        Ok(())</span>
+<span id="L557">    }</span>
+<span id="L558">}</span>
+<span id="L559"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

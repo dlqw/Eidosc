@@ -149,120 +149,461 @@
 <span id="L126">        },</span>
 <span id="L127">    }</span>
 <span id="L128"></span>
-<span id="L129">    value :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L130">        (site, FunctionType(_, _, _), _) =&gt; Syntax.failField(site, &quot;cannot serialize a function field&quot;),</span>
-<span id="L131">        (site, QuantifiedType(_, _), _) =&gt; Syntax.failField(site, &quot;cannot serialize a quantified field&quot;),</span>
-<span id="L132">        (site, _, x) =&gt; Syntax.atField(site, quote { serialize($x) }),</span>
-<span id="L133">    }</span>
-<span id="L134"></span>
-<span id="L135">    entries :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; (List(Syntax(Expr)), Syntax(Expr)) {</span>
-<span id="L136">        (_, Nil, _) =&gt; (Nil, Syntax.text(&quot;&quot;)),</span>
-<span id="L137">        (ctor, Cons(ty, rest), i) =&gt; {</span>
-<span id="L138">            x := Syntax.fresh();</span>
-<span id="L139">            site := (ctor, i);</span>
-<span id="L140">            key := Syntax.text(Text.concat([@when(i == 0, &quot;&quot;, &quot;,&quot;), &quot;\&quot;&quot;, Syntax.fieldName(site), &quot;\&quot;:&quot;]));</span>
-<span id="L141">            part := value(site, ty, x);</span>
-<span id="L142">            (xs, tail) := entries(ctor, rest, i + 1);</span>
-<span id="L143">            (Cons(x, xs), quote { Text.concat([$key, $part, $tail]) })</span>
-<span id="L144">        },</span>
-<span id="L145">    }</span>
-<span id="L146"></span>
-<span id="L147">    pub serializers :: List(Variant(Syntax(Expr))) -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
-<span id="L148">        (Nil) =&gt; Nil,</span>
-<span id="L149">        (Cons(Constructor(name, ctor, types), rest)) =&gt; {</span>
-<span id="L150">            (xs, fields) := entries(ctor, types, 0);</span>
-<span id="L151">            prefix := Syntax.text(Text.concat([&quot;{\&quot;&quot;, name, &quot;\&quot;:{&quot;]));</span>
-<span id="L152">            body := quote { Text.concat([$prefix, $fields, &quot;}}&quot;]) };</span>
-<span id="L153">            Cons((Cons(Syntax.call(ctor, xs), Nil), body), serializers(rest))</span>
-<span id="L154">        },</span>
+<span id="L129">    // Each method matches the record once. Only the selected slot is</span>
+<span id="L130">    // substituted. Neither the record nor the replacement is re-evaluated.</span>
+<span id="L131">    edits :: bool -&gt; Syntax(Expr) -&gt; List(FieldType) -&gt; List((i32, Syntax(Expr))) {</span>
+<span id="L132">        (modify, ctor, fields) =&gt; {</span>
+<span id="L133">            xs := slots(fields);</span>
+<span id="L134">            pattern := Syntax.call(ctor, xs);</span>
+<span id="L135">            List.mapIndexed(fn(i, _) {</span>
+<span id="L136">                value := Syntax.fresh();</span>
+<span id="L137">                args := Cons(pattern, Cons(value, Nil));</span>
+<span id="L138">                values := List.mapIndexed(match {</span>
+<span id="L139">                    (j, x) if (i == j &amp;&amp; modify) =&gt; Syntax.call(value, Cons(x, Nil)),</span>
+<span id="L140">                    (j, _) if (i == j) =&gt; value,</span>
+<span id="L141">                    (_, x) =&gt; x,</span>
+<span id="L142">                }, xs);</span>
+<span id="L143">                body := Syntax.call(ctor, values);</span>
+<span id="L144">                (Int.wrapCast(i), Syntax.cases(Cons((args, body), Nil)))</span>
+<span id="L145">            }, xs)</span>
+<span id="L146">        },</span>
+<span id="L147">    }</span>
+<span id="L148"></span>
+<span id="L149">    pub updates :: Syntax(Expr) -&gt; List(FieldType) -&gt; Replacements(Syntax(Expr)) {</span>
+<span id="L150">        (ctor, fields) =&gt; Replacements(edits(false, ctor, fields)),</span>
+<span id="L151">    }</span>
+<span id="L152"></span>
+<span id="L153">    pub modifiers :: Syntax(Expr) -&gt; List(FieldType) -&gt; Modifications(Syntax(Expr)) {</span>
+<span id="L154">        (ctor, fields) =&gt; Modifications(edits(true, ctor, fields)),</span>
 <span id="L155">    }</span>
 <span id="L156"></span>
-<span id="L157">    pub bounds :: Text -&gt; List((Text, ParameterKind)) -&gt; List((Text, FieldType)) {</span>
-<span id="L158">        (_, Nil) =&gt; Nil,</span>
-<span id="L159">        (protocolName, Cons((p, ValueKind), rest)) =&gt; Cons((protocolName, NamedType(p)), bounds(protocolName, rest)),</span>
-<span id="L160">        (protocolName, Cons(_, rest)) =&gt; bounds(protocolName, rest),</span>
+<span id="L157">    value :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L158">        (site, FunctionType(_, _, _), _) =&gt; Syntax.failField(site, &quot;cannot serialize a function field&quot;),</span>
+<span id="L159">        (site, QuantifiedType(_, _), _) =&gt; Syntax.failField(site, &quot;cannot serialize a quantified field&quot;),</span>
+<span id="L160">        (site, _, x) =&gt; Syntax.atField(site, quote { serialize($x) }),</span>
 <span id="L161">    }</span>
 <span id="L162"></span>
-<span id="L163">    decodeValue :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L164">        (site, FunctionType(_, _, _), _, _) =&gt; Syntax.failField(site, &quot;cannot deserialize a function field&quot;),</span>
-<span id="L165">        (site, QuantifiedType(_, _), _, _) =&gt; Syntax.failField(site, &quot;cannot deserialize a quantified field&quot;),</span>
-<span id="L166">        (site, _, key, obj) =&gt; Syntax.atField(site, quote { Json.decodeField($key, $obj)? }),</span>
-<span id="L167">    }</span>
-<span id="L168"></span>
-<span id="L169">    inputs :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Syntax(Expr) -&gt;</span>
-<span id="L170">              (List(Syntax(Expr)), Syntax(Expr)) {</span>
-<span id="L171">        (_, Nil, _, _) =&gt; (Nil, quote { Nil }),</span>
-<span id="L172">        (ctor, Cons(ty, rest), i, obj) =&gt; {</span>
-<span id="L173">            site := (ctor, i);</span>
-<span id="L174">            key := Syntax.text(Syntax.fieldName(site));</span>
-<span id="L175">            arg := decodeValue(site, ty, key, obj);</span>
-<span id="L176">            (args, names) := inputs(ctor, rest, i + 1, obj);</span>
-<span id="L177">            (Cons(arg, args), quote { Cons($key, $names) })</span>
-<span id="L178">        },</span>
-<span id="L179">    }</span>
-<span id="L180"></span>
-<span id="L181">    decoders :: List(Variant(Syntax(Expr))) -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
-<span id="L182">        (Nil) =&gt; {</span>
-<span id="L183">            tag := Syntax.fresh();</span>
-<span id="L184">            pos := Syntax.fresh();</span>
-<span id="L185">            args := Cons(tag, Cons(pos, Cons(Syntax.fresh(), Nil)));</span>
-<span id="L186">            body := quote { Err(Json.At($pos, Nil, Json.UnknownVariant($tag))) };</span>
-<span id="L187">            Cons((args, body), Nil)</span>
-<span id="L188">        },</span>
-<span id="L189">        (Cons(Constructor(name, ctor, types), rest)) =&gt; {</span>
-<span id="L190">            payload := Syntax.fresh();</span>
-<span id="L191">            obj := Syntax.fresh();</span>
-<span id="L192">            (fields, names) := inputs(ctor, types, 0, obj);</span>
-<span id="L193">            value := Syntax.call(ctor, fields);</span>
-<span id="L194">            construct := Syntax.lambda(obj, quote { Ok($value) });</span>
-<span id="L195">            body := quote { Json.decodeRecord($payload, $names, $construct) };</span>
-<span id="L196">            args := Cons(Syntax.text(name), Cons(Syntax.fresh(), Cons(payload, Nil)));</span>
-<span id="L197">            Cons((args, body), decoders(rest))</span>
-<span id="L198">        },</span>
-<span id="L199">    }</span>
-<span id="L200"></span>
-<span id="L201">    pub deserializer :: List(Variant(Syntax(Expr))) -&gt; Syntax(Expr) {</span>
-<span id="L202">        (variants) =&gt; {</span>
-<span id="L203">            input := Syntax.fresh();</span>
-<span id="L204">            cases := Syntax.cases(decoders(variants));</span>
-<span id="L205">            Syntax.lambda(input, quote { Json.decodeTagged($input, $cases) })</span>
-<span id="L206">        },</span>
-<span id="L207">    }</span>
-<span id="L208"></span>
-<span id="L209">    pub functor :: List((Text, ParameterKind)) -&gt; List((Text, ParameterKind)) -&gt;</span>
-<span id="L210">                   List(Variant(Syntax(Expr))) -&gt; Implementation(Syntax(Expr)) {</span>
-<span id="L211">        (Nil, _, _) =&gt; Syntax.failDeclaration(&quot;Functor requires a type parameter&quot;),</span>
-<span id="L212">        (Cons((p, _), Nil), params, variants) =&gt; {</span>
-<span id="L213">            f := Syntax.fresh();</span>
-<span id="L214">            (arms, needs) := cases((p, params, f, Nil, true), variants, Cons(f, Nil));</span>
-<span id="L215">            Implementation(&quot;Functor&quot;, needs, Cons((&quot;map&quot;, Syntax.cases(arms)), Nil))</span>
-<span id="L216">        },</span>
-<span id="L217">        (Cons(_, rest), params, variants) =&gt; functor(rest, params, variants),</span>
-<span id="L218">    }</span>
-<span id="L219">}</span>
-<span id="L220"></span>
-<span id="L221">pub Functor :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
-<span id="L222">    (Declaration(_, params, variants)) =&gt; Derive.functor(params, params, variants),</span>
-<span id="L223">}</span>
-<span id="L224">pub Accessors :: macro Declaration(Syntax(Expr)) -&gt; Projections(Syntax(Expr)) {</span>
-<span id="L225">    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) =&gt; Derive.projections(ctor, fields),</span>
-<span id="L226">    (_) =&gt; Projections(Nil),</span>
-<span id="L227">}</span>
-<span id="L228"></span>
-<span id="L229">pub Serialize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
-<span id="L230">    (Declaration(_, params, variants)) =&gt; {</span>
-<span id="L231">        method := Syntax.cases(Derive.serializers(variants));</span>
-<span id="L232">        Implementation(&quot;Serialize&quot;, Derive.bounds(&quot;Serialize&quot;, params), Cons((&quot;serialize&quot;, method), Nil))</span>
-<span id="L233">    },</span>
-<span id="L234">}</span>
-<span id="L235"></span>
-<span id="L236">pub Deserialize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
-<span id="L237">    (Declaration(_, params, variants)) =&gt; {</span>
-<span id="L238">        method := Derive.deserializer(variants);</span>
-<span id="L239">        Implementation(&quot;Deserialize&quot;, Derive.bounds(&quot;Deserialize&quot;, params), Cons((&quot;deserialize&quot;, method), Nil))</span>
-<span id="L240">    },</span>
-<span id="L241">}</span>
-<span id="L242"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L163">    wireName :: (Syntax(Expr), i32) -&gt; Text {</span>
+<span id="L164">        (site) =&gt; match (Syntax.jsonNames(site)) {</span>
+<span id="L165">            (Cons(name, _)) =&gt; name,</span>
+<span id="L166">            (Nil) =&gt; Syntax.fieldName(site),</span>
+<span id="L167">        },</span>
+<span id="L168">    }</span>
+<span id="L169"></span>
+<span id="L170">    entries :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Text -&gt; (List(Syntax(Expr)), Syntax(Expr)) {</span>
+<span id="L171">        (_, Nil, _, _) =&gt; (Nil, Syntax.text(&quot;&quot;)),</span>
+<span id="L172">        (ctor, Cons(_, rest), i, prefix) if (Syntax.jsonSkip((ctor, i))) =&gt; {</span>
+<span id="L173">            (xs, tail) := entries(ctor, rest, i + 1, prefix);</span>
+<span id="L174">            (Cons(Syntax.fresh(), xs), tail)</span>
+<span id="L175">        },</span>
+<span id="L176">        (ctor, Cons(ty, rest), i, prefix) =&gt; {</span>
+<span id="L177">            x := Syntax.fresh();</span>
+<span id="L178">            site := (ctor, i);</span>
+<span id="L179">            key := Syntax.text(Text.concat([prefix, Text.jsonString(wireName(site)), &quot;:&quot;]));</span>
+<span id="L180">            part := value(site, ty, x);</span>
+<span id="L181">            (xs, tail) := entries(ctor, rest, i + 1, &quot;,&quot;);</span>
+<span id="L182">            (Cons(x, xs), quote { Text.concat([$key, $part, $tail]) })</span>
+<span id="L183">        },</span>
+<span id="L184">    }</span>
+<span id="L185"></span>
+<span id="L186">    pub serializers :: List(Variant(Syntax(Expr))) -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L187">        (Nil) =&gt; Nil,</span>
+<span id="L188">        (Cons(Constructor(name, ctor, types), rest)) =&gt; {</span>
+<span id="L189">            (xs, fields) := entries(ctor, types, 0, &quot;&quot;);</span>
+<span id="L190">            prefix := Syntax.text(Text.concat([&quot;{\&quot;&quot;, name, &quot;\&quot;:{&quot;]));</span>
+<span id="L191">            body := quote { Text.concat([$prefix, $fields, &quot;}}&quot;]) };</span>
+<span id="L192">            Cons((Cons(Syntax.call(ctor, xs), Nil), body), serializers(rest))</span>
+<span id="L193">        },</span>
+<span id="L194">    }</span>
+<span id="L195"></span>
+<span id="L196">    uses :: bool -&gt; Text -&gt; Syntax(Expr) -&gt; i32 -&gt; List(FieldType) -&gt; bool {</span>
+<span id="L197">        (_, _, _, _, Nil) =&gt; false,</span>
+<span id="L198">        (json, p, ctor, i, Cons(t, rest)) =&gt;</span>
+<span id="L199">            (contains(p, t) &amp;&amp; (json == false || Syntax.jsonSkip((ctor, i)) == false)) ||</span>
+<span id="L200">            uses(json, p, ctor, i + 1, rest),</span>
+<span id="L201">    }</span>
+<span id="L202"></span>
+<span id="L203">    pub bounds :: Text -&gt; List((Text, ParameterKind)) -&gt; List(Variant(Syntax(Expr))) -&gt; List((Text, FieldType)) {</span>
+<span id="L204">        (_, Nil, _) =&gt; Nil,</span>
+<span id="L205">        (protocolName, Cons((p, ValueKind), rest), variants) =&gt; {</span>
+<span id="L206">            needs := bounds(protocolName, rest, variants);</span>
+<span id="L207">            json := protocolName == &quot;Serialize&quot; || protocolName == &quot;Deserialize&quot;;</span>
+<span id="L208">            match (List.any(match { (Constructor(_, ctor, fields)) =&gt; uses(json, p, ctor, 0, fields) }, variants)) {</span>
+<span id="L209">                (true) =&gt; Cons((protocolName, NamedType(p)), needs),</span>
+<span id="L210">                (false) =&gt; needs,</span>
+<span id="L211">            }</span>
+<span id="L212">        },</span>
+<span id="L213">        (protocolName, Cons(_, rest), variants) =&gt; bounds(protocolName, rest, variants),</span>
+<span id="L214">    }</span>
+<span id="L215"></span>
+<span id="L216">    keys :: List(Text) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L217">        (Nil, tail) =&gt; tail,</span>
+<span id="L218">        (Cons(name, rest), tail) =&gt; {</span>
+<span id="L219">            key := Syntax.text(name);</span>
+<span id="L220">            names := keys(rest, tail);</span>
+<span id="L221">            quote { Cons($key, $names) }</span>
+<span id="L222">        },</span>
+<span id="L223">    }</span>
+<span id="L224"></span>
+<span id="L225">    skipped :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Option(Syntax(Expr)) -&gt; Syntax(Expr) {</span>
+<span id="L226">        (_, _, Some(expr)) =&gt; expr,</span>
+<span id="L227">        (_, AppliedType(NamedType(&quot;Option&quot;), _), None) =&gt; quote { None },</span>
+<span id="L228">        (site, _, None) =&gt; Syntax.failField(site, &quot;@jsonSkip requires @jsonDefault for a non-Option field&quot;),</span>
+<span id="L229">    }</span>
+<span id="L230"></span>
+<span id="L231">    decodeValue :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L232">        (site, ty, _, _) if (Syntax.jsonSkip(site)) =&gt; skipped(site, ty, Syntax.jsonDefault(site)),</span>
+<span id="L233">        (site, FunctionType(_, _, _), _, _) =&gt; Syntax.failField(site, &quot;cannot deserialize a function field&quot;),</span>
+<span id="L234">        (site, QuantifiedType(_, _), _, _) =&gt; Syntax.failField(site, &quot;cannot deserialize a quantified field&quot;),</span>
+<span id="L235">        (site, _, key, obj) =&gt; match (Syntax.jsonNames(site), Syntax.jsonDefault(site)) {</span>
+<span id="L236">            (Cons(_, Nil), None) =&gt; Syntax.atField(site, quote { Json.decodeField($key, $obj)? }),</span>
+<span id="L237">            (Cons(_, rest), defaultValue) =&gt; {</span>
+<span id="L238">                aliases := keys(rest, quote { Nil });</span>
+<span id="L239">                fallback := match (defaultValue) {</span>
+<span id="L240">                    (None) =&gt; quote { None },</span>
+<span id="L241">                    (Some(expr)) =&gt; quote { Some(fn() { $expr }) },</span>
+<span id="L242">                };</span>
+<span id="L243">                Syntax.atField(site, quote { Json.decodeMapped($key, $aliases, $fallback, $obj)? })</span>
+<span id="L244">            },</span>
+<span id="L245">            (Nil, _) =&gt; Syntax.failField(site, &quot;missing JSON field name&quot;),</span>
+<span id="L246">        },</span>
+<span id="L247">    }</span>
+<span id="L248"></span>
+<span id="L249">    inputs :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Syntax(Expr) -&gt;</span>
+<span id="L250">              (List(Syntax(Expr)), Syntax(Expr)) {</span>
+<span id="L251">        (_, Nil, _, _) =&gt; (Nil, quote { Nil }),</span>
+<span id="L252">        (ctor, Cons(ty, rest), i, obj) =&gt; {</span>
+<span id="L253">            site := (ctor, i);</span>
+<span id="L254">            key := Syntax.text(wireName(site));</span>
+<span id="L255">            arg := decodeValue(site, ty, key, obj);</span>
+<span id="L256">            (args, names) := inputs(ctor, rest, i + 1, obj);</span>
+<span id="L257">            (Cons(arg, args), keys(Syntax.jsonNames(site), names))</span>
+<span id="L258">        },</span>
+<span id="L259">    }</span>
+<span id="L260"></span>
+<span id="L261">    // For a small record in declaration order, match the complete set</span>
+<span id="L262">    // of names before decoding any value. Reordering, aliases, defaults</span>
+<span id="L263">    // and unexpected fields keep the usual diagnostic path.</span>
+<span id="L264">    orderedInputs :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Syntax(Expr) -&gt;</span>
+<span id="L265">        Option((List(Syntax(Expr)), List(Syntax(Expr)), List(Syntax(Expr)), i32)) {</span>
+<span id="L266">        (_, Nil, i, _) =&gt; Some((Nil, Nil, Nil, i)),</span>
+<span id="L267">        (_, _, 8, _) =&gt; None,</span>
+<span id="L268">        (ctor, Cons(_, rest), i, items) =&gt; {</span>
+<span id="L269">            site := (ctor, i);</span>
+<span id="L270">            match (Syntax.jsonNames(site), Syntax.jsonDefault(site), Syntax.jsonSkip(site)) {</span>
+<span id="L271">                (Cons(name, Nil), None, false) =&gt; {</span>
+<span id="L272">                    (values, pats, fields, n) := orderedInputs(ctor, rest, i + 1, items)?;</span>
+<span id="L273">                    key := Syntax.text(name);</span>
+<span id="L274">                    index := Syntax.integer(i);</span>
+<span id="L275">                    read := quote { Array.get($items, $index) };</span>
+<span id="L276">                    value := Syntax.fresh();</span>
+<span id="L277">                    entry := Syntax.tuple(Cons(key, Cons(Syntax.fresh(), Cons(value, Nil))));</span>
+<span id="L278">                    pat := Syntax.call(quote { Some }, Cons(entry, Nil));</span>
+<span id="L279">                    field := Syntax.atField(site, quote {</span>
+<span id="L280">                        Result.mapError(e =&gt; Json.prepend(Json.Field($key), e), deserialize($value))?</span>
+<span id="L281">                    });</span>
+<span id="L282">                    Some((Cons(read, values), Cons(pat, pats), Cons(field, fields), n))</span>
+<span id="L283">                },</span>
+<span id="L284">                (_, _, _) =&gt; None,</span>
+<span id="L285">            }</span>
+<span id="L286">        },</span>
+<span id="L287">    }</span>
+<span id="L288"></span>
+<span id="L289">    record :: Syntax(Expr) -&gt; List(FieldType) -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L290">        (_, Nil, _, fallback) =&gt; fallback,</span>
+<span id="L291">        (ctor, types, payload, fallback) =&gt; {</span>
+<span id="L292">            items := Syntax.fresh();</span>
+<span id="L293">            match (orderedInputs(ctor, types, 0, items)) {</span>
+<span id="L294">                (None) =&gt; fallback,</span>
+<span id="L295">                (Some((values, pats, fields, n))) =&gt; {</span>
+<span id="L296">                    arg := Syntax.tuple(Cons(quote { Array.size($items) }, values));</span>
+<span id="L297">                    pattern := Syntax.tuple(Cons(Syntax.integer(n), pats));</span>
+<span id="L298">                    value := Syntax.call(ctor, fields);</span>
+<span id="L299">                    direct := (Cons(pattern, Nil), quote { Ok($value) });</span>
+<span id="L300">                    other := (Cons(Syntax.fresh(), Nil), fallback);</span>
+<span id="L301">                    choose := Syntax.cases(Cons(direct, Cons(other, Nil)));</span>
+<span id="L302">                    body := Syntax.apply(choose, arg);</span>
+<span id="L303">                    Syntax.apply(Syntax.lambda(items, body), quote { Json.entries($payload)? })</span>
+<span id="L304">                },</span>
+<span id="L305">            }</span>
+<span id="L306">        },</span>
+<span id="L307">    }</span>
+<span id="L308"></span>
+<span id="L309">    decoders :: List(Variant(Syntax(Expr))) -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L310">        (Nil) =&gt; {</span>
+<span id="L311">            tag := Syntax.fresh();</span>
+<span id="L312">            pos := Syntax.fresh();</span>
+<span id="L313">            args := Cons(tag, Cons(pos, Cons(Syntax.fresh(), Nil)));</span>
+<span id="L314">            body := quote { Err(Json.At($pos, Nil, Json.UnknownVariant($tag))) };</span>
+<span id="L315">            Cons((args, body), Nil)</span>
+<span id="L316">        },</span>
+<span id="L317">        (Cons(Constructor(name, ctor, types), rest)) =&gt; {</span>
+<span id="L318">            payload := Syntax.fresh();</span>
+<span id="L319">            obj := Syntax.fresh();</span>
+<span id="L320">            (fields, names) := inputs(ctor, types, 0, obj);</span>
+<span id="L321">            value := Syntax.call(ctor, fields);</span>
+<span id="L322">            construct := Syntax.lambda(obj, quote { Ok($value) });</span>
+<span id="L323">            fallback := quote { Json.decodeRecord($payload, $names, $construct) };</span>
+<span id="L324">            body := record(ctor, types, payload, fallback);</span>
+<span id="L325">            args := Cons(Syntax.text(name), Cons(Syntax.fresh(), Cons(payload, Nil)));</span>
+<span id="L326">            Cons((args, body), decoders(rest))</span>
+<span id="L327">        },</span>
+<span id="L328">    }</span>
+<span id="L329"></span>
+<span id="L330">    pub deserializer :: List(Variant(Syntax(Expr))) -&gt; Syntax(Expr) {</span>
+<span id="L331">        (variants) =&gt; {</span>
+<span id="L332">            input := Syntax.fresh();</span>
+<span id="L333">            cases := Syntax.cases(decoders(variants));</span>
+<span id="L334">            Syntax.lambda(input, quote { Json.decodeTagged($input, $cases) })</span>
+<span id="L335">        },</span>
+<span id="L336">    }</span>
+<span id="L337"></span>
+<span id="L338">    pub functor :: List((Text, ParameterKind)) -&gt; List((Text, ParameterKind)) -&gt;</span>
+<span id="L339">                   List(Variant(Syntax(Expr))) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L340">        (Nil, _, _) =&gt; Syntax.failDeclaration(&quot;Functor requires a type parameter&quot;),</span>
+<span id="L341">        (Cons((p, _), Nil), params, variants) =&gt; {</span>
+<span id="L342">            f := Syntax.fresh();</span>
+<span id="L343">            (arms, needs) := cases((p, params, f, Nil, true), variants, Cons(f, Nil));</span>
+<span id="L344">            Implementation(&quot;Functor&quot;, needs, Cons((&quot;map&quot;, Syntax.cases(arms)), Nil))</span>
+<span id="L345">        },</span>
+<span id="L346">        (Cons(_, rest), params, variants) =&gt; functor(rest, params, variants),</span>
+<span id="L347">    }</span>
+<span id="L348">}</span>
+<span id="L349"></span>
+<span id="L350">pub Functor :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L351">    (Declaration(_, params, variants)) =&gt; Derive.functor(params, params, variants),</span>
+<span id="L352">}</span>
+<span id="L353">pub Accessors :: macro Declaration(Syntax(Expr)) -&gt; Projections(Syntax(Expr)) {</span>
+<span id="L354">    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) =&gt; Derive.projections(ctor, fields),</span>
+<span id="L355">    (_) =&gt; Projections(Nil),</span>
+<span id="L356">}</span>
+<span id="L357"></span>
+<span id="L358">pub Updates :: macro Declaration(Syntax(Expr)) -&gt; Replacements(Syntax(Expr)) {</span>
+<span id="L359">    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) =&gt; Derive.updates(ctor, fields),</span>
+<span id="L360">    (_) =&gt; Replacements(Nil),</span>
+<span id="L361">}</span>
+<span id="L362"></span>
+<span id="L363">pub Modifiers :: macro Declaration(Syntax(Expr)) -&gt; Modifications(Syntax(Expr)) {</span>
+<span id="L364">    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) =&gt; Derive.modifiers(ctor, fields),</span>
+<span id="L365">    (_) =&gt; Modifications(Nil),</span>
+<span id="L366">}</span>
+<span id="L367"></span>
+<span id="L368">pub Serialize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L369">    (Declaration(_, params, variants)) =&gt; {</span>
+<span id="L370">        method := Syntax.cases(Derive.serializers(variants));</span>
+<span id="L371">        Implementation(&quot;Serialize&quot;, Derive.bounds(&quot;Serialize&quot;, params, variants), Cons((&quot;serialize&quot;, method), Nil))</span>
+<span id="L372">    },</span>
+<span id="L373">}</span>
+<span id="L374"></span>
+<span id="L375">pub Deserialize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L376">    (Declaration(_, params, variants)) =&gt; {</span>
+<span id="L377">        method := Derive.deserializer(variants);</span>
+<span id="L378">        Implementation(&quot;Deserialize&quot;, Derive.bounds(&quot;Deserialize&quot;, params, variants), Cons((&quot;deserialize&quot;, method), Nil))</span>
+<span id="L379">    },</span>
+<span id="L380">}</span>
+<span id="L381"></span>
+<span id="L382">// Writers are expressions over a single output buffer. Reader bindings are</span>
+<span id="L383">// ordinary lets, so error propagation stays in the generated method.</span>
+<span id="L384">BinaryDerivation :: module {</span>
+<span id="L385">    put :: FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L386">        (NamedType(&quot;usize&quot;), out, x) =&gt; quote { Binary.putIndex($out, $x) },</span>
+<span id="L387">        (NamedType(&quot;Text&quot;), out, x) =&gt; quote { Binary.putText($out, $x) },</span>
+<span id="L388">        (NamedType(&quot;bool&quot;), out, x) =&gt; quote { Binary.putFlag($out, $x) },</span>
+<span id="L389">        (AppliedType(NamedType(&quot;Array&quot;), NamedType(&quot;u8&quot;) | AppliedType(NamedType(&quot;UInt&quot;), NamedType(&quot;8&quot;))), out, x) =&gt;</span>
+<span id="L390">            quote { Binary.putBytes($out, $x) },</span>
+<span id="L391">        (_, out, x) =&gt; quote { writeBinary($out, $x) },</span>
+<span id="L392">    }</span>
+<span id="L393"></span>
+<span id="L394">    take :: FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L395">        (NamedType(&quot;usize&quot;), input) =&gt; quote { Binary.readIndex($input)? },</span>
+<span id="L396">        (NamedType(&quot;Text&quot;), input) =&gt; quote { Binary.readText($input)? },</span>
+<span id="L397">        (NamedType(&quot;bool&quot;), input) =&gt; quote { Binary.readFlag($input)? },</span>
+<span id="L398">        (AppliedType(NamedType(&quot;Array&quot;), NamedType(&quot;u8&quot;) | AppliedType(NamedType(&quot;UInt&quot;), NamedType(&quot;8&quot;))), input) =&gt;</span>
+<span id="L399">            quote { Binary.readBytes($input)? },</span>
+<span id="L400">        (_, input) =&gt; quote { readBinary($input)? },</span>
+<span id="L401">    }</span>
+<span id="L402"></span>
+<span id="L403">    fields :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Syntax(Expr) -&gt; (List(Syntax(Expr)), Syntax(Expr)) {</span>
+<span id="L404">        (_, Nil, _, out) =&gt; (Nil, out),</span>
+<span id="L405">        (ctor, Cons(t, rest), i, out) =&gt; {</span>
+<span id="L406">            x := Syntax.fresh();</span>
+<span id="L407">            written := match (t) {</span>
+<span id="L408">                (FunctionType(_, _, _)) =&gt; Syntax.failField((ctor, i), &quot;a function cannot be encoded as binary data&quot;),</span>
+<span id="L409">                (_) =&gt; Syntax.atField((ctor, i), put(t, out, x)),</span>
+<span id="L410">            };</span>
+<span id="L411">            (xs, body) := fields(ctor, rest, i + 1, written);</span>
+<span id="L412">            (Cons(x, xs), body)</span>
+<span id="L413">        },</span>
+<span id="L414">    }</span>
+<span id="L415">    writers :: List(Variant(Syntax(Expr))) -&gt; i32 -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L416">        (Nil, _) =&gt; Nil,</span>
+<span id="L417">        (Cons(Constructor(_, ctor, types), rest), i) =&gt; {</span>
+<span id="L418">            out := Syntax.fresh();</span>
+<span id="L419">            tag := Syntax.integer(i);</span>
+<span id="L420">            tagged := quote { Binary.putIndex($out, $tag) };</span>
+<span id="L421">            start := match (i, rest) { (0, Nil) =&gt; out, (_, _) =&gt; tagged, };</span>
+<span id="L422">            (xs, body) := fields(ctor, types, 0, start);</span>
+<span id="L423">            args := Cons(out, Cons(Syntax.call(ctor, xs), Nil));</span>
+<span id="L424">            Cons((args, body), writers(rest, i + 1))</span>
+<span id="L425">        },</span>
+<span id="L426">    }</span>
+<span id="L427"></span>
+<span id="L428">    record :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; Syntax(Expr) -&gt; List(Syntax(Expr)) -&gt; Syntax(Expr) {</span>
+<span id="L429">        (ctor, Nil, _, input, xs) =&gt; {</span>
+<span id="L430">            value := Syntax.call(ctor, List.reverse(xs));</span>
+<span id="L431">            quote { Ok((Binary.leave($input), $value)) }</span>
+<span id="L432">        },</span>
+<span id="L433">        (ctor, Cons(t, rest), i, input, xs) =&gt; {</span>
+<span id="L434">            next := Syntax.fresh();</span>
+<span id="L435">            x := Syntax.fresh();</span>
+<span id="L436">            pair := Syntax.tuple(Cons(next, Cons(x, Nil)));</span>
+<span id="L437">            read := Syntax.atField((ctor, i), take(t, input));</span>
+<span id="L438">            body := record(ctor, rest, i + 1, next, Cons(x, xs));</span>
+<span id="L439">            Syntax.letIn((pair, read), body)</span>
+<span id="L440">        },</span>
+<span id="L441">    }</span>
+<span id="L442">    readers :: List(Variant(Syntax(Expr))) -&gt; i32 -&gt; Syntax(Expr) -&gt;</span>
+<span id="L443">               List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L444">        (Nil, _, input) =&gt; {</span>
+<span id="L445">            tag := Syntax.fresh();</span>
+<span id="L446">            err := quote { Err(Binary.unknownTag($input, $tag)) };</span>
+<span id="L447">            Cons((Cons(tag, Nil), err), Nil)</span>
+<span id="L448">        },</span>
+<span id="L449">        (Cons(Constructor(_, ctor, types), rest), i, input) =&gt; {</span>
+<span id="L450">            body := record(ctor, types, 0, input, Nil);</span>
+<span id="L451">            Cons((Cons(Syntax.integer(i), Nil), body), readers(rest, i + 1, input))</span>
+<span id="L452">        },</span>
+<span id="L453">    }</span>
+<span id="L454">    reader :: List(Variant(Syntax(Expr))) -&gt; Syntax(Expr) {</span>
+<span id="L455">        (Cons(Constructor(_, ctor, types), Nil)) =&gt; {</span>
+<span id="L456">            source := Syntax.fresh();</span>
+<span id="L457">            input := Syntax.fresh();</span>
+<span id="L458">            body := record(ctor, types, 0, input, Nil);</span>
+<span id="L459">            Syntax.lambda(source, Syntax.letIn((input, quote { Binary.enter($source)? }), body))</span>
+<span id="L460">        },</span>
+<span id="L461">        (variants) =&gt; {</span>
+<span id="L462">            source := Syntax.fresh();</span>
+<span id="L463">            input := Syntax.fresh();</span>
+<span id="L464">            tag := Syntax.fresh();</span>
+<span id="L465">            pair := Syntax.tuple(Cons(input, Cons(tag, Nil)));</span>
+<span id="L466">            selectCase := Syntax.cases(readers(variants, 0, input));</span>
+<span id="L467">            read := quote { Binary.readTag($source)? };</span>
+<span id="L468">            Syntax.lambda(source, Syntax.letIn((pair, read), Syntax.apply(selectCase, tag)))</span>
+<span id="L469">        },</span>
+<span id="L470">    }</span>
+<span id="L471"></span>
+<span id="L472">    pub methods :: Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L473">        (Declaration(_, params, variants)) =&gt; {</span>
+<span id="L474">            writer := Syntax.cases(writers(variants, 0));</span>
+<span id="L475">            methods := Cons((&quot;writeBinary&quot;, writer), Cons((&quot;readBinary&quot;, reader(variants)), Nil));</span>
+<span id="L476">            Implementation(&quot;BinaryCodec&quot;, Derive.bounds(&quot;BinaryCodec&quot;, params, variants), methods)</span>
+<span id="L477">        },</span>
+<span id="L478">    }</span>
+<span id="L479">}</span>
+<span id="L480"></span>
+<span id="L481">pub Binary :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L482">    (d) =&gt; BinaryDerivation.methods(d),</span>
+<span id="L483">}</span>
+<span id="L484">pub BinaryCodec :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L485">    (d) =&gt; BinaryDerivation.methods(d),</span>
+<span id="L486">}</span>
+<span id="L487"></span>
+<span id="L488">ValidationDerivation :: module {</span>
+<span id="L489">    // No need to walk a collection when its elements have no validation.</span>
+<span id="L490">    trivial :: FieldType -&gt; bool {</span>
+<span id="L491">        (NamedType(&quot;Text&quot; | &quot;bool&quot; | &quot;usize&quot; | &quot;isize&quot; | &quot;f32&quot; | &quot;f64&quot; | &quot;Decimal.Decimal&quot; | &quot;BigInt.BigInt&quot;)) =&gt; true,</span>
+<span id="L492">        (NamedType(s)) if (Text.startsWith(&quot;u&quot;, s) || Text.startsWith(&quot;i&quot;, s)) =&gt;</span>
+<span id="L493">            Option.isSome(parseInt(Text.slice(s, 1, Text.byteLength(s)) orelse &quot;&quot;)),</span>
+<span id="L494">        (AppliedType(NamedType(&quot;Int&quot; | &quot;UInt&quot;), _)) =&gt; true,</span>
+<span id="L495">        (AppliedType(NamedType(&quot;List&quot; | &quot;Option&quot; | &quot;Array&quot; | &quot;Queue.Queue&quot; | &quot;Set.Set&quot; | &quot;HashSet.Set&quot;), a)) =&gt;</span>
+<span id="L496">            trivial(a),</span>
+<span id="L497">        (AppliedType(AppliedType(NamedType(&quot;Result&quot; | &quot;Dict.Map&quot; | &quot;HashMap.Map&quot;), e), a)) =&gt;</span>
+<span id="L498">            trivial(e) &amp;&amp; trivial(a),</span>
+<span id="L499">        (TupleType(items)) =&gt; List.all(trivial, items),</span>
+<span id="L500">        (_) =&gt; false,</span>
+<span id="L501">    }</span>
+<span id="L502"></span>
+<span id="L503">    test :: (Syntax(Expr), i32) -&gt; (Text, Option(Syntax(Expr))) -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L504">        (_, (&quot;min&quot;, Some(k)), x, _) =&gt; quote { Validation.minimum($k, $x) },</span>
+<span id="L505">        (_, (&quot;max&quot;, Some(k)), x, _) =&gt; quote { Validation.maximum($k, $x) },</span>
+<span id="L506">        (_, (&quot;nonEmpty&quot;, None), _, n) =&gt; quote { Validation.nonEmpty($n) },</span>
+<span id="L507">        (_, (&quot;minLength&quot;, Some(k)), _, n) =&gt; quote { Validation.minLength($k, $n) },</span>
+<span id="L508">        (_, (&quot;maxLength&quot;, Some(k)), _, n) =&gt; quote { Validation.maxLength($k, $n) },</span>
+<span id="L509">        (_, (&quot;validate&quot;, Some(predicate)), x, _) =&gt; {</span>
+<span id="L510">            ok := Syntax.apply(predicate, x);</span>
+<span id="L511">            quote { Validation.require($ok) }</span>
+<span id="L512">        },</span>
+<span id="L513">        (site, _, _, _) =&gt; Syntax.failField(site, &quot;invalid validation rule&quot;),</span>
+<span id="L514">    }</span>
+<span id="L515">    tests :: (Syntax(Expr), i32) -&gt; List((Text, Option(Syntax(Expr)))) -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt;</span>
+<span id="L516">             Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L517">        (_, Nil, _, _, last) =&gt; last,</span>
+<span id="L518">        (site, Cons(rule, rest), x, n, last) =&gt; {</span>
+<span id="L519">            name := Syntax.text(Syntax.fieldName(site));</span>
+<span id="L520">            call := Syntax.atField(site, test(site, rule, x, n));</span>
+<span id="L521">            next := tests(site, rest, x, n, last);</span>
+<span id="L522">            quote { Validation.atField($name, $call)?; $next }</span>
+<span id="L523">        },</span>
+<span id="L524">    }</span>
+<span id="L525"></span>
+<span id="L526">    field :: (Syntax(Expr), i32) -&gt; FieldType -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L527">        (site, t, x, next) =&gt; {</span>
+<span id="L528">            rules := Syntax.fieldRules(site);</span>
+<span id="L529">            skip := trivial(t);</span>
+<span id="L530">            match (rules, skip) {</span>
+<span id="L531">                (Nil, true) =&gt; next,</span>
+<span id="L532">                (_, _) =&gt; {</span>
+<span id="L533">                    last := match (skip) {</span>
+<span id="L534">                        (true) =&gt; next,</span>
+<span id="L535">                        (false) =&gt; {</span>
+<span id="L536">                            name := Syntax.text(Syntax.fieldName(site));</span>
+<span id="L537">                            nested := Syntax.atField(site, quote { validate($x) });</span>
+<span id="L538">                            quote { Validation.atField($name, $nested)?; $next }</span>
+<span id="L539">                        },</span>
+<span id="L540">                    };</span>
+<span id="L541">                    n := Syntax.fresh();</span>
+<span id="L542">                    checks := tests(site, rules, x, n, last);</span>
+<span id="L543">                    sized := List.any(match {</span>
+<span id="L544">                        ((&quot;nonEmpty&quot; | &quot;minLength&quot; | &quot;maxLength&quot;, _)) =&gt; true,</span>
+<span id="L545">                        (_) =&gt; false,</span>
+<span id="L546">                    }, rules);</span>
+<span id="L547">                    match (sized, t) {</span>
+<span id="L548">                        (false, _) =&gt; checks,</span>
+<span id="L549">                        (true, NamedType(&quot;Text&quot;)) =&gt; Syntax.letIn(</span>
+<span id="L550">                            (n, Syntax.atField(site, quote { Text.scalarCount($x) })), checks</span>
+<span id="L551">                        ),</span>
+<span id="L552">                        (true, _) =&gt; Syntax.letIn(</span>
+<span id="L553">                            (n, Syntax.atField(site, quote { Collections.size($x) })), checks</span>
+<span id="L554">                        ),</span>
+<span id="L555">                    }</span>
+<span id="L556">                },</span>
+<span id="L557">            }</span>
+<span id="L558">        },</span>
+<span id="L559">    }</span>
+<span id="L560">    fields :: Syntax(Expr) -&gt; List(FieldType) -&gt; i32 -&gt; (List(Syntax(Expr)), Syntax(Expr)) {</span>
+<span id="L561">        (_, Nil, _) =&gt; (Nil, quote { Ok(()) }),</span>
+<span id="L562">        (ctor, Cons(t, rest), i) =&gt; {</span>
+<span id="L563">            x := Syntax.fresh();</span>
+<span id="L564">            (xs, next) := fields(ctor, rest, i + 1);</span>
+<span id="L565">            (Cons(x, xs), field((ctor, i), t, x, next))</span>
+<span id="L566">        },</span>
+<span id="L567">    }</span>
+<span id="L568">    pub validators :: List(Variant(Syntax(Expr))) -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L569">        (Nil) =&gt; Nil,</span>
+<span id="L570">        (Cons(Constructor(_, ctor, types), rest)) =&gt; {</span>
+<span id="L571">            (xs, body) := fields(ctor, types, 0);</span>
+<span id="L572">            Cons((Cons(Syntax.call(ctor, xs), Nil), body), validators(rest))</span>
+<span id="L573">        },</span>
+<span id="L574">    }</span>
+<span id="L575">}</span>
+<span id="L576"></span>
+<span id="L577">pub Validate :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L578">    (Declaration(_, params, variants)) =&gt; {</span>
+<span id="L579">        method := Syntax.cases(ValidationDerivation.validators(variants));</span>
+<span id="L580">        Implementation(&quot;Validate&quot;, Derive.bounds(&quot;Validate&quot;, params, variants), Cons((&quot;validate&quot;, method), Nil))</span>
+<span id="L581">    },</span>
+<span id="L582">}</span>
+<span id="L583"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

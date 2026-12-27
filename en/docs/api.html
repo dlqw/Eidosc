@@ -23,21 +23,164 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" aria-current="page">Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Standard library</div><h1 id="eidos-100-standard-library">Eidos 1.0.0 standard library</h1>
-<p>The <a href="../source/src/expand/stage.rs.html">compiler tests</a> check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use <a href="compiler.html"><code>eidosc type</code></a> with <code>--entry</code> to inspect a specific declaration.</p>
-<p>The <a href="../source/src/prelude.eidos.html">prelude</a> defines <code>Option(a)</code> as <code>None</code> or <code>Some(a)</code>, <code>Result(e, a)</code> as <code>Err(e)</code> or <code>Ok(a)</code>, and <code>List(a)</code> as <code>Nil</code> or <code>Cons(a, List(a))</code>. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces <code>E401</code>.</p>
-<p>Equality compares queues in removal order, maps by key and value, and sets by membership. Insertion order, tree shape and internal list boundaries do not affect <code>==</code> or <code>!=</code>, even in nested containers. Floating-point <code>NaN</code> remains unequal to itself. These comparisons can require temporary storage proportional to the number of elements, so <code>@noalloc</code> rejects them.</p>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" aria-current="page">Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Standard library</div><h1 id="eidos-standard-library">Eidos standard library</h1>
+<p>This reference includes the Eidos 1.10.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use <a href="compiler.html"><code>eidosc type</code></a> with <code>--entry</code> to inspect a declaration in your SDK.</p>
+<p>The prelude defines <code>Option(a)</code> as <code>None</code> or <code>Some(a)</code>, <code>Result(e, a)</code> as <code>Err(e)</code> or <code>Ok(a)</code>, and <code>List(a)</code> as <code>Nil</code> or <code>Cons(a, List(a))</code>. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces <code>E401</code>.</p>
+<p>Equality compares queues in removal order, maps by key and value, and sets by membership. Insertion order, tree shape and internal queue storage do not affect <code>==</code> or <code>!=</code>, even in nested containers. Floating-point <code>NaN</code> remains unequal to itself. These comparisons can require temporary storage proportional to the number of elements, so <code>@noalloc</code> rejects them.</p>
 <p><code>show</code>, <code>trace</code>, <code>print</code>, <code>println</code> and the entry point's result printer display opaque values as <code>&lt;opaque&gt;</code>. The defining module can expose a public function that returns the data to display.</p>
+<h2 id="reading-io-signatures">Reading IO signatures</h2>
+<p>The <a href="language.html#effects-and-encapsulation">language guide</a> explains effect rows. Each arrow describes one application. An API that accepts a callback may store it, invoke it or do both. Read the outer arrow to see what the call itself can do.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Operations covered by this release</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IO.Arguments</code></td>
+<td><code>args</code> reads the program arguments.</td>
+</tr>
+<tr>
+<td><code>IO.Clock</code></td>
+<td><code>Clock</code> reads system or monotonic time.</td>
+</tr>
+<tr>
+<td><code>IO.ConsoleRead</code></td>
+<td><code>Console.readBytes</code> reads standard input.</td>
+</tr>
+<tr>
+<td><code>IO.ConsoleWrite</code></td>
+<td><code>print</code>, <code>println</code>, <code>trace</code> and console output write to an output stream.</td>
+</tr>
+<tr>
+<td><code>IO.Entropy</code></td>
+<td><code>Random.fromSystem</code> and <code>Random.systemSeed</code> request a system seed. A fixed seed is pure.</td>
+</tr>
+<tr>
+<td><code>IO.Environment</code></td>
+<td><code>Env</code> reads environment variables. <code>Directory.current</code> reads the working directory.</td>
+</tr>
+<tr>
+<td><code>IO.FileRead</code></td>
+<td>File reads, directory listings, path queries and metadata queries inspect the file system.</td>
+</tr>
+<tr>
+<td><code>IO.FileWrite</code></td>
+<td>File and directory changes, publication and exclusive file locks can change the file system.</td>
+</tr>
+<tr>
+<td><code>IO.Hardware</code></td>
+<td>CPU controls, MMIO and port operations access hardware.</td>
+</tr>
+<tr>
+<td><code>IO.Memory</code></td>
+<td>Explicit allocation and raw memory operations access memory.</td>
+</tr>
+<tr>
+<td><code>IO.Network</code></td>
+<td>Socket operations and scoped TCP and UDP callbacks use the network.</td>
+</tr>
+<tr>
+<td><code>IO.Process</code></td>
+<td>Process queries and child execution interact with the host. Redirecting output to a file also requires <code>IO.FileWrite</code>.</td>
+</tr>
+<tr>
+<td><code>IO.Shared</code></td>
+<td>Atomic operations, mutexes and condition notifications access shared state.</td>
+</tr>
+<tr>
+<td><code>IO.Sleep</code></td>
+<td><code>Thread.sleepMillis</code> suspends the current thread.</td>
+</tr>
+<tr>
+<td><code>IO.Wait</code></td>
+<td>Condition waits can block. <code>Async.waitForChange</code> also requires <code>IO.Shared</code> and <code>IO.Clock</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Scoped byte readers and writers and transferable network services use a shared lock and may sleep while waiting for it. Their public signatures include both effects. <code>Async.withTask</code> and <code>Async.withChannel</code> keep their broad callback contracts. An opaque cancellation probe can run arbitrary <code>IO</code>, so operations that invoke it also keep <code>IO</code>.</p>
 <h2 id="protocols-and-serialization">Protocols and serialization</h2>
-<p>The receiver determines which protocol instance handles a call. <code>map</code> transforms the contents of a container. <code>bind</code> passes a successful result to the next step. The <a href="../source/src/prelude.eidos.html">standard instances</a> of <code>serialize</code> encode non-finite floats and <code>None</code> as JSON <code>null</code>.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>bind :: a(b) -&gt; (b -&gt; a(c)) -&gt; a(c) where Bind(a)
+<p>The receiver determines which protocol instance handles a call. <code>map</code> transforms the contents of a container. <code>bind</code> passes a successful result to the next step. The standard instances of <code>serialize</code> encode non-finite floats and <code>None</code> as JSON <code>null</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>bind :: f(a) -&gt; (a -&gt;{e} f(b)) -&gt;{e} f(b) where Bind(f)
+Collections.append :: a -&gt; f(a) -&gt; f(a) where Collections.Appendable(f)
+Collections.at :: usize -&gt; f(a) -&gt; Option(a) where Collections.Indexable(f)
+Collections.contains :: k -&gt; t -&gt; bool where Collections.Contains((k, t))
+Collections.foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; f(a) -&gt;{e} s where Collections.Foldable(f)
+Collections.isEmpty :: t -&gt; bool where Collections.Sized(t)
+Collections.member :: t -&gt; bool where Collections.Contains(t)
+Collections.reverse :: t -&gt; t where Collections.Reversible(t)
+Collections.size :: t -&gt; usize where Collections.Sized(t)
 map :: (a -&gt; b) -&gt; f(a) -&gt; f(b) where Functor(f)
 serialize :: a -&gt; Text where Serialize(a)
 mapEffect :: (a -&gt;{e0} b) -&gt; c(a) -&gt;{e0} c(b) where Traverse(c)
 </code></pre></div><p>The <a href="../source/examples/traverse.eidos.html">traversal example</a> uses <code>mapEffect</code> to visit arrays, lists, options and results in order. Its return arrow carries the callback's effects. <code>Functor.map</code> requires a pure callback.</p>
-<h2 id="unicode-and-json">Unicode and JSON</h2>
+<h2 id="binary-records-and-validation">Binary records and validation</h2>
+<p><a href="records.html">Derive the codecs and rules on a record</a>, or implement <code>BinaryCodec</code> and <code>Validate</code> for a custom type. Decoding does not invoke <code>validate</code>.</p>
+<p><code>Binary.decode</code> reads exactly one value. <code>Binary.decodeWithLimits(depth, items, bytes)</code> also sets the maximum nesting depth and total number of collection entries. Defaults are 256 and 16,777,216. <code>Binary.At(offset, reason)</code> reports a zero-based byte offset. Read consecutive values with <code>readBinary</code> and pass the returned <code>Binary.Input</code> to the next read. <code>Binary.startText</code> uses the UTF-8 bytes of the supplied text. Pair a successful <code>enter</code>, <code>readTag</code> or <code>readCount</code> with <code>leave</code> after reading the contents of that level.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Binary.encode :: a -&gt; Array(u8) where BinaryCodec(a)
+Binary.decode :: Array(u8) -&gt; Result(Binary.Error, a) where BinaryCodec(a)
+Binary.decodeWithLimits :: usize -&gt; usize -&gt; Array(u8) -&gt; Result(Binary.Error, a) where BinaryCodec(a)
+Binary.start :: Array(u8) -&gt; Binary.Input
+Binary.startText :: Text -&gt; Binary.Input
+Binary.offset :: Binary.Input -&gt; usize
+Binary.done :: Binary.Input -&gt; bool
+Binary.enter :: Binary.Input -&gt; Result(Binary.Error, Binary.Input)
+Binary.leave :: Binary.Input -&gt; Binary.Input
+Binary.putIndex :: Array(u8) -&gt; usize -&gt; Array(u8)
+Binary.readIndex :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.readTag :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.unknownTag :: Binary.Input -&gt; usize -&gt; Binary.Error
+Binary.putText :: Array(u8) -&gt; Text -&gt; Array(u8)
+Binary.readText :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Text))
+Binary.putBytes :: Array(u8) -&gt; Array(u8) -&gt; Array(u8)
+Binary.readBytes :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Array(u8)))
+Binary.readFixed :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, a)) where ScalarInteger(a)
+Binary.readFlag :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, bool))
+Binary.putFlag :: Array(u8) -&gt; bool -&gt; Array(u8)
+Binary.readCount :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, usize))
+Binary.readArray :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, Array(a))) where BinaryCodec(a)
+Binary.writeArray :: Array(u8) -&gt; Array(a) -&gt; Array(u8) where BinaryCodec(a)
+writeBinary :: Array(u8) -&gt; a -&gt; Array(u8) where BinaryCodec(a)
+readBinary :: Binary.Input -&gt; Result(Binary.Error, (Binary.Input, a)) where BinaryCodec(a)
+Binary.At :: usize -&gt; Binary.Reason -&gt; Binary.Error
+Binary.InvalidTag :: usize -&gt; Binary.Reason
+Binary.Truncated :: Binary.Reason
+Binary.InvalidInteger :: Binary.Reason
+Binary.InvalidText :: Binary.Reason
+Binary.TrailingData :: Binary.Reason
+Binary.DepthLimit :: Binary.Reason
+Binary.ItemLimit :: Binary.Reason
+Binary.InvalidValue :: Binary.Reason
+</code></pre></div><p><code>validate</code> returns the first error. <code>Validation.At</code> stores a path from the outermost field to the failing value. <code>Validation.path</code> formats it as text such as <code>lines[1].quantity</code>. Positions start at zero. Pass the inclusive limit before the value to <code>minimum</code>, <code>maximum</code>, <code>minLength</code> and <code>maxLength</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>validate :: a -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.path :: Validation.Error -&gt; Text
+Validation.atField :: Text -&gt; Result(Validation.Error, ()) -&gt; Result(Validation.Error, ())
+Validation.atIndex :: usize -&gt; Result(Validation.Error, ()) -&gt; Result(Validation.Error, ())
+Validation.minimum :: a -&gt; a -&gt; Result(Validation.Error, ()) where Ordered(a)
+Validation.maximum :: a -&gt; a -&gt; Result(Validation.Error, ()) where Ordered(a)
+Validation.nonEmpty :: usize -&gt; Result(Validation.Error, ())
+Validation.minLength :: usize -&gt; usize -&gt; Result(Validation.Error, ())
+Validation.maxLength :: usize -&gt; usize -&gt; Result(Validation.Error, ())
+Validation.require :: bool -&gt; Result(Validation.Error, ())
+Validation.element :: usize -&gt; a -&gt; Result(Validation.Error, usize) where Validate(a)
+Validation.entry :: usize -&gt; a -&gt; b -&gt; Result(Validation.Error, usize) where Validate(a), Validate(b)
+Validation.array :: Array(a) -&gt; usize -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.list :: List(a) -&gt; usize -&gt; Result(Validation.Error, ()) where Validate(a)
+Validation.At :: List(Validation.Segment) -&gt; Validation.Reason -&gt; Validation.Error
+Validation.Field :: Text -&gt; Validation.Segment
+Validation.Item :: usize -&gt; Validation.Segment
+Validation.Below :: Text -&gt; Validation.Reason
+Validation.Above :: Text -&gt; Validation.Reason
+Validation.Empty :: Validation.Reason
+Validation.TooShort :: usize -&gt; Validation.Reason
+Validation.TooLong :: usize -&gt; Validation.Reason
+Validation.Rejected :: Validation.Reason
+</code></pre></div><h2 id="unicode-and-json">Unicode and JSON</h2>
 <p><code>Json.decode</code> selects a <code>Deserialize</code> instance from the expected result type. Decode errors can identify the path to the value that failed. The <a href="../source/stdlib/json.eidos.html">JSON module</a> also exposes lower-level operations on JSON values.</p>
+<p><code>Unicode.validPrefix(bytes)</code> counts the bytes in the longest valid UTF-8 prefix. A partial character at the end contributes no bytes.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Json.At :: usize -&gt; List(Json.Segment) -&gt; Json.Reason -&gt; Json.Error
 Json.Boolean :: Json.Kind
 Json.DepthLimit :: Json.Reason
@@ -71,6 +214,7 @@ Json.bigInteger :: Json.Value -&gt; Result(Json.Error, BigInt.BigInt)
 Json.decode :: Text -&gt; Result(Json.Error, a) where Deserialize(a)
 Json.decodeArray :: Json.Value -&gt; Result(Json.Error, Array(a)) where Deserialize(a)
 Json.decodeField :: Text -&gt; Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
+Json.decodeMapped :: Text -&gt; List(Text) -&gt; Option(() -&gt; a) -&gt; Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
 Json.decodeRecord :: Json.Value -&gt; List(Text) -&gt; (Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
 Json.decodeTagged :: Json.Value -&gt; (Text -&gt; usize -&gt; Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
 Json.entries :: Json.Value -&gt; Result(Json.Error, Array((Text, usize, Json.Value)))
@@ -101,7 +245,10 @@ Unicode.fromScalar :: u32 -&gt; Result(Unicode.Error, Text)
 Unicode.fromScalars :: Array(u32) -&gt; Result(Unicode.Error, Text)
 Unicode.fromUtf16 :: Array(u16) -&gt; Result(Unicode.Error, Text)
 Unicode.graphemes :: Text -&gt; Array(Text)
+Unicode.graphemeCount :: Text -&gt; usize
+Unicode.foldGraphemes :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt;{e1} a
 Unicode.isScalar :: u32 -&gt; bool
+Unicode.validPrefix :: Array(u8) -&gt; usize
 Unicode.normalize :: Unicode.Form -&gt; Text -&gt; Text
 Unicode.scalars :: Text -&gt; Array(u32)
 Unicode.surrogatePair :: u16 -&gt; u16 -&gt; Option(u32)
@@ -142,6 +289,15 @@ Result.zip :: Result(a, b) -&gt; Result(a, c) -&gt; Result(a, (b, c))
 Result.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Result(d, a) -&gt; Result(d, b) -&gt;{e1} Result(d, c)
 </code></pre></div><h2 id="command-line-and-text">Command line and text</h2>
 <p><code>args</code> returns arguments in order. <code>println</code> adds a newline to the output of <code>print</code>. <code>trace</code> also returns its input. <code>show</code> produces display text and <code>parseInt</code> returns <code>None</code> on failure. In the <a href="../source/stdlib/text.eidos.html">text module</a>, <code>slice</code> uses a half-open byte range, <code>fromBytes</code> validates UTF-8, and <code>jsonString</code> adds quotes and escapes control characters. Search and split functions take the pattern first.</p>
+<p>Use <code>Text.lineCount(s)</code>, <code>Text.splitCount(p, s)</code> and <code>Unicode.graphemeCount(s)</code> for the sizes of <code>Text.lines(s)</code>, <code>Text.split(p, s)</code> and <code>Unicode.graphemes(s)</code>. To process each part in source order, use <code>Text.foldLines</code>, <code>Text.foldSplit</code> or <code>Unicode.foldGraphemes</code>. Each fold calls <code>step(accumulator, part)</code> with the same boundaries as the corresponding array operation. A final newline adds no extra line. Adjacent and trailing delimiters count as empty fields.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    fields <b class="op">:=</b> <b class="value">&quot;tea,,water,&quot;</b>;
+    lengths <b class="op">:=</b> <b class="type">Text</b>.foldSplit(<b class="key">fn</b>(<b class="fn">n</b>, field) { <b class="fn">n</b> + <b class="type">Text</b>.byteLength(field) }, <b class="value">0</b>, <b class="value">&quot;,&quot;</b>, fields);
+    (<b class="type">Text</b>.lineCount(<b class="value">&quot;a\r\nb\n&quot;</b>), <b class="type">Text</b>.splitCount(<b class="value">&quot;,&quot;</b>, fields), lengths)
+}
+</code></pre></div><p>This returns <code>(2, 4, 8)</code>.</p>
+<p>Here the callback only reads the byte length of each field. A native build can pass that length directly, avoiding a text allocation for each field. Look for <code>byte lengths only</code> in <code>--memory-report</code>. Callbacks that store fields still receive the text.</p>
+<p>You can also count lines with <code>size(Text.lines(s))</code> or read the first trimmed field with <code>Text.split(&quot;|&quot;, &quot; tea | milk &quot;).map(Text.trim)[0]</code>. The latter returns <code>Some(&quot;tea&quot;)</code>. Native builds can skip the array in both expressions. Check <code>P301</code> in the <a href="compiler.html#locate-costs-in-source-code">performance report</a>.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Text.byteLength :: Text -&gt; usize
 Text.bytes :: Text -&gt; Array(u8)
 Text.concat :: Array(Text) -&gt; Text
@@ -152,23 +308,43 @@ Text.isEmpty :: Text -&gt; bool
 Text.join :: Text -&gt; Array(Text) -&gt; Text
 Text.jsonString :: Text -&gt; Text
 Text.lines :: Text -&gt; Array(Text)
+Text.lineCount :: Text -&gt; usize
+Text.foldLines :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt;{e1} a
 Text.replace :: Text -&gt; Text -&gt; Text -&gt; Text
 Text.scalarCount :: Text -&gt; usize
 Text.slice :: Text -&gt; usize -&gt; usize -&gt; Option(Text)
 Text.split :: Text -&gt; Text -&gt; Array(Text)
+Text.splitCount :: Text -&gt; Text -&gt; usize
+Text.foldSplit :: (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt; Text -&gt; Text -&gt;{e1} a
 Text.startsWith :: Text -&gt; Text -&gt; bool
 Text.trim :: Text -&gt; Text
-args :: () -&gt;{IO} Array(Text)
+args :: () -&gt;{IO.Arguments} Array(Text)
 parseInt :: Text -&gt; Option(i32)
-print :: a -&gt;{IO} ()
-println :: a -&gt;{IO} ()
+print :: a -&gt;{IO.ConsoleWrite} ()
+println :: a -&gt;{IO.ConsoleWrite} ()
 show :: a -&gt; Text
-trace :: a -&gt;{IO} a
+trace :: a -&gt;{IO.ConsoleWrite} a
 </code></pre></div><h2 id="arrays-and-lists">Arrays and lists</h2>
 <p><a href="../source/stdlib/array.eidos.html">Arrays</a> and <a href="../source/stdlib/list.eidos.html">lists</a> search in input order. <code>foldLeft</code> and <code>foldRight</code> start at opposite ends. <code>mapReverse</code> stores results in reverse order. Both <code>get</code> and <code>Array.get</code> return <code>None</code> for an invalid index. <code>range</code> excludes the upper bound. <code>Array.modify</code> validates the index before calling its callback. <code>tryFold</code> and <code>tryMap</code> stop at the first error. <code>partitionPoint</code> requires all matching elements to form a prefix. <code>buildArray</code> confines the effect of <code>push</code> to its builder callback.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Array.all :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
+<p>Use <code>Array.countBy</code> for a frequency table or <code>Array.foldBy</code> for one accumulator per key. Both return rows in first-seen order and skip the intermediate arrays of group members. For each input element, <code>foldBy</code> computes its key once and then calls <code>step(accumulator, item)</code> once. Each group starts with the supplied initial value. As with <code>groupBy</code>, each NaN forms its own group and signed zeros share a group.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> [<b class="value">7</b>, <b class="value">4</b>, <b class="value">3</b>, <b class="value">2</b>, <b class="value">5</b>];
+    byParity <b class="op">:=</b> x <b class="op">=&gt;</b> x % <b class="value">2</b>;
+    (<b class="type">Array</b>.countBy(byParity, xs), <b class="type">Array</b>.foldBy(byParity, <b class="key">fn</b>(<b class="fn">n</b>, x) { <b class="fn">n</b> + x }, <b class="value">0</b>, xs))
+}
+</code></pre></div><p>The result is <code>([(1, 3), (0, 2)], [(1, 15), (0, 6)])</code>.</p>
+<p>Use <code>Array.reduceBy</code> when the first item in each group can serve as its initial value. For the same input, <code>Array.reduceBy(byParity, fn(a, b) { a + b }, xs)</code> returns <code>[(1, 15), (0, 6)]</code>. It computes a key for every item and combines only the second and later items in each group. Empty input returns <code>[]</code>.</p>
+<p>When a range feeds only <code>Array.countBy</code>, <code>Array.foldBy</code> or <code>Array.reduceBy</code>, native code can skip the range array. For example, <code>Array.countBy(x =&gt; x % 2, range(0, 5))</code> returns <code>[(0, 3), (1, 2)]</code>. The program still stores a result for each distinct key.</p>
+<p><code>Array.concat(left, right)</code> appends the second array in order. The native compiler can turn <code>fold(Array.append, left, right)</code> into the same bulk operation. Both inputs keep their original values wherever you still use them.</p>
+<p>This program doubles the even numbers and returns their sum, <code>12</code>. The LLVM backend can combine the filter, integer projection and reduction in one traversal when only the sum is needed. If the program also uses the filtered array later, that array remains available.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> [<b class="value">1</b>, <b class="value">2</b>, <b class="value">3</b>, <b class="value">4</b>];
+    fold(<b class="key">fn</b>(s, x) { s + x }, <b class="value">0</b>, <b class="fn">map</b>(x <b class="op">=&gt;</b> x * <b class="value">2</b>, filter(x <b class="op">=&gt;</b> x % <b class="value">2</b> == <b class="value">0</b>, xs)))
+}
+</code></pre></div><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Array.all :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
 Array.any :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
 Array.append :: Array(a) -&gt; a -&gt; Array(a)
+Array.concat :: Array(a) -&gt; Array(a) -&gt; Array(a)
 Array.binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a)
 Array.distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a)
 Array.drop :: usize -&gt; Array(a) -&gt; Array(a)
@@ -180,6 +356,9 @@ Array.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} a
 Array.foldRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} b
 Array.get :: Array(a) -&gt; usize -&gt; Option(a)
 Array.groupBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array((b, Array(a))) where Ordered(b)
+Array.countBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array((b, usize)) where Ordered(b)
+Array.foldBy :: (a -&gt;{e0} b) -&gt; (c -&gt; a -&gt;{e0} c) -&gt; c -&gt; Array(a) -&gt;{e0} Array((b, c)) where Ordered(b)
+Array.reduceBy :: (a -&gt;{e0} b) -&gt; (a -&gt; a -&gt;{e0} a) -&gt; Array(a) -&gt;{e0} Array((b, a)) where Ordered(b)
 Array.isEmpty :: Array(a) -&gt; bool
 Array.lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
 Array.mapIndexed :: (usize -&gt; a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(b)
@@ -191,12 +370,15 @@ Array.reverse :: Array(a) -&gt; Array(a)
 Array.scanLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} Array(a)
 Array.scanRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} Array(b)
 Array.size :: Array(a) -&gt; usize
+Array.slice :: Array(a) -&gt; usize -&gt; usize -&gt; Option(Array(a))
 Array.sort :: Array(a) -&gt; Array(a) where Ordered(a)
 Array.sortBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(a) where Ordered(b)
 Array.span :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} (Array(a), Array(a))
 Array.take :: usize -&gt; Array(a) -&gt; Array(a)
 Array.takeWhile :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Array(a)
 Array.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Array(b) -&gt;{e1} Result(c, a)
+Array.tryFold2 :: ((a, b, c) -&gt;{e0} Result(d, a)) -&gt; a -&gt; Array(b) -&gt; Array(c) -&gt;{e0} Result(d, a)
+Array.tryForEach :: (a -&gt;{e0} Result(b, c)) -&gt; Array(a) -&gt;{e0} Result(b, ())
 Array.tryMap :: (a -&gt;{e0} Result(b, c)) -&gt; Array(a) -&gt;{e0} Result(b, Array(c))
 Array.unzip :: Array((a, b)) -&gt; (Array(a), Array(b))
 Array.upperBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
@@ -204,6 +386,7 @@ Array.zip :: Array(a) -&gt; Array(b) -&gt; Array((a, b))
 Array.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e1} Array(c)
 List.all :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
 List.any :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
+List.append :: List(a) -&gt; a -&gt; List(a)
 List.drop :: usize -&gt; List(a) -&gt; List(a)
 List.dropWhile :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} List(a)
 List.filterMap :: (a -&gt;{e0} Option(b)) -&gt; List(a) -&gt;{e0} List(b)
@@ -239,18 +422,22 @@ len :: Array(a) -&gt; i32
 push :: Builder(a) -&gt; a -&gt;{Build} ()
 range :: i32 -&gt; i32 -&gt; Array(i32)
 </code></pre></div><h2 id="queues-maps-and-sets">Queues, maps and sets</h2>
-<p><a href="../source/stdlib/containers.eidos.html">Queues</a> are first in, first out. <code>dequeue</code> returns the front element and the remaining queue, or <code>None</code> for an empty queue. Operations cost amortized constant time when each step uses the latest version. Repeatedly removing from the same old version may reverse the same list more than once.</p>
-<p>Ordered maps and sets use persistent AVL trees. Lookup, insertion and deletion follow a path of at most the tree height. An existing key receives the new value. Sets ignore duplicates. A NaN key has no total order, so fallible operations return <code>Err(InvalidKey)</code>. Older insertion functions can produce warning <code>W104</code>. <code>entries</code>, <code>foldLeft</code> and set conversion to an array visit keys in ascending order. Queues, ordered maps and sets store their size.</p>
+<p><code>tryFold</code> visits elements in the same order as <code>foldLeft</code> and stops at the first <code>Err</code>. A queue visits the front first. A <code>Dict</code> or <code>Set</code> visits keys in ascending order. Do not rely on the traversal order of a hash map or hash set. An empty collection returns <code>Ok(start)</code> without calling the step function.</p>
+<p><a href="../source/stdlib/containers.eidos.html">Queues</a> are first in, first out. <code>dequeue</code> returns the front element and the remaining queue, or <code>None</code> for an empty queue. Operations cost amortized constant time when each step uses the latest version. An enqueue can copy the backing array if you keep the old queue. A dequeue occasionally copies the remaining elements to reclaim space.</p>
+<p>Ordered maps and sets normally use persistent AVL trees. When a bulk-built integer dictionary is only used for point lookups, the LLVM backend can build an index into the key-value pairs. Long collision chains trigger a stable sort followed by binary search. The last value for a repeated key wins. Lookup, insertion and deletion follow a path of at most the tree height. An existing key receives the new value. Sets ignore duplicates. A NaN key has no total order, so fallible operations return <code>Err(InvalidKey)</code>. The compiler can warn with <code>W104</code> when <code>Dict.insert</code>, <code>Set.insert</code> or <code>Dict.update</code> may encounter a NaN. <code>entries</code>, <code>foldLeft</code> and set conversion to an array visit keys in ascending order. Queues, ordered maps and sets store their size.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Dict.InvalidKey :: Dict.KeyError
 Dict.contains :: Dict.Map(a, b) -&gt; a -&gt; bool where Ordered(a)
 Dict.difference :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.empty :: () -&gt; Dict.Map(a, b)
 Dict.entries :: Dict.Map(a, b) -&gt; Array((a, b))
+Dict.mapEntries :: (a -&gt; b -&gt;{e1} c) -&gt; Dict.Map(a, b) -&gt;{e1} Array(c)
 Dict.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; Dict.Map(a, b) -&gt;{e1} Dict.Map(a, b) where Ordered(a)
 Dict.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; Dict.Map(b, c) -&gt;{e2} a
+Dict.tryFold :: (a -&gt; b -&gt; c -&gt;{e2} Result(d, a)) -&gt; a -&gt; Dict.Map(b, c) -&gt;{e2} Result(d, a)
 Dict.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.get :: Dict.Map(a, b) -&gt; a -&gt; Option(b) where Ordered(a)
 Dict.insert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.insertIfAbsent :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.intersection :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.isEmpty :: Dict.Map(a, b) -&gt; bool
 Dict.keys :: Dict.Map(a, b) -&gt; Array(a)
@@ -259,6 +446,13 @@ Dict.remove :: Dict.Map(a, b) -&gt; a -&gt; Dict.Map(a, b) where Ordered(a)
 Dict.size :: Dict.Map(a, b) -&gt; usize
 Dict.tryGet :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Ordered(a)
 Dict.tryInsert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryInsertIfAbsent :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.update :: Dict.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.updateWith :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} b) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.Map.update :: a -&gt; b -&gt; (b -&gt;{e2} b) -&gt; Dict.Map(a, b) -&gt;{e2} Dict.Map(a, b) where Ordered(a)
+Dict.tryUpdate :: Dict.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryUpdateWith :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.Map.tryUpdate :: a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt; Dict.Map(a, b) -&gt;{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.tryRemove :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.unionWith :: (a -&gt; a -&gt;{e1} a) -&gt; Dict.Map(b, a) -&gt; Dict.Map(b, a) -&gt;{e1} Dict.Map(b, a) where Ordered(b)
 Dict.unite :: Dict.Map(a, b) -&gt; Dict.Map(a, b) -&gt; Dict.Map(a, b) where Ordered(a)
@@ -267,6 +461,7 @@ Queue.dequeue :: Queue.Queue(a) -&gt; Option((a, Queue.Queue(a)))
 Queue.empty :: () -&gt; Queue.Queue(a)
 Queue.enqueue :: Queue.Queue(a) -&gt; a -&gt; Queue.Queue(a)
 Queue.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Queue.Queue(b) -&gt;{e1} a
+Queue.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Queue.Queue(b) -&gt;{e1} Result(c, a)
 Queue.fromArray :: Array(a) -&gt; Queue.Queue(a)
 Queue.isEmpty :: Queue.Queue(a) -&gt; bool
 Queue.map :: (a -&gt;{e0} b) -&gt; Queue.Queue(a) -&gt;{e0} Queue.Queue(b)
@@ -277,6 +472,7 @@ Set.contains :: Set.Set(a) -&gt; a -&gt; bool where Ordered(a)
 Set.difference :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
 Set.empty :: () -&gt; Set.Set(a)
 Set.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Set.Set(b) -&gt;{e1} a
+Set.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Set.Set(b) -&gt;{e1} Result(c, a)
 Set.fromArray :: Array(a) -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
 Set.insert :: Set.Set(a) -&gt; a -&gt; Set.Set(a) where Ordered(a)
 Set.intersection :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
@@ -291,16 +487,26 @@ Set.tryInsert :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) wher
 Set.tryRemove :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
 Set.unite :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
 </code></pre></div><h2 id="hash-maps-and-hash-sets">Hash maps and hash sets</h2>
-<p><a href="../source/stdlib/hash.eidos.html">Hash containers</a> accept a built-in hash function or a custom pure function. Equal keys must have the same hash. A collision alone does not establish equality.</p>
+<p><a href="../source/stdlib/hash.eidos.html">Hash containers</a> accept a built-in hash function or a custom pure function. Equal keys must have the same hash. A collision alone does not establish equality. Probing checks neighboring slots, so heavy collisions can make lookup linear. Iteration order can change after updates. On the LLVM backend, a small update to a large shared table can copy just the affected pages and their index. The underlying table can keep replaced values alive. Updates to small tables, widespread changes and resizing can still copy the full table. Ordered maps and sets can reuse nodes that no other version needs. Earlier versions keep their original contents.</p>
+<p>Use <code>counts.update(word, 0, n =&gt; n + 1)</code> with either an ordered map or a hash map. The map looks up the key once and supplies the initial value <code>0</code> only when the key is absent. The example returns <code>(Some(1), Some(2))</code>. The earlier count remains visible in the original map.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    before <b class="op">:=</b> <b class="type">Dict</b>.insert(<b class="type">Dict</b>.empty(), <b class="value">&quot;tea&quot;</b>, <b class="value">1</b>);
+    after <b class="op">:=</b> before.update(<b class="value">&quot;tea&quot;</b>, <b class="value">0</b>, <b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> + <b class="value">1</b>);
+    (<b class="type">Dict</b>.get(before, <b class="value">&quot;tea&quot;</b>), <b class="type">Dict</b>.get(after, <b class="value">&quot;tea&quot;</b>))
+}
+</code></pre></div><p>Use <code>counts.tryUpdate(word, 0, n =&gt; Some(n + 1))</code> when the callback can decline the change. Returning <code>None</code> gives you the original map inside <code>Ok</code>. An absent key stays absent. Invalid keys skip the callback. The <code>tryUpdate</code> method reports <code>Err(Dict.InvalidKey)</code> and the <code>update</code> method keeps the original map. The function forms are <code>Dict.updateWith</code>, <code>Dict.tryUpdateWith</code>, <code>HashMap.updateWith</code> and <code>HashMap.tryUpdateWith</code>.</p>
+<p>The three-argument functions <code>Dict.update</code>, <code>HashMap.update</code> and their <code>tryUpdate</code> variants take no initial value. Their callbacks receive an <code>Option</code> and <strong>returning <code>None</code> removes an existing key</strong>. Use <code>Dict.insertIfAbsent</code>, <code>Dict.tryInsertIfAbsent</code> or <code>HashMap.tryInsertIfAbsent</code> to fill a missing entry without overwriting one.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Hash.bytes :: Array(u8) -&gt; u64
 Hash.integer :: a -&gt; u64 where ScalarInteger(a)
 HashMap.contains :: HashMap.Map(a, b) -&gt; a -&gt; bool where Equatable(a)
 HashMap.difference :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
 HashMap.empty :: () -&gt; HashMap.Map(a, b) where Hashable(a)
 HashMap.entries :: HashMap.Map(a, b) -&gt; Array((a, b))
+HashMap.mapEntries :: (a -&gt; b -&gt;{e1} c) -&gt; HashMap.Map(a, b) -&gt;{e1} Array(c)
 HashMap.equal :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; bool where Equatable(a), Equatable(b)
 HashMap.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; HashMap.Map(a, b) -&gt;{e1} HashMap.Map(a, b) where Equatable(a)
 HashMap.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; HashMap.Map(b, c) -&gt;{e2} a
+HashMap.tryFold :: (a -&gt; b -&gt; c -&gt;{e2} Result(d, a)) -&gt; a -&gt; HashMap.Map(b, c) -&gt;{e2} Result(d, a)
 HashMap.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a), Hashable(a)
 HashMap.get :: HashMap.Map(a, b) -&gt; a -&gt; Option(b) where Equatable(a)
 HashMap.intersection :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
@@ -308,6 +514,13 @@ HashMap.isEmpty :: HashMap.Map(a, b) -&gt; bool
 HashMap.size :: HashMap.Map(a, b) -&gt; usize
 HashMap.tryGet :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Equatable(a)
 HashMap.tryInsert :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryInsertIfAbsent :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.update :: HashMap.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.updateWith :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} b) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.Map.update :: a -&gt; b -&gt; (b -&gt;{e2} b) -&gt; HashMap.Map(a, b) -&gt;{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.tryUpdate :: HashMap.Map(a, b) -&gt; a -&gt; (Option(b) -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryUpdateWith :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.Map.tryUpdate :: a -&gt; b -&gt; (b -&gt;{e2} Option(b)) -&gt; HashMap.Map(a, b) -&gt;{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.tryRemove :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.unite :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; HashMap.Map(a, b) where Equatable(a)
 HashMap.withHasher :: (a -&gt; u64) -&gt; HashMap.Map(a, b)
@@ -315,6 +528,8 @@ HashSet.contains :: HashSet.Set(a) -&gt; a -&gt; bool where Equatable(a)
 HashSet.difference :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
 HashSet.empty :: () -&gt; HashSet.Set(a) where Hashable(a)
 HashSet.equal :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; bool where Equatable(a)
+HashSet.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; HashSet.Set(b) -&gt;{e1} a
+HashSet.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; HashSet.Set(b) -&gt;{e1} Result(c, a)
 HashSet.fromArray :: Array(a) -&gt; Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
 HashSet.intersection :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
 HashSet.isEmpty :: HashSet.Set(a) -&gt; bool
@@ -345,7 +560,34 @@ Graph.remove :: Graph(a) -&gt; NodeId -&gt; Graph(a)
 Graph.size :: Graph(a) -&gt; usize
 Graph.transpose :: Graph(a) -&gt; Graph(a)
 Graph.update :: Graph(a) -&gt; NodeId -&gt; a -&gt; Graph(a)
-</code></pre></div><h2 id="arbitrary-precision-integers">Arbitrary-precision integers</h2>
+</code></pre></div><h2 id="floating-point-bit-patterns">Floating-point bit patterns</h2>
+<p><code>Float.bits32</code> and <code>Float.bits64</code> return the IEEE 754 representation of a value. <code>Float.fromBits32</code> and <code>Float.fromBits64</code> interpret the same bits as a float. Use the matching width to preserve signed zero and NaN payloads when moving data between a float and an integer.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Float.bits32 :: f32 -&gt; u32
+Float.bits64 :: f64 -&gt; u64
+Float.fromBits32 :: u32 -&gt; f32
+Float.fromBits64 :: u64 -&gt; f64
+</code></pre></div><h2 id="exact-binary-floating-point-encoding">Exact binary floating-point encoding</h2>
+<p><a href="../source/stdlib/float_format.eidos.html">FloatFormat</a> converts signed decimal or hexadecimal input directly to little-endian bytes. For example, <code>FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, &quot;0x1p-16445&quot;)</code> returns <code>Ok</code> with a one followed by nine zero bytes. Use <code>encodeRatio</code> for a quotient of two signed <code>BigInt.BigInt</code> values. A zero denominator produces <code>Err(DivisionByZero)</code>. The encoder rounds once, after selecting the destination precision.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">FloatFormat</b>.<b class="type">DivisionByZero</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> bool <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="type">InvalidFormat</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">InvalidLiteral</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">NearestAway</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">NearestEven</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">OutOfRange</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Error</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardNegative</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardPositive</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="type">TowardZero</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary128</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary16</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary32</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">binary64</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">extended80</b> <b class="op">::</b> () <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Format</b>
+<b class="type">FloatFormat</b>.<b class="fn">encode</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b> <b class="op">-&gt;</b> <b class="type">Text</b> <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">FloatFormat</b>.<b class="type">Error</b>, <b class="type">Array</b>(<b class="type">u8</b>))
+<b class="type">FloatFormat</b>.<b class="fn">encodeRatio</b> <b class="op">::</b> <b class="type">FloatFormat</b>.<b class="type">Format</b> <b class="op">-&gt;</b> <b class="type">FloatFormat</b>.<b class="type">Rounding</b> <b class="op">-&gt;</b> <b class="type">BigInt</b>.<b class="type">BigInt</b> <b class="op">-&gt;</b> <b class="type">BigInt</b>.<b class="type">BigInt</b> <b class="op">-&gt;</b> <b class="type">Result</b>(<b class="type">FloatFormat</b>.<b class="type">Error</b>, <b class="type">Array</b>(<b class="type">u8</b>))
+</code></pre></div><p>Use <code>binary16()</code>, <code>binary32()</code>, <code>binary64()</code>, <code>extended80()</code> or <code>binary128()</code>. The 80-bit encoding includes the explicit integer bit and occupies ten bytes. The caller adds ABI padding. <code>Format(precision, minExponent, maxExponent, explicitInteger)</code> accepts 2 to 65536 significant bits including the leading bit and ordered normal exponent bounds from −65535 to 65535. Exponent code zero denotes zero and subnormals. Normal codes start at one. The next code after the last normal denotes infinity. The sign follows the exponent. Unused high bits are zero.</p>
+<p>The modes are <code>NearestEven</code>, <code>NearestAway</code>, <code>TowardZero</code>, <code>TowardPositive</code> and <code>TowardNegative</code>. The nearest modes differ only on ties. Decimal input uses an optional <code>e</code> exponent. Hexadecimal input starts with <code>0x</code> and accepts a binary <code>p</code> exponent. Uppercase letters are accepted. Whitespace, suffixes and nonfinite spellings produce <code>InvalidLiteral</code>. Invalid parameters produce <code>InvalidFormat</code>. An intermediate exponent outside the implementation's integer range can produce <code>OutOfRange</code>.</p>
+<h2 id="arbitrary-precision-integers">Arbitrary-precision integers</h2>
 <p><a href="../source/stdlib/bigint.eidos.html"><code>BigInt.BigInt</code></a> is a signed integer that grows at runtime. Use <code>BigInt.parse</code> for decimal text and <code>BigInt.fromInt</code> for an exact conversion from a fixed-width value. <code>BigInt.divRem</code> truncates the quotient toward zero. The remainder is zero or has the sign of the dividend. A zero divisor returns <code>Err(BigInt.DivisionByZero)</code>. See the <a href="../source/examples/bigint.eidos.html">arithmetic and serialization example</a>.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>BigInt.DivisionByZero :: BigInt.DivisionError
 BigInt.abs :: BigInt.BigInt -&gt; BigInt.BigInt
@@ -405,6 +647,7 @@ Decimal.toText :: Decimal.Decimal -&gt; Text
 </code></pre></div><h2 id="numbers-and-vectors">Numbers and vectors</h2>
 <p>The <a href="../source/examples/integer_bytes.eidos.html">integer conversion example</a> covers parsing, byte order and three narrowing policies. <code>ScalarInteger(a)</code> constrains a scalar integer. The result type determines signedness and width. <code>Int.ParseError</code> distinguishes empty input, an invalid digit, overflow and a minus sign on an unsigned value. The <a href="arithmetic.html">arithmetic guide</a> covers error offsets and padding bits.</p>
 <p>Checked operations return <code>None</code> on overflow. Saturating operations clamp to the target range. <code>fma</code> rounds the product and sum once. The <a href="../source/examples/simd.eidos.html">SIMD example</a> shows splats, lane selection and conversions. <code>load</code> returns <code>None</code> if too few elements remain.</p>
+<p><code>Int.toF32</code> rounds a fixed-width integer directly to the nearest binary32 value. Ties go to the even significand. For example, <code>16777217</code> rounds to <code>16777216.0</code> and <code>16777219</code> rounds to <code>16777220.0</code>. Overflow produces signed infinity. <code>Int.toF32Vector</code> applies the same rule independently to each lane, preserving the lane count. Neither operation rounds through binary64.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Ord.clamp :: a -&gt; a -&gt; a -&gt; Option(a) where Ordered(a)
 Ord.max :: a -&gt; a -&gt; a where Ordered(a)
 Ord.min :: a -&gt; a -&gt; a where Ordered(a)
@@ -433,6 +676,8 @@ Int.shiftRight :: a -&gt; usize -&gt; a where ScalarInteger(a)
 Int.sqrt :: a -&gt; Option(a) where ScalarInteger(a)
 Int.toBytesBE :: a -&gt; Array(u8) where ScalarInteger(a)
 Int.toBytesLE :: a -&gt; Array(u8) where ScalarInteger(a)
+Int.toF32 :: a -&gt; f32 where ScalarInteger(a)
+Int.toF32Vector :: Simd(a, n) -&gt; Simd(f32, n) where ScalarInteger(a)
 Int.width :: a -&gt; usize where ScalarInteger(a)
 Int.wrapCast :: a -&gt; b where ScalarInteger(a), ScalarInteger(b)
 checkedAdd :: a -&gt; a -&gt; Option(a) where Integer(a)
@@ -466,8 +711,8 @@ Calendar.parts :: Calendar.Date -&gt; (i32, i32, i32)
 Calendar.timeParts :: Calendar.DateTime -&gt; (i32, i32, i32, i32, i32)
 Calendar.toUnixMillis :: Calendar.DateTime -&gt; i64
 Calendar.weekday :: Calendar.Date -&gt; i32
-Clock.monotonicNanos :: () -&gt;{IO} Option(u64)
-Clock.unixMillis :: () -&gt;{IO} Option(i64)
+Clock.monotonicNanos :: () -&gt;{IO.Clock} Option(u64)
+Clock.unixMillis :: () -&gt;{IO.Clock} Option(i64)
 TimeZone.at :: TimeZone.Zone -&gt; i64 -&gt; Result(Calendar.Error, Calendar.DateTime)
 TimeZone.fixed :: i32 -&gt; Result(Calendar.Error, TimeZone.Zone)
 TimeZone.fromTransitions :: i32 -&gt; Array((i64, i32)) -&gt; Result(Calendar.Error, TimeZone.Zone)
@@ -479,23 +724,38 @@ TimeZone.version :: () -&gt; Text
 <p>The <a href="../source/stdlib/random.eidos.html">random module</a> passes generator state explicitly. Supply a fixed seed to reproduce a sequence, or request a seed from the host with <code>Random.fromSystem</code>.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Random.below :: u64 -&gt; Random.State -&gt; Option((u64, Random.State))
 Random.choose :: Array(a) -&gt; Random.State -&gt; Option((a, Random.State))
-Random.fromSystem :: () -&gt;{IO} Option(Random.State)
+Random.fromSystem :: () -&gt;{IO.Entropy} Option(Random.State)
 Random.nextBool :: Random.State -&gt; (bool, Random.State)
 Random.nextU64 :: Random.State -&gt; (u64, Random.State)
 Random.seed :: u64 -&gt; Random.State
 Random.shuffle :: Array(a) -&gt; Random.State -&gt; (Array(a), Random.State)
-Random.systemSeed :: () -&gt;{IO} Option(u64)
+Random.systemSeed :: () -&gt;{IO.Entropy} Option(u64)
 </code></pre></div><h2 id="environment-directories-and-processes">Environment, directories and processes</h2>
+<p>Use <code>Process.runTool(program, args)</code> when the parent needs its own input and output for a protocol. The child sees end of input. Both its output and its diagnostics go to the parent's standard error. <code>Process.captureToFile(program, args, path)</code> also closes input, sends standard output to a new file and leaves diagnostics on standard error. An existing destination causes an error.</p>
+<p>An entry can return <a href="compiler.html#entry-point-types"><code>Process.status(code)</code></a> to select an exit code. The function constructs a value and lets normal cleanup finish. <code>Process.run</code> reports the actual outcome of a child process.</p>
+<p><code>Process.id()</code> returns the current process ID. <code>Thread.sleepMillis(ms)</code> blocks the calling thread for a scheduler-dependent interval. Both require an operating system. The <a href="compiler.html">freestanding LLVM backend</a> supports them on Windows and Linux without a C runtime.</p>
 <p><a href="../source/stdlib/system.eidos.html">System operations</a> report invalid input, permissions, path and encoding failures through <code>System.Error</code>. <code>Env.lookup</code> distinguishes a missing variable, <code>Ok(None)</code>, from an empty value, <code>Ok(Some(&quot;&quot;))</code>.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Directory.create :: Text -&gt;{IO} Result(System.Error, ())
-Directory.current :: () -&gt;{IO} Result(System.Error, Text)
-Directory.list :: Text -&gt;{IO} Result(System.Error, Array(Text))
-Directory.removeEmpty :: Text -&gt;{IO} Result(System.Error, ())
-Env.get :: Text -&gt;{IO} Result(System.Error, Text)
-Env.lookup :: Text -&gt;{IO} Result(System.Error, Option(Text))
+<p><code>Console.readBytes</code> reads the requested byte count from standard input or returns the bytes received before EOF. Negative counts and read errors return <code>None</code>. <code>Console.writeBytes</code> and <code>Console.errorBytes</code> write binary data to standard output and standard error respectively. Their text counterparts use UTF-8.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Console.readBytes :: i32 -&gt;{IO.ConsoleRead} Option(Array(u8))
+Console.writeBytes :: Array(u8) -&gt;{IO.ConsoleWrite} bool
+Console.errorBytes :: Array(u8) -&gt;{IO.ConsoleWrite} bool
+Console.writeText :: Text -&gt;{IO.ConsoleWrite} bool
+Console.errorText :: Text -&gt;{IO.ConsoleWrite} bool
+Directory.create :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+Directory.current :: () -&gt;{IO.Environment} Result(System.Error, Text)
+Directory.list :: Text -&gt;{IO.FileRead} Result(System.Error, Array(Text))
+Directory.removeEmpty :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+Env.get :: Text -&gt;{IO.Environment} Result(System.Error, Text)
+Env.lookup :: Text -&gt;{IO.Environment} Result(System.Error, Option(Text))
 Process.Exited :: u32 -&gt; Process.Exit
 Process.Signaled :: i32 -&gt; Process.Exit
-Process.run :: Text -&gt; Array(Text) -&gt;{IO} Result(System.Error, Process.Exit)
+Process.id :: () -&gt;{IO.Process} u32
+Process.run :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Process.Exit)
+Process.runToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
+Process.runTool :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Process.Exit)
+Process.captureToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
+Process.status :: u8 -&gt; Process.Status
+Thread.sleepMillis :: u32 -&gt;{IO.Sleep} ()
 System.AlreadyExists :: System.Error
 System.InvalidArgument :: System.Error
 System.InvalidEncoding :: System.Error
@@ -507,6 +767,63 @@ System.NotFound :: System.Error
 System.Other :: System.Error
 System.PermissionDenied :: System.Error
 System.Unavailable :: System.Error
+</code></pre></div><h2 id="native-memory">Native memory</h2>
+<p><a href="../source/stdlib/memory.eidos.html">Memory.Address</a> is an opaque base address and remaining byte count. Creating a region or extracting its address requires <code>unsafe</code>. The caller must guarantee live, initialized RAM for the lifetime of all copies and prevent conflicting access. The constructor rejects null, empty, and overflowing ranges. Offsets are in bytes and must stay strictly inside the range. Reads return <code>None</code> and writes return <code>false</code> for out-of-bounds or misaligned accesses. Access requires freestanding LLVM. Use <code>Mmio</code> for device registers.</p>
+<p><a href="compiler.html#native-callbacks-in-applications">Native callbacks</a> carry the signature of an exported function in the opaque type <code>Memory.FunctionAddress(f)</code>. Use <code>Memory.functionValue</code> inside <code>unsafe</code> to extract the machine address. The integer no longer carries the signature. Check the receiving C interface, unregister the callback and wait for in-flight calls to finish before unloading the module.</p>
+<p>Use <code>Memory.withView</code> in an <code>unsafe</code> block to borrow a readable native buffer. The caller keeps it valid until the callback returns. The compiler rejects attempts to return the view, store it or capture it in an escaping closure. Invalid regions skip the callback and return <code>None</code>.</p>
+<p>In <a href="compiler.html#standalone-programs-on-windows-and-linux">standalone mode</a>, <code>Memory.withPages</code> requests virtual memory directly from the OS. <code>Memory.withBuffer</code> uses a <a href="../source/runtime/native/heap.eidos.html">general allocator</a> that pools small blocks in 64 KiB regions. Both take a byte count and lend zeroed storage aligned to at least 16 bytes. Zero size and allocation failures skip the callback and return <code>None</code>.</p>
+<p>The compiler prevents <code>Memory.Block</code> from escaping the callback. The runtime releases the storage when the callback returns. Reads and writes check bounds and natural alignment.</p>
+<p>The <a href="../source/runtime/native/heap.eidos.html">native allocator</a> retains the last available page in each of 10 size classes for reuse. Small allocations can retain up to 640 KiB of empty pages. The allocator can also keep up to 15 larger mappings with a combined requested size of at most 2,573,248 bytes before OS page rounding. <code>Memory.withBuffer</code> zeroes reused storage before invoking the callback.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Memory.functionValue :: Memory.FunctionAddress(f) -&gt; usize
+Memory.withBuffer :: usize -&gt; (Memory.Block -&gt;{e0} a) -&gt;{IO.Memory, ..e0} Option(a)
+Memory.withPages :: usize -&gt; (Memory.Block -&gt;{e0} a) -&gt;{IO.Memory, ..e0} Option(a)
+Memory.blockRead8 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.blockWrite8 :: Memory.Block -&gt; usize -&gt; u8 -&gt;{IO.Memory} bool
+Memory.blockRead16 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.blockWrite16 :: Memory.Block -&gt; usize -&gt; u16 -&gt;{IO.Memory} bool
+Memory.blockRead32 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.blockWrite32 :: Memory.Block -&gt; usize -&gt; u32 -&gt;{IO.Memory} bool
+Memory.blockRead64 :: Memory.Block -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.blockWrite64 :: Memory.Block -&gt; usize -&gt; u64 -&gt;{IO.Memory} bool
+Memory.withView :: usize -&gt; usize -&gt; (Memory.View -&gt;{e0} a) -&gt;{e0} Option(a)
+Memory.viewRead8 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.viewRead16 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.viewRead32 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.viewRead64 :: Memory.View -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.offset :: Memory.Address -&gt; usize -&gt; Option(Memory.Address)
+Memory.region :: usize -&gt; usize -&gt; Option(Memory.Address)
+Memory.size :: Memory.Address -&gt; usize
+Memory.value :: Memory.Address -&gt; usize
+Memory.read8 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u8)
+Memory.read16 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u16)
+Memory.read32 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u32)
+Memory.read64 :: Memory.Address -&gt; usize -&gt;{IO.Memory} Option(u64)
+Memory.write8 :: Memory.Address -&gt; usize -&gt; u8 -&gt;{IO.Memory} bool
+Memory.write16 :: Memory.Address -&gt; usize -&gt; u16 -&gt;{IO.Memory} bool
+Memory.write32 :: Memory.Address -&gt; usize -&gt; u32 -&gt;{IO.Memory} bool
+Memory.write64 :: Memory.Address -&gt; usize -&gt; u64 -&gt;{IO.Memory} bool
+</code></pre></div><h2 id="processor-and-device-registers">Processor and device registers</h2>
+<p>Hosted programs can use <code>Cpu.spinHint()</code> and <code>Cpu.memoryBarrier()</code>. The remaining operations require an <code>unsafe</code> block and a bare-metal LLVM target. Passing <code>--freestanding</code> on a hosted target keeps these restrictions in place. <a href="compiler.html#bare-metal-programming">The board example</a> isolates the hardware operations inside driver modules.</p>
+<p><code>Mmio</code> performs a volatile access at the specified width. The caller must supply a mapped, naturally aligned address and the correct access width and permissions for the device. Volatile access alone provides no atomicity or ordering guarantee. Use the barriers required by the device. <code>IoPort</code> requires x86_64. Interrupt control changes the maskable interrupt flag on x86_64 or the IRQ mask on AArch64. Install valid handlers before enabling interrupts.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Cpu.disableInterrupts :: () -&gt;{IO.Hardware} ()
+Cpu.enableInterrupts :: () -&gt;{IO.Hardware} ()
+Cpu.memoryBarrier :: () -&gt;{IO.Hardware} ()
+Cpu.spinHint :: () -&gt;{IO.Hardware} ()
+Cpu.waitForInterrupt :: () -&gt;{IO.Hardware} ()
+IoPort.read8 :: u16 -&gt;{IO.Hardware} u8
+IoPort.read16 :: u16 -&gt;{IO.Hardware} u16
+IoPort.read32 :: u16 -&gt;{IO.Hardware} u32
+IoPort.write8 :: u16 -&gt; u8 -&gt;{IO.Hardware} ()
+IoPort.write16 :: u16 -&gt; u16 -&gt;{IO.Hardware} ()
+IoPort.write32 :: u16 -&gt; u32 -&gt;{IO.Hardware} ()
+Mmio.read8 :: usize -&gt;{IO.Hardware} u8
+Mmio.read16 :: usize -&gt;{IO.Hardware} u16
+Mmio.read32 :: usize -&gt;{IO.Hardware} u32
+Mmio.read64 :: usize -&gt;{IO.Hardware} u64
+Mmio.write8 :: usize -&gt; u8 -&gt;{IO.Hardware} ()
+Mmio.write16 :: usize -&gt; u16 -&gt;{IO.Hardware} ()
+Mmio.write32 :: usize -&gt; u32 -&gt;{IO.Hardware} ()
+Mmio.write64 :: usize -&gt; u64 -&gt;{IO.Hardware} ()
 </code></pre></div><h2 id="paths">Paths</h2>
 <p><a href="../source/stdlib/path.eidos.html">Path operations</a> interpret text using the specified path rules. The functions are pure and can run at compile time.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Path.DevicePath :: Path.Error
@@ -523,6 +840,17 @@ Path.parent :: Path.Style -&gt; Text -&gt; Result(Path.Error, Option(Text))
 Path.separator :: Path.Style -&gt; Text
 </code></pre></div><h2 id="files-parallel-computation-and-foreign-callbacks">Files, parallel computation and foreign callbacks</h2>
 <p>Scoped file handles close when the callback returns. Simple reads and writes report failure as <code>None</code> and <code>false</code> respectively. The <code>try</code> variants return structured errors. <code>Parallel.join</code> returns the results of two pure callbacks in argument order. Foreign callbacks use registered handles. <code>withRegistered</code> unregisters the handle when the user callback returns.</p>
+<p><a href="../source/stdlib/file.eidos.html">File metadata</a> comes from one open handle. <code>metadata</code> and <code>modifiedTime</code> follow symbolic links. <code>symlinkMetadata</code> inspects the final link itself, even when its target has disappeared. <code>File.Metadata</code> exposes <code>size</code> in bytes as <code>u64</code>, <code>modified</code> as <code>File.Timestamp</code> and the Boolean fields <code>isFile</code>, <code>isDirectory</code> and <code>isSymlink</code>. For other file kinds all three can be false. <code>seconds</code> is a signed <code>i64</code> count since the Unix epoch, rounded down. <code>nanoseconds</code> is a <code>u32</code> from 0 through 999999999. File system resolution can be coarser. An empty path or embedded NUL returns <code>System.InvalidPath</code>. A missing file returns <code>System.NotFound</code>.</p>
+<p>Use <code>File.foldLines</code> to read a UTF-8 file one line at a time. It follows the splitting rules of <code>Text.lines</code> and processes the final line even without a terminating newline. An empty file returns the initial value inside <code>Ok</code>. This program counts nonempty lines.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    <b class="type">File</b>.foldLines(<b class="value">&quot;input.txt&quot;</b>, <b class="key">fn</b>(<b class="fn">n</b>, line) {
+        <b class="key">match</b> (line) {
+            (<b class="value">&quot;&quot;</b>) <b class="op">=&gt;</b> <b class="fn">n</b>,
+            (_) <b class="op">=&gt;</b> <b class="fn">n</b> + <b class="value">1</b>,
+        }
+    }, <b class="value">0</b>)
+}
+</code></pre></div><p>The reader uses 65,536-byte chunks by default. Memory for the unfinished line can grow with the length of that line. <code>File.tryFoldLines</code> stops invoking the callback at its first <code>Err</code>. <code>File.tryFoldLinesSized</code> lets you choose the chunk size in bytes and rejects zero with <code>Err(File.InvalidCount)</code>. Malformed UTF-8 produces <code>Err(File.InvalidUtf8(offset))</code> at a zero-based byte offset from the start of the file. Effects from callbacks on earlier complete lines remain visible.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Callback.invokeScoped :: Callback.Scoped(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
 Callback.register :: (a -&gt;{e0} b) -&gt;{FFI} Option(Callback(a -&gt;{e0} b))
@@ -539,33 +867,52 @@ File.OpenFailed :: File.Error
 File.PermissionDenied :: File.Error
 File.ReadFailed :: File.Error
 File.WriteFailed :: File.Error
-File.foldBytes :: File.Reader -&gt; i32 -&gt; (a -&gt; Array(u8) -&gt;{e1} a) -&gt; a -&gt;{IO, ..e1} Option(a)
-File.readAllBytes :: Text -&gt;{IO} Result(File.Error, Array(u8))
-File.readAllText :: Text -&gt;{IO} Result(File.Error, Text)
-File.readBytes :: File.Reader -&gt; i32 -&gt;{IO} Option(Array(u8))
-File.readText :: File.Reader -&gt;{IO} Option(Text)
-File.remove :: Text -&gt;{IO} Result(System.Error, ())
-File.tryFoldBytes :: File.Reader -&gt; usize -&gt; (a -&gt; Array(u8) -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO, ..e1} Result(File.Error, a)
-File.tryReadBytes :: File.Reader -&gt; usize -&gt;{IO} Result(File.Error, Array(u8))
-File.tryReadText :: File.Reader -&gt;{IO} Result(File.Error, Text)
-File.tryWithCreate :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWithRead :: Text -&gt; (File.Reader -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWithWrite :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
-File.tryWriteBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
-File.tryWriteText :: File.Writer -&gt; Text -&gt;{IO} Result(File.Error, ())
-File.withCreate :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.withRead :: Text -&gt; (File.Reader -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.withWrite :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
-File.writeAllBytes :: Text -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
-File.writeAllText :: Text -&gt; Text -&gt;{IO} Result(File.Error, ())
-File.writeBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} bool
-File.writeText :: File.Writer -&gt; Text -&gt;{IO} bool
+File.Metadata :: u64 -&gt; File.Timestamp -&gt; bool -&gt; bool -&gt; bool -&gt; File.Metadata
+File.Timestamp :: i64 -&gt; u32 -&gt; File.Timestamp
+File.canonicalPath :: Text -&gt;{IO.FileRead} Result(System.Error, Text)
+File.foldBytes :: File.Reader -&gt; i32 -&gt; (a -&gt; Array(u8) -&gt;{e} a) -&gt; a -&gt;{IO.FileRead, ..e} Option(a)
+File.foldLines :: Text -&gt; (a -&gt; Text -&gt;{e1} a) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.identity :: Text -&gt;{IO.FileRead} Result(System.Error, Text)
+File.metadata :: Text -&gt;{IO.FileRead} Result(System.Error, File.Metadata)
+File.modifiedTime :: Text -&gt;{IO.FileRead} Result(System.Error, File.Timestamp)
+File.symlinkMetadata :: Text -&gt;{IO.FileRead} Result(System.Error, File.Metadata)
+File.prepareEdit :: Text -&gt; Text -&gt;{IO.FileRead, IO.FileWrite} Result(System.Error, ())
+File.publish :: Text -&gt; Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.readAllBytes :: Text -&gt;{IO.FileRead} Result(File.Error, Array(u8))
+File.readAllText :: Text -&gt;{IO.FileRead} Result(File.Error, Text)
+File.readBytes :: File.Reader -&gt; i32 -&gt;{IO.FileRead} Option(Array(u8))
+File.readText :: File.Reader -&gt;{IO.FileRead} Option(Text)
+File.remove :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.replace :: Text -&gt; Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.sync :: Text -&gt;{IO.FileWrite} Result(System.Error, ())
+File.tryFoldBytes :: File.Reader -&gt; usize -&gt; (a -&gt; Array(u8) -&gt;{e} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e} Result(File.Error, a)
+File.tryFoldLines :: Text -&gt; (a -&gt; Text -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.tryFoldLinesSized :: Text -&gt; usize -&gt; (a -&gt; Text -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO.FileRead, ..e1} Result(File.Error, a)
+File.tryReadBytes :: File.Reader -&gt; usize -&gt;{IO.FileRead} Result(File.Error, Array(u8))
+File.tryReadText :: File.Reader -&gt;{IO.FileRead} Result(File.Error, Text)
+File.tryWithCreate :: Text -&gt; (File.Writer -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWithRead :: Text -&gt; (File.Reader -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileRead, ..e} Result(File.Error, a)
+File.tryWithWrite :: Text -&gt; (File.Writer -&gt;{e} Result(File.Error, a)) -&gt;{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWriteBytes :: File.Writer -&gt; Array(u8) -&gt;{IO.FileWrite} Result(File.Error, ())
+File.tryWriteText :: File.Writer -&gt; Text -&gt;{IO.FileWrite} Result(File.Error, ())
+File.withByteReader :: Text -&gt; ((Option(usize) -&gt;{IO.FileRead, IO.Shared, IO.Sleep} Result(File.Error, Array(u8))) -&gt;{e0} Result(File.Error, a)) -&gt;{IO.FileRead, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withByteWriter :: Text -&gt; bool -&gt; ((Array(u8) -&gt;{IO.FileWrite, IO.Shared, IO.Sleep} Result(File.Error, ())) -&gt;{e0} Result(File.Error, a)) -&gt;{IO.FileWrite, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withCreate :: Text -&gt; (File.Writer -&gt;{e} a) -&gt;{IO.FileWrite, ..e} Option(a)
+File.withExclusive :: Text -&gt; (() -&gt;{e0} a) -&gt;{IO.FileWrite, ..e0} Result(File.Error, a)
+File.withRead :: Text -&gt; (File.Reader -&gt;{e} a) -&gt;{IO.FileRead, ..e} Option(a)
+File.withWrite :: Text -&gt; (File.Writer -&gt;{e} a) -&gt;{IO.FileWrite, ..e} Option(a)
+File.writeAllBytes :: Text -&gt; Array(u8) -&gt;{IO.FileWrite} Result(File.Error, ())
+File.writeAllText :: Text -&gt; Text -&gt;{IO.FileWrite} Result(File.Error, ())
+File.writeBytes :: File.Writer -&gt; Array(u8) -&gt;{IO.FileWrite} bool
+File.writeText :: File.Writer -&gt; Text -&gt;{IO.FileWrite} bool
 Parallel.join :: (() -&gt; a) -&gt; (() -&gt; b) -&gt; (a, b)
 </code></pre></div><h2 id="networking">Networking</h2>
 <p><code>Net.withTcp</code> opens a connection. <code>Net.withListener</code> opens a listening socket, and <code>Net.withAccepted</code> accepts a connection on it. <code>Net.withUdp</code> creates a datagram socket. Supply a numeric IPv4 or IPv6 address. Port zero asks the OS to choose a port for a listener or UDP socket. Query it with <code>Net.port</code> or <code>Net.udpPort</code>.</p>
 <p>Connect, receive and send timeouts use milliseconds. <code>Net.read</code> returns at most 65,536 bytes at a time and reports <code>EndOfStream</code> on an orderly shutdown. <code>Net.writeAll</code> continues until it sends every byte or encounters an error. <code>Net.Failed</code> reports the reason and the number of bytes already sent. <code>Net.receiveFrom</code> returns the source address, port and complete datagram.</p>
+<p>Programs that pass operations across stack frames can use <code>Net.Service</code>. When the callback ends, the library rejects new requests and waits for any active operation before closing the socket. Retained services return <code>Net.Failed(Net.CloseFailed, 0)</code> after closure. The descriptor stays private.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Net.AcceptFailed :: Net.Reason
 Net.BindFailed :: Net.Reason
+Net.Cancelled :: Net.Reason
 Net.ClockFailed :: Net.Reason
 Net.CloseFailed :: Net.Reason
 Net.ConnectFailed :: Net.Reason
@@ -581,21 +928,45 @@ Net.ReadFailed :: Net.Reason
 Net.Timeout :: Net.Reason
 Net.WaitFailed :: Net.Reason
 Net.WriteFailed :: Net.Reason
-Net.port :: Net.Listener -&gt;{IO} Result(Net.Error, u16)
-Net.read :: Net.Stream -&gt; usize -&gt; u32 -&gt;{IO} Result(Net.Error, Array(u8))
-Net.receiveFrom :: Net.Socket -&gt; u32 -&gt;{IO} Result(Net.Error, Net.Packet)
-Net.sendTo :: Net.Socket -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
-Net.udpPort :: Net.Socket -&gt;{IO} Result(Net.Error, u16)
-Net.withAccepted :: Net.Listener -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withListener :: Text -&gt; u16 -&gt; (Net.Listener -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withTcp :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.withUdp :: Text -&gt; u16 -&gt; (Net.Socket -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
-Net.writeAll :: Net.Stream -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
+Net.port :: Net.Listener -&gt;{IO.Network} Result(Net.Error, u16)
+Net.read :: Net.Stream -&gt; usize -&gt; u32 -&gt;{IO.Network} Result(Net.Error, Array(u8))
+Net.receiveFrom :: Net.Socket -&gt; u32 -&gt;{IO.Network} Result(Net.Error, Net.Packet)
+Net.sendTo :: Net.Socket -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network} Result(Net.Error, ())
+Net.servicePort :: Net.Service(a) -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, u16)
+Net.serviceRead :: Net.Service(Net.Stream) -&gt; usize -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Array(u8))
+Net.serviceReadFor :: Net.Service(Net.Stream) -&gt; usize -&gt; Async.Token -&gt; u64 -&gt;{IO} Result(Net.Error, Array(u8))
+Net.serviceReceiveFrom :: Net.Service(Net.Socket) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Net.Packet)
+Net.serviceSendTo :: Net.Service(Net.Socket) -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAll :: Net.Service(Net.Stream) -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAllFor :: Net.Service(Net.Stream) -&gt; Array(u8) -&gt; Async.Token -&gt; u64 -&gt;{IO} Result(Net.Error, ())
+Net.udpPort :: Net.Socket -&gt;{IO.Network} Result(Net.Error, u16)
+Net.withAccepted :: Net.Listener -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withAcceptedService :: Net.Service(Net.Listener) -&gt; u32 -&gt; (Net.Service(Net.Stream) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withAcceptedServiceFor :: Net.Service(Net.Listener) -&gt; Async.Token -&gt; u64 -&gt; (Net.Service(Net.Stream) -&gt;{IO} Result(Net.Error, a)) -&gt;{IO} Result(Net.Error, a)
+Net.withListener :: Text -&gt; u16 -&gt; (Net.Listener -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withListenerService :: Text -&gt; u16 -&gt; (Net.Service(Net.Listener) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withTcp :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withTcpService :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Service(Net.Stream) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withUdp :: Text -&gt; u16 -&gt; (Net.Socket -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, ..e0} Result(Net.Error, a)
+Net.withUdpService :: Text -&gt; u16 -&gt; (Net.Service(Net.Socket) -&gt;{e0} Result(Net.Error, a)) -&gt;{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.writeAll :: Net.Stream -&gt; Array(u8) -&gt; u32 -&gt;{IO.Network} Result(Net.Error, ())
 </code></pre></div><p>The <a href="../source/examples/async_datagram.eidos.html">datagram example</a> shares a port over a channel and sends gzip-compressed, Base64-encoded bytes over UDP. The <a href="../source/examples/network.eidos.html">TCP example</a> exchanges binary data locally. Socket handles live only for the duration of their callbacks. You can nest callbacks but cannot store sockets in ordinary closures. A callback error takes precedence over <code>CloseFailed</code>. These interfaces provide neither DNS resolution nor encryption. MSVC objects request the Winsock import library. Add <code>-lws2_32</code> when linking the static library externally with MinGW.</p>
 <h2 id="tasks-and-channels">Tasks and channels</h2>
+<p>The <a href="../source/examples/standalone.eidos.html">synchronization example</a> uses an atomic counter. Exchange, compare-exchange and fetch-add return the previous value. <code>Async.modify</code> runs a pure function under a mutex. Call <code>Async.observe</code> before checking a shared condition. If the condition is still false, use <code>Async.waitForChange</code> to wait for a new notification and check the shared state again.</p>
 <p><code>Async.withTask</code> runs the first callback on a worker thread and the second on the calling thread. Both permit <code>IO</code>. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll <code>Async.cancelled</code>. The deadline in <code>Async.runFor</code> limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives <code>SpawnFailed</code>.</p>
 <p><code>Async.withChannel</code> creates a bounded FIFO channel. Zero capacity returns <code>InvalidCapacity</code>. <code>Async.close</code> rejects new sends and lets receivers drain pending values. Leaving the scope releases remaining values. The last argument to <code>Async.await</code>, <code>Async.send</code> and <code>Async.receive</code> selects the wait policy. See <a href="../source/examples/async_tasks.eidos.html">tasks and channels</a>.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Async.Cancelled :: Async.Error
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Async.atomic :: u64 -&gt;{IO.Shared} Async.Atomic
+Async.load :: Async.Atomic -&gt;{IO.Shared} u64
+Async.fetchAdd :: Async.Atomic -&gt; u64 -&gt;{IO.Shared} u64
+Async.exchange :: Async.Atomic -&gt; u64 -&gt;{IO.Shared} u64
+Async.compareExchange :: Async.Atomic -&gt; u64 -&gt; u64 -&gt;{IO.Shared} u64
+Async.mutex :: a -&gt;{IO.Shared} Async.Mutex(a)
+Async.modify :: Async.Mutex(a) -&gt; (a -&gt; (a, b)) -&gt;{IO.Shared} b
+Async.condition :: () -&gt;{IO.Shared} Async.Condition
+Async.observe :: Async.Condition -&gt;{IO.Shared} u64
+Async.notifyAll :: Async.Condition -&gt;{IO.Shared} ()
+Async.waitForChange :: Async.Condition -&gt; u64 -&gt; u32 -&gt;{IO.Clock, IO.Shared, IO.Wait} Result(Async.Error, ())
+Async.Cancelled :: Async.Error
 Async.ClockFailed :: Async.Error
 Async.Closed :: Async.Error
 Async.ForMillis :: u64 -&gt; Async.Wait
@@ -608,9 +979,9 @@ Async.Timeout :: Async.Error
 Async.UntilCancelled :: Async.Token -&gt; Async.Wait
 Async.WouldBlock :: Async.Error
 Async.await :: Async.Task(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
-Async.cancel :: Async.Task(a) -&gt;{IO} bool
+Async.cancel :: Async.Task(a) -&gt;{IO.Shared} bool
 Async.cancelled :: Async.Token -&gt;{IO} bool
-Async.close :: Async.Channel(a) -&gt;{IO} bool
+Async.close :: Async.Channel(a) -&gt;{IO.Shared} bool
 Async.receive :: Async.Channel(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
 Async.runFor :: u64 -&gt; (Async.Token -&gt;{IO} a) -&gt;{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -&gt; a -&gt; Async.Wait -&gt;{IO} Result(Async.Error, ())
@@ -635,11 +1006,8 @@ Locale.named :: Text -&gt; Option(Locale.Locale)
 Locale.ordinal :: Locale.Locale -&gt; Decimal.Decimal -&gt; Locale.Category
 Locale.shortDate :: Locale.Locale -&gt; Calendar.Date -&gt; Text
 Locale.version :: () -&gt; Text
-</code></pre></div><p>The <a href="../source/runtime/generate_locales.py.html">generator</a> checks the SHA-256 digest of the <a href="https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0">CLDR 49 archive</a>. The <a href="../source/tests/locale/verify.py.html">verification script</a> checks 24,515 results against the data and plural samples. Save the archive as <code>target/cldr-49.zip</code> before running the following commands.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B runtime/generate_locales.py target/cldr-49.zip
-rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
-python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
-</code></pre></div><h2 id="compression">Compression</h2>
+</code></pre></div><p>Locale data comes from <a href="https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0">Unicode CLDR 49</a>.</p>
+<h2 id="compression">Compression</h2>
 <p><code>Compression.compress</code> supports <a href="https://www.rfc-editor.org/rfc/rfc1951">DEFLATE</a>, <a href="https://www.rfc-editor.org/rfc/rfc1950">zlib</a> and <a href="https://www.rfc-editor.org/rfc/rfc1952">gzip</a>. The encoder chooses the shorter of fixed Huffman coding and stored blocks. It sets the gzip modification time to zero. The decoder also accepts dynamic Huffman coding. Both operate on complete byte arrays.</p>
 <p>The second argument to <code>Compression.decompress</code> caps the number of output bytes. The decoder checks structure and total size before allocating output and validating its contents. Concatenated gzip members share a limit but have independent windows and checksums. Raw DEFLATE lacks a checksum. The decoder rejects zlib preset dictionaries and trailing data.</p>
 <p><code>Compression.At</code> reports a zero-based input byte offset and a reason. Truncation points to the input length. Checksum failures point to the checksum field. The <a href="../source/examples/compression.eidos.html">compression example</a> round-trips all three formats.</p>
@@ -658,12 +1026,19 @@ Compression.UnsupportedDictionary :: Compression.Reason
 Compression.Zlib :: Compression.Format
 Compression.compress :: Compression.Format -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
 Compression.decompress :: Compression.Format -&gt; usize -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
-</code></pre></div><p>The <a href="../source/tests/compression/verify.py.html">verification script</a> checks 2,927 results against Python with zlib 1.3.1. Build the <a href="../source/tests/compression/verify.rs.html">test program</a> and run the following commands from the repository root.</p>
-<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
-python -B tests/compression/verify.py target/verify-codec.exe
 </code></pre></div><h2 id="encodings">Encodings</h2>
 <p>The <a href="../source/examples/encoding.eidos.html">encoding example</a> covers binary data, URI components and UTF-16 byte order. The <a href="../source/stdlib/encoding.eidos.html">module</a> produces uppercase Base16, padded Base32 and Base64, and unpadded Base64Url according to <a href="https://www.rfc-editor.org/rfc/rfc4648">RFC 4648</a>. Decoding accepts lowercase hexadecimal digits and rejects invalid characters, lengths, padding and nonzero unused bits.</p>
 <p><code>Encoding.percentEncode</code> preserves <a href="https://www.rfc-editor.org/rfc/rfc3986#section-2.3">RFC 3986 unreserved characters</a>. <code>Encoding.percentDecode</code> treats a plus sign as a literal byte. UTF-16 conversion uses the requested byte order and preserves any byte order mark. Error offsets count bytes from zero.</p>
+<p><code>Encoding.appendLE(out, n)</code> and <code>Encoding.appendBE(out, n)</code> append the integer in little-endian or big-endian order. The type of <code>n</code> determines the number of bytes. Keep the result for the next write. If the original array is still in use, it retains its previous contents.</p>
+<p>Use <code>Encoding.readLE(bytes, offset)</code> or <code>Encoding.readBE(bytes, offset)</code> to decode an integer at a zero-based byte offset. The result type determines how many bytes to read. Extra bytes outside that span are allowed.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    bytes: <b class="type">Array</b>(<b class="type">u8</b>) = [<b class="value">99</b>, <b class="value">1</b>, <b class="value">2</b>, <b class="value">3</b>, <b class="value">4</b>];
+    little: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readLE(bytes, <b class="value">1</b>);
+    big: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readBE(bytes, <b class="value">1</b>);
+    missing: <b class="type">Option</b>(<b class="type">u32</b>) = <b class="type">Encoding</b>.readLE(bytes, <b class="value">2</b>);
+    (little, big, missing, <b class="type">Array</b>.slice(bytes, <b class="value">1</b>, <b class="value">3</b>))
+}
+</code></pre></div><p>The result is <code>(Some(67305985), Some(16909060), None, Some([1, 2]))</code>. At offset two only three bytes remain. The readers return <code>None</code> on a short input or nonzero padding bits. <code>Array.slice(xs, first, end)</code> returns the elements from <code>first</code> up to but excluding <code>end</code>. It returns <code>Some([])</code> for a valid empty span and <code>None</code> for reversed or out-of-bounds indices.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Encoding.At :: usize -&gt; Encoding.Reason -&gt; Encoding.Error
 Encoding.Base16 :: Encoding.Alphabet
 Encoding.Base32 :: Encoding.Alphabet
@@ -680,6 +1055,10 @@ Encoding.fromUtf16BE :: Array(u8) -&gt; Result(Encoding.Error, Text)
 Encoding.fromUtf16LE :: Array(u8) -&gt; Result(Encoding.Error, Text)
 Encoding.percentDecode :: Text -&gt; Result(Encoding.Error, Array(u8))
 Encoding.percentEncode :: Array(u8) -&gt; Text
+Encoding.readBE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a)
+Encoding.readLE :: Array(u8) -&gt; usize -&gt; Option(a) where ScalarInteger(a)
+Encoding.appendLE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a)
+Encoding.appendBE :: Array(u8) -&gt; a -&gt; Array(u8) where ScalarInteger(a)
 Encoding.utf16BE :: Text -&gt; Array(u8)
 Encoding.utf16LE :: Text -&gt; Array(u8)
 </code></pre></div><h2 id="regular-expressions">Regular expressions</h2>
@@ -748,8 +1127,10 @@ Parser.tryToken :: a -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (a, u
 </code></pre></div><h2 id="compile-time-syntax-and-reflection">Compile-time syntax and reflection</h2>
 <p><a href="macros.html">Macros</a> manipulate syntax trees at compile time. <code>isLiteral</code>, <code>isIdentifier</code> and <code>isEmpty</code> inspect inputs. <code>split</code> separates top-level tokens and <code>parse</code> converts a token tree to an expression. <code>fresh</code> produces a distinct name. Use <code>integer</code>, <code>text</code>, <code>tuple</code>, <code>lambda</code>, <code>apply</code>, <code>call</code> and <code>cases</code> to build syntax nodes. <code>resource</code> reads a text resource declared in the manifest.</p>
 <p><code>reflect</code>, <code>variants</code>, <code>typeOf</code> and <code>fieldName</code> use the <a href="../source/stdlib/reflection.eidos.html">reflection types</a> to describe declarations, constructors and fields. <code>atField</code> associates an expression with a field's source location. <code>error</code>, <code>fail</code>, <code>failDeclaration</code> and <code>failField</code> report errors on token trees, expressions, declarations and fields respectively.</p>
+<p>Inside a macro, <code>literalText</code> and <code>literalInteger</code> extract a text or <code>i32</code> literal when present. <code>letIn</code> introduces a local binding. A type-directed macro can examine constructors with <code>variantsOf</code>. A deriver can inspect validation annotations with <code>fieldRules</code>. See <a href="macros.html">macros</a> for examples.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Syntax.apply :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.bindPattern :: Syntax(Pattern) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
 Syntax.call :: Syntax(Expr) -&gt; List(Syntax(Expr)) -&gt; Syntax(Expr)
 Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -&gt; Syntax(Expr)
 Syntax.error :: Syntax(Tokens) -&gt; Text -&gt; Syntax(Expr)
@@ -757,24 +1138,38 @@ Syntax.fail :: Text -&gt; Syntax(Expr)
 Syntax.failDeclaration :: Text -&gt; Implementation(Syntax(Expr))
 Syntax.failField :: (Syntax(Expr), i32) -&gt; Text -&gt; Syntax(Expr)
 Syntax.fieldName :: (Syntax(Expr), i32) -&gt; Text
+Syntax.fieldRules :: (Syntax(Expr), i32) -&gt; List((Text, Option(Syntax(Expr))))
 Syntax.fresh :: () -&gt; Syntax(Expr)
 Syntax.integer :: i32 -&gt; Syntax(Expr)
 Syntax.isEmpty :: Syntax(Tokens) -&gt; bool
 Syntax.isIdentifier :: Syntax(Expr) -&gt; bool
 Syntax.isLiteral :: Syntax(Expr) -&gt; bool
+Syntax.jsonDefault :: (Syntax(Expr), i32) -&gt; Option(Syntax(Expr))
+Syntax.jsonNames :: (Syntax(Expr), i32) -&gt; List(Text)
+Syntax.jsonSkip :: (Syntax(Expr), i32) -&gt; bool
 Syntax.lambda :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.literalInteger :: Syntax(Expr) -&gt; Option(i32)
+Syntax.literalText :: Syntax(Expr) -&gt; Option(Text)
 Syntax.parse :: Syntax(Tokens) -&gt; Syntax(Expr)
+Syntax.parsePattern :: Syntax(Tokens) -&gt; Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -&gt; Declaration(Syntax(Expr))
 Syntax.resource :: Text -&gt; Text
 Syntax.split :: Syntax(Tokens) -&gt; Text -&gt; Option((Syntax(Tokens), Syntax(Tokens)))
 Syntax.text :: Text -&gt; Syntax(Expr)
+Syntax.textCases :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr)
+Syntax.textLevels :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr)
+Syntax.textTable :: Syntax(Expr) -&gt; List((Text, i32)) -&gt; Syntax(Expr)
 Syntax.tuple :: List(Syntax(Expr)) -&gt; Syntax(Expr)
 Syntax.typeOf :: Syntax(Expr) -&gt; FieldType
 Syntax.variants :: (Syntax(Expr), i32) -&gt; FieldType -&gt; List(Variant(Syntax(Expr)))
-</code></pre></div><p><a href="../source/stdlib/syntax.eidos.html">Standard syntax macros</a> include sequential binding with <code>@do</code>, pipelines with <code>@pipe</code>, short-circuit selection with <code>@when</code>, array comprehensions with <code>@collect</code> and vector width queries with <code>@lanesOf</code>. The <a href="../source/stdlib/derive.eidos.html">declaration macros</a> derive <code>Functor</code>, <code>Accessors</code>, <code>Serialize</code> and <code>Deserialize</code>. The compiler also handles constant evaluation with <code>@eval</code>, type names with <code>@typeName</code> and dynamic protocol packaging with <code>@pack</code>.</p>
+Syntax.variantsOf :: Syntax(Expr) -&gt; List(Variant(Syntax(Expr)))
+</code></pre></div><p>When writing a macro, use <code>Syntax.textCases(input, false)</code> for the body of an <code>@lookup</code> table or pass <code>true</code> for a state and token as in <code>@parseTable</code>. Both generate code that evaluates the selected expression. <code>Syntax.textLevels(input, true)</code> accepts the comma-separated keys of <code>@staticIndex</code>, while <code>false</code> selects the grouped keys of <code>@precedence</code>. Both generate one-based codes with zero for a missing key. The standard <code>@staticIndex</code> macro converts these codes to zero-based optional indices.</p>
+<p>If your macro already has key and code pairs, <code>Syntax.textTable</code> builds the lookup directly. Keys must be unique and codes must be positive. The generated expression evaluates the key once and returns zero on a miss. See the <a href="macros.html">table examples</a>.</p>
+<p><a href="../source/stdlib/syntax.eidos.html">Standard syntax macros</a> include sequential binding with <code>@do</code>, pipelines with <code>@pipe</code>, short-circuit selection with <code>@when</code>, array comprehensions with <code>@collect</code> and vector width queries with <code>@lanesOf</code>. The <a href="../source/stdlib/derive.eidos.html">declaration macros</a> derive <code>Functor</code>, <code>Accessors</code>, <code>Updates</code>, <code>Serialize</code>, <code>Deserialize</code>, <code>Binary</code> and <code>Validate</code>. You can combine the last two with <code>Json</code> in <a href="records.html">one annotation</a>. The compiler also handles constant evaluation with <code>@eval</code>, type names with <code>@typeName</code> and dynamic protocol packaging with <code>@pack</code>.</p>
 </article>
-      <aside class="outline"><strong>On this page</strong><a href="#protocols-and-serialization">Protocols and serialization</a><a href="#unicode-and-json">Unicode and JSON</a><a href="#options-and-results">Options and results</a><a href="#command-line-and-text">Command line and text</a><a href="#arrays-and-lists">Arrays and lists</a><a href="#queues-maps-and-sets">Queues, maps and sets</a><a href="#hash-maps-and-hash-sets">Hash maps and hash sets</a><a href="#graphs-and-nodes">Graphs and nodes</a><a href="#arbitrary-precision-integers">Arbitrary-precision integers</a><a href="#arbitrary-precision-decimals">Arbitrary-precision decimals</a><a href="#numbers-and-vectors">Numbers and vectors</a><a href="#dates-time-and-time-zones">Dates, time and time zones</a><a href="#random-numbers">Random numbers</a><a href="#environment-directories-and-processes">Environment, directories and processes</a><a href="#paths">Paths</a><a href="#files-parallel-computation-and-foreign-callbacks">Files, parallel computation and foreign callbacks</a><a href="#networking">Networking</a><a href="#tasks-and-channels">Tasks and channels</a><a href="#locales-and-plural-rules">Locales and plural rules</a><a href="#compression">Compression</a><a href="#encodings">Encodings</a><a href="#regular-expressions">Regular expressions</a><a href="#parser-combinators">Parser combinators</a><a href="#compile-time-syntax-and-reflection">Compile-time syntax and reflection</a></aside>
+      <aside class="outline"><strong>On this page</strong><a href="#reading-io-signatures">Reading IO signatures</a><a href="#protocols-and-serialization">Protocols and serialization</a><a href="#binary-records-and-validation">Binary records and validation</a><a href="#unicode-and-json">Unicode and JSON</a><a href="#options-and-results">Options and results</a><a href="#command-line-and-text">Command line and text</a><a href="#arrays-and-lists">Arrays and lists</a><a href="#queues-maps-and-sets">Queues, maps and sets</a><a href="#hash-maps-and-hash-sets">Hash maps and hash sets</a><a href="#graphs-and-nodes">Graphs and nodes</a><a href="#floating-point-bit-patterns">Floating-point bit patterns</a><a href="#exact-binary-floating-point-encoding">Exact binary floating-point encoding</a><a href="#arbitrary-precision-integers">Arbitrary-precision integers</a><a href="#arbitrary-precision-decimals">Arbitrary-precision decimals</a><a href="#numbers-and-vectors">Numbers and vectors</a><a href="#dates-time-and-time-zones">Dates, time and time zones</a><a href="#random-numbers">Random numbers</a><a href="#environment-directories-and-processes">Environment, directories and processes</a><a href="#native-memory">Native memory</a><a href="#processor-and-device-registers">Processor and device registers</a><a href="#paths">Paths</a><a href="#files-parallel-computation-and-foreign-callbacks">Files, parallel computation and foreign callbacks</a><a href="#networking">Networking</a><a href="#tasks-and-channels">Tasks and channels</a><a href="#locales-and-plural-rules">Locales and plural rules</a><a href="#compression">Compression</a><a href="#encodings">Encodings</a><a href="#regular-expressions">Regular expressions</a><a href="#parser-combinators">Parser combinators</a><a href="#compile-time-syntax-and-reflection">Compile-time syntax and reflection</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

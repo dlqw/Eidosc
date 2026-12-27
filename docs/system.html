@@ -22,12 +22,12 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" aria-current="page">系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 系统与进程</div><h1 id="命令行程序怎样访问宿主系统">命令行程序怎样访问宿主系统</h1>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" aria-current="page">系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 系统与进程</div><h1 id="命令行程序怎样访问宿主系统">命令行程序怎样访问宿主系统</h1>
 <p><a href="../source/examples/system_info.eidos.html">系统信息示例</a>会先读取当前工作目录，再统计目录中的直接子项。随后，程序会检查环境变量 <code>EIDOS_PROFILE</code> 是否存在，并且会检查宿主能否提供当前时间和随机种子。程序不会输出环境变量的值。</p>
-<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>.\target\release\eidosc.exe interpret examples/system_info.eidos
-.\target\release\eidosc.exe run examples/system_info.eidos
-</code></pre></div><p>不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会为它们记录 <code>IO</code> 效果，并且会拒绝在 <code>@eval</code> 中执行这些操作。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc interpret examples/system_info.eidos
+eidosc run examples/system_info.eidos
+</code></pre></div><p>不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会根据<a href="api.html">具体接口</a>记录 <code>IO.Environment</code> 或 <code>IO.FileRead</code> 等效应，并且会拒绝在 <code>@eval</code> 中执行这些操作。</p>
 <h2 id="程序怎样读取环境变量">程序怎样读取环境变量</h2>
 <p><a href="../source/stdlib/system.eidos.html">环境变量接口</a>会保留缺少变量和变量值为空之间的区别。<code>Env.get</code> 会把缺少变量视为错误。配置项允许省略时，程序可以使用 <code>Env.lookup</code>。</p>
 <div class="table"><table>
@@ -64,9 +64,131 @@
 <h2 id="程序怎样操作目录">程序怎样操作目录</h2>
 <p><code>Directory.current()</code> 会返回当前工作目录。<code>Directory.list(path)</code> 会返回直接子项的名称，结果会按文本升序排列，并且会排除 <code>.</code> 和 <code>..</code>。空目录会返回 <code>Ok([])</code>。如果一个名称无法被转换成有效的 Unicode 文本，整个操作就会返回 <code>Err(InvalidEncoding)</code>，调用者不会收到一个缺少部分文件的列表。</p>
 <p><code>Directory.create(path)</code> 只会创建指定的一层目录。路径已经存在时，调用者会收到 <code>Err(AlreadyExists)</code>。<code>Directory.removeEmpty(path)</code> 只会删除空目录。如果目录仍然包含文件，调用者就会收到 <code>Err(NotEmpty)</code>。<code>File.remove(path)</code> 会删除指定的文件。上述操作都会返回 <code>Result(System.Error, a)</code>。<a href="files.html">文件读写接口</a>则会使用 <code>File.Error</code> 报告流的打开、读写和关闭错误。</p>
+<p><a href="../source/stdlib/file.eidos.html">文件服务</a>还会提供以下四项操作。调用者只会传入路径，操作系统的句柄和调用编号都会保留在运行时内部。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>调用者将收到的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>File.canonicalPath(path)</code></td>
+<td>运行时会打开已有文件或目录，并且会返回解析符号链接后的绝对路径。Linux 运行时会读取 <code>/proc/self/fd</code>，所以运行环境需要挂载 proc 文件系统。Windows 的 Eidos 运行时已经封装了<a href="https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation">扩展长度路径</a>的转换。运行时会先调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfullpathnamew">GetFullPathNameW</a> 解析长路径，随后会为驱动器路径或网络路径添加相应的前缀。</td>
+</tr>
+<tr>
+<td><code>File.identity(path)</code></td>
+<td>运行时会返回一个可供相等比较的文本标识。同一文件的硬链接会得到相同的标识。因为系统可能在删除文件后重新使用标识，所以调用者应当在文件仍然存在时完成比较。</td>
+</tr>
+<tr>
+<td><code>File.sync(path)</code></td>
+<td>运行时会请求系统将该文件的数据同步到存储设备，并且会报告同步失败。该操作不会同步父目录。</td>
+</tr>
+<tr>
+<td><code>File.prepareEdit(original, temporary)</code></td>
+<td>格式化器在写好临时文件后会调用这个接口。运行时将会拒绝只读文件和目录，并且会在 Linux 上把原文件的所有者、组和其他用户的读写执行权限复制到临时文件。这个操作不会复制文件所有权、访问控制列表或特殊权限位。</td>
+</tr>
+<tr>
+<td><code>File.replace(src, dest)</code></td>
+<td>运行时会把源文件移动到目标路径，并且会原子替换已有的目标文件。跨文件系统的操作将会失败。任何一条路径为空或含有空字符时，接口都会返回 <code>Err(System.InvalidPath)</code>。</td>
+</tr>
+<tr>
+<td><code>File.publish(src, dest)</code></td>
+<td>运行时会将文件或目录原子地移动到尚未使用的目标路径。目标已经存在时，运行时会保留源和目标，并且会报告冲突。Windows 版本会调用 <code>MoveFileExW</code>，Linux 版本会使用 <a href="https://man7.org/linux/man-pages/man2/rename.2.html">renameat2</a> 的 <code>RENAME_NOREPLACE</code> 选项。</td>
+</tr>
+<tr>
+<td><code>File.withExclusive(path, action)</code></td>
+<td>运行时会在打开或者创建锁文件后取得排他锁，随后会调用 <code>action()</code>。回调返回后，运行时会关闭文件并且释放锁。回调无法取得原生句柄。Windows 版本会使用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex">LockFileEx</a>，Linux 版本会使用 <a href="https://man7.org/linux/man-pages/man2/flock.2.html">flock</a>。因为 Linux 上的锁需要进程之间相互配合，所以写入同一索引的程序都需要先锁定同一个文件。</td>
+</tr>
+</tbody>
+</table></div>
+<p>替换成功后，原有的硬链接仍然会指向先前的文件。</p>
 <p><a href="../source/runtime/system.rs.html">宿主实现</a>会在 Windows 上通过 <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilew">FindFirstFileW</a> 开始枚举，并且会把 <a href="https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-win32_find_dataw">WIN32_FIND_DATAW</a> 中的宽字符名称转换为 UTF-8。Linux 的 64 位实现会通过 <a href="https://man7.org/linux/man-pages/man3/readdir.3.html">readdir</a> 读取目录项。程序如果只需要合并或拆分路径，就可以使用<a href="files.html">路径模块</a>提供的纯函数。</p>
+<h2 id="程序怎样读取进程编号和暂停当前线程">程序怎样读取进程编号和暂停当前线程</h2>
+<p><code>Process.id()</code> 会返回当前进程的 <code>u32</code> 编号。<code>Thread.sleepMillis(ms)</code> 会暂停当前线程，参数的类型为 <code>u32</code>，单位为毫秒。操作系统的调度会影响实际等待时间。因为这个调用会阻塞当前线程，所以异步任务需要让其他任务继续执行时，应当避免在共享工作线程上长时间等待。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    id <b class="op">:=</b> <b class="type">Process</b>.id();
+    _ <b class="op">:=</b> <b class="type">Thread</b>.sleepMillis(<b class="value">1</b>);
+    id
+}
+</code></pre></div><p>解释器会返回解释器进程的编号。原生程序会返回自身的编号。<a href="../source/runtime/format.rs.html">运行时</a>已经封装了平台调用，所以调用方无须声明外部函数或使用 <code>unsafe</code>。这两个操作都需要宿主操作系统，因而<a href="freestanding.html">裸机程序</a>无法使用它们。</p>
+<h2 id="独立程序怎样调用操作系统">独立程序怎样调用操作系统</h2>
+<p>当程序使用 <code>--freestanding</code> 时，LLVM 后端会直接为 <code>Process.id</code> 和 <code>Thread.sleepMillis</code> 生成平台调用。Windows 版本会从 Kernel32 导入所需的函数。Linux 版本会使用 <a href="https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl">x86_64 的系统调用表</a>或 <a href="https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h">AArch64 采用的通用系统调用表</a>。如果信号中断了休眠，Linux 版本会按剩余时间继续等待。</p>
+<p><a href="../source/examples/freestanding/linux/process.eidos.html">Linux 示例</a>会休眠一毫秒，然后返回进程编号。<a href="../source/examples/freestanding/linux/start.S.html">入口汇编</a>会将正数转换为成功退出的状态码。我们接下来会在安装了 LLVM 工具的环境中生成独立程序，并且会检查动态依赖。我们可以将目标换成 <code>aarch64-unknown-linux-gnu</code> 来构建另一个版本。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$target = &quot;x86_64-unknown-linux-gnu&quot;
+&amp; eidosc emit examples/freestanding/linux/process.eidos --freestanding --target $target --emit obj -o target/process.o
+clang --target=$target -c examples/freestanding/linux/start.S -o target/start.o
+ld.lld -static --no-undefined target/start.o target/process.o -o target/process
+llvm-readobj --needed-libs target/process
+</code></pre></div><p>在 <code>--freestanding</code> 模式下，这两个操作已经可以脱离 C 运行库执行。文件和网络操作仍然需要调用方提供<a href="freestanding.html">宿主服务</a>。</p>
+<h2 id="独立程序怎样使用操作系统">独立程序怎样使用操作系统</h2>
+<p>如果程序需要文件、线程或网络服务，我们可以使用<a href="compiler.html#%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F%E4%B8%8A%E7%9A%84%E7%A8%8B%E5%BA%8F%E6%80%8E%E6%A0%B7%E7%8B%AC%E7%AB%8B%E9%93%BE%E6%8E%A5">独立链接模式</a>。编译器会通过 <code>--standalone</code> 提供程序入口和<a href="../source/runtime/standalone/mod.rs.html">平台实现</a>。应用程序会继续使用<a href="api.html">标准库接口</a>，平台模块会在内部管理系统句柄。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>程序需要完成的操作</th>
+<th>标准库和独立运行时会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>程序需要读写文件和目录。</td>
+<td><code>Path</code> 会处理路径文本。<a href="../source/runtime/standalone/file.rs.html">文件模块</a>会为 <code>File</code> 和 <code>Directory</code> 提供系统操作。<code>File.withCreate</code> 会独占创建文件。如果文件已经存在，程序就会跳过回调。</td>
+</tr>
+<tr>
+<td>程序需要读取标准输入并且分别输出数据和诊断信息。</td>
+<td><code>Console.readBytes</code> 会读取指定数量的字节，遇到输入结束时会提前返回。<code>Console.writeBytes</code> 和 <code>Console.errorBytes</code> 会分别向标准输出和标准错误写入原始字节。文本接口会使用 UTF-8 编码。</td>
+</tr>
+<tr>
+<td>程序需要识别运行环境并且启动子进程。</td>
+<td><code>Env.lookup</code> 会区分空值和缺失的变量。<code>Process.run</code> 会接收程序名和参数数组，并且会等待子进程退出。调用方可以把空字符串、中文文本和含有空格的文本分别作为一个参数传入。</td>
+</tr>
+<tr>
+<td>程序需要读取时间和随机种子。</td>
+<td><code>Clock</code> 会提供系统时间和单调时钟。<code>Random.systemSeed</code> 会在 Windows 上使用 <code>BCryptGenRandom</code>，在 Linux 上使用 <code>getrandom</code>。</td>
+</tr>
+<tr>
+<td>程序需要并发收发网络数据。</td>
+<td><a href="../source/runtime/net.rs.html">网络模块</a>会使用非阻塞套接字，并且会通过 Windows 的 <code>WSAPoll</code> 或 Linux 的 <code>ppoll</code> 等待就绪。<a href="../source/examples/async_datagram.eidos.html">异步示例</a>会在 <code>Async.withTask</code> 的工作线程上执行网络操作。</td>
+</tr>
+</tbody>
+</table></div>
+<p>网络接口会接受数字形式的 IPv4 和 IPv6 地址。调用方需要另外处理域名解析和 TLS 加密。至于线程间的通知和超时，<a href="parallel.html">同步示例</a>已经说明了等待条件和取消方式。</p>
+<h2 id="驱动怎样封装原生接口">驱动怎样封装原生接口</h2>
+<p><a href="../source/examples/triangle/main.eidos.html">图形示例</a>已经将原生声明和句柄保留在 <code>Triangle</code> 模块内部。调用方会通过 <code>Triangle.run</code> 接收绘制的结果。模块会在 <code>unsafe</code> 中调用原生方法，并且会在绘制结束或失败时释放已经取得的资源。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>私有声明上的属性</th>
+<th>编译器会检查和生成的内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@utf8z</code> 和 <code>@utf16z</code></td>
+<td>编译器会拒绝内含空字符的字符串，并且会在 LLVM 应用程序和独立模式下生成以零结尾的只读数据。地址函数需要使用 <code>() -&gt;{IO} usize</code> 签名。</td>
+</tr>
+<tr>
+<td><code>@indirect</code></td>
+<td>LLVM 后端会把第一个参数作为函数地址，并且只会把后续参数传给目标函数。</td>
+</tr>
+<tr>
+<td><code>@vtable(2)</code></td>
+<td>LLVM 后端会从对象的虚函数表中读取从零开始编号的第 2 项，并且会把对象本身作为首个参数传入。</td>
+</tr>
+<tr>
+<td><code>@byRef</code></td>
+<td>LLVM 后端会为每个 <code>@repr(C)</code> 记录参数生成临时副本，并且会传入副本的地址。原生函数不能在返回后继续使用该地址。</td>
+</tr>
+</tbody>
+</table></div>
+<p>后面三种属性只能用于私有的 <code>extern &quot;C&quot;</code> 声明。函数指针和虚函数表两种调用方式不能同时使用。两者的首个参数都必须使用 <code>usize</code> 或 <code>u64</code>。编译器会依据声明检查调用参数，但是驱动作者仍须保证原生地址有效，并且要保证声明与实际二进制接口一致。驱动在读取映射的图像时会使用 <a href="api.html">Memory.withView</a>，因此编译器会阻止借用的视图离开回调。</p>
 <h2 id="程序怎样启动子进程">程序怎样启动子进程</h2>
 <p><code>Process.run(program, arguments)</code> 会先启动指定的程序，再等待子进程结束。调用者会把程序路径和各个参数分开传入。程序不会自行对参数做变量展开、重定向或通配符替换。空参数会被保留。因为操作系统会用空字符标记字符串的结尾，所以程序名或参数含有空字符时，接口会返回 <code>Err(InvalidArgument)</code>。</p>
+<p><code>Process.runToFile(program, arguments, path)</code> 会将子进程的标准输出写入新文件，并且会保留标准输入、标准错误和退出状态。如果目标文件已经存在，运行时就会返回 <code>Err(System.AlreadyExists)</code>，并且不会启动子进程。因为运行时可能在启动失败之前已经创建了文件，所以调用者需要自行清理这次运行产生的临时文件。</p>
+<p>如果父进程正在用标准输入和标准输出与其他程序通信，我们可以调用 <code>Process.runTool(program, arguments)</code>。子进程会读到输入结束，并且它的标准输出和标准错误都会写入父进程的标准错误流。因此，子进程不会读走下一条请求，也不会把日志混入响应。</p>
+<p>如果程序需要单独处理工具的输出，我们可以调用 <code>Process.captureToFile(program, arguments, path)</code>。子进程的标准输入同样会立即结束，但是它的标准输出会写入新文件，标准错误仍然会写入父进程的标准错误流。目标文件已经存在时，这个函数会返回 <code>Err(System.AlreadyExists)</code>。我们需要在收到退出状态后判断文件内容是否可用，因为启动或执行失败时，文件也可能已经被创建了。</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -90,10 +212,10 @@
 </tbody>
 </table></div>
 <p>Windows 实现会根据 <a href="https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments">C 运行库的参数规则</a> 处理引号和反斜杠，并调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw">CreateProcessW</a>。自行解析命令行的程序可能采用其他规则。Linux 上的文件作用域已经使用了 <a href="https://man7.org/linux/man-pages/man3/fopen.3.html">fopen</a> 的 <code>e</code> 标记，因此新程序不会继承这些文件流。Linux 实现会通过 <a href="https://man7.org/linux/man-pages/man3/posix_spawn.3.html">posix_spawnp</a> 传递参数数组，再用 <a href="https://man7.org/linux/man-pages/man2/waitpid.2.html">waitpid</a> 等待指定的子进程。</p>
-<p><a href="../source/tests/files.rs.html">宿主测试</a>已经用独立的子程序核对了空参数、中文、空格、引号、反斜杠和非零退出码。当前接口会同步等待子进程结束，暂时还没有提供输出捕获或取消操作。</p>
+<p>这些接口都会同步等待子进程结束。当前接口还不支持取消正在运行的子进程。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样读取环境变量">程序怎样读取环境变量</a><a href="#程序怎样操作目录">程序怎样操作目录</a><a href="#程序怎样启动子进程">程序怎样启动子进程</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样读取环境变量">程序怎样读取环境变量</a><a href="#程序怎样操作目录">程序怎样操作目录</a><a href="#程序怎样读取进程编号和暂停当前线程">程序怎样读取进程编号和暂停当前线程</a><a href="#独立程序怎样调用操作系统">独立程序怎样调用操作系统</a><a href="#独立程序怎样使用操作系统">独立程序怎样使用操作系统</a><a href="#驱动怎样封装原生接口">驱动怎样封装原生接口</a><a href="#程序怎样启动子进程">程序怎样启动子进程</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

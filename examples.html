@@ -324,7 +324,7 @@
     <div class="result"><span>输出</span><samp>([0, 1, 4, 9], [100, 99, 96, 91])</samp></div>
   </figure>
     <details class="expanded"><summary>查看编译器展开结果 · <code>Functor(Track).map</code></summary><pre><code><b class="type">Functor</b>(<b class="type">Track</b>).<b class="fn">map</b> <b class="op">::</b> (a <b class="op">-&gt;</b> b) <b class="op">-&gt;</b> <b class="type">Track</b>(a) <b class="op">-&gt;</b> <b class="type">Track</b>(b) {
-    (#fresh1, <b class="type">Track</b>(#fresh2)) <b class="op">=&gt;</b> <b class="type">Track</b>(<b class="key">match</b> { (#macro6_param) <b class="op">=&gt;</b> <b class="key">match</b> { (#macro5_param) <b class="op">=&gt;</b> #fresh1(#macro6_param(#macro5_param)) } }(#fresh2)),
+    (#macro0_99989_, <b class="type">Track</b>(#macro0_99966_)) <b class="op">=&gt;</b> <b class="type">Track</b>(<b class="key">match</b> { (#macro0_99909_) <b class="op">=&gt;</b> <b class="key">match</b> { (#macro0_99906_) <b class="op">=&gt;</b> #macro0_99989_(#macro0_99909_(#macro0_99906_)) } }(#macro0_99966_)),
 }</code></pre></details>
     
   </section><section id="mirror">
@@ -349,7 +349,7 @@
     <div class="result"><span>输出</span><samp>((60, 300), (45, 315), 30)</samp></div>
   </figure>
     <details class="expanded"><summary>查看编译器展开结果 · <code>main</code></summary><pre><code><b class="fn">main</b> <b class="op">::</b> () <b class="op">-&gt;</b> ((<b class="type">i32</b>, <b class="type">i32</b>), (<b class="type">i32</b>, <b class="type">i32</b>), <b class="type">i32</b>) {
-    (()) <b class="op">=&gt;</b> { angle <b class="op">:=</b> <b class="value">30</b>; ((<b class="value">60</b>, (<b class="value">360</b> - <b class="value">60</b>)), { #macro1_angle <b class="op">:=</b> (angle + <b class="value">15</b>); (#macro1_angle, (<b class="value">360</b> - #macro1_angle)) }, angle) },
+    (()) <b class="op">=&gt;</b> { #local213_angle <b class="op">:=</b> <b class="value">30</b>; ((<b class="value">60</b>, (<b class="value">360</b> - <b class="value">60</b>)), { #local103079215348_#macro1_99996_144_angle <b class="op">:=</b> (#local213_angle + <b class="value">15</b>); (#local103079215348_#macro1_99996_144_angle, (<b class="value">360</b> - #local103079215348_#macro1_99996_144_angle)) }, #local213_angle) },
 }</code></pre></details>
     
   </section><section id="repeat">
@@ -492,6 +492,6 @@
   </div>
   </section></div>
     </main>
-<footer><div class="wrap"><a class="brand" href="index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

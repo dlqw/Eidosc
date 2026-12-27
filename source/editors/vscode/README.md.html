@@ -1,0 +1,95 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>editors/vscode/README.md · Eidos</title><meta name="description" content="Eidos · editors/vscode/README.md">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/source/editors/vscode/README.md.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/source/editors/vscode/README.md.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/source/editors/vscode/README.md.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/editors/vscode/README.md.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>editors/vscode/README.md</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># Eidos IDE</span>
+<span id="L2"></span>
+<span id="L3">Open an .eidos file in a trusted local workspace. The platform-specific extension includes eidosc and starts its language server automatically. The server reads the nearest Eidos.toml and checks unsaved files together.</span>
+<span id="L4"></span>
+<span id="L5">Use **Go to Definition**, **Find All References**, **Rename Symbol**, **Format Document** and **Quick Fix** in the editor. Completion, signature help, inferred signatures, semantic tokens and the outline update while you type.</span>
+<span id="L6"></span>
+<span id="L7">Press **F12** or **Ctrl+click** (**Cmd+click** on macOS) to open the declaration used by the current project. For example, `Array.reverse` opens the implementation in `stdlib/array.eidos`, `Some` opens its constructor in `src/prelude.eidos`, and `Array.get` opens its signature in `src/builtins.txt`. A module or dependency declared in `Eidos.toml` opens its local entry file. Compiler-generated primitives without a source declaration have no jump target. **Rename Symbol** leaves SDK declarations unchanged.</span>
+<span id="L8"></span>
+<span id="L9">## Choose a toolchain</span>
+<span id="L10"></span>
+<span id="L11">To check a fresh install, run `eidosc new helloworld` and open `helloworld/src/main.eidos`. Place the cursor on `Console` and press **F12**. The module declaration opens in `stdlib/system.eidos`. Go back and press **F12** on `writeText` to see the function in the same file. The extension includes these sources, so this works without a compiler checkout.</span>
+<span id="L12"></span>
+<span id="L13">Open an Eidos file and click **Eidos** in the status bar to run **Eidos: Select Toolchain**. Hover over it to see the active library, compiler and server paths. Choose a local SDK folder, choose a source folder containing `src` and `stdlib`, or return to **Bundled SDK**. The extension checks the library before switching, restarts the server, and remembers the choice for this workspace. Your five most recent local choices are available in the picker.</span>
+<span id="L14"></span>
+<span id="L15">Click the gear in the editor title bar or run **Eidos: Quick Setup** to clear a manual choice and resume automatic selection. A configured `eidos.compilerPath` takes priority. Otherwise an Eidos compiler checkout uses its own library with the bundled compiler. In a multi-root workspace, open a file in the desired checkout before running Quick Setup. Other projects use the bundled SDK.</span>
+<span id="L16"></span>
+<span id="L17">| Choice | Compiler used by tasks | Library used by tasks and navigation |</span>
+<span id="L18">| --- | --- | --- |</span>
+<span id="L19">| Bundled SDK | Bundled compiler | Bundled library |</span>
+<span id="L20">| Library source folder | Bundled compiler and runtime | Selected sources |</span>
+<span id="L21">| Local SDK folder | Selected SDK's compiler and runtime | Selected SDK's library |</span>
+<span id="L22"></span>
+<span id="L23">These choices use the extension's language server. To use a custom compiler, set `eidos.compilerPath` to an absolute executable path. When it points to a standalone SDK's `bin/eidosc` or `bin/eidosc.exe`, the extension uses the matching library and runtime by default. For a custom compiler, set `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` in the environment that launches VS Code to override those paths.</span>
+<span id="L24"></span>
+<span id="L25">For an older configured SDK that lacks library definitions or search, the extension checks whether its bundled server can load the selected sources. If so, the status bar shows **Bundled LSP**. Builds and existing project commands keep the selected compiler. The new lessons, playground and test runner use the server executable with the selected library. A custom executable outside an SDK still supplies its own server. If navigation is missing, select **Bundled SDK** or choose a compatible SDK folder. With a recent CLI, `eidosc doctor` also displays the source path used by the terminal.</span>
+<span id="L26"></span>
+<span id="L27">## Eidos commands</span>
+<span id="L28"></span>
+<span id="L29">**Testing.** Open a saved Eidos file, then expand its project in the **Testing** view. Discovery lists tests offline. Use the run button beside a test to run its full name, or run a project to see individual results. Select a failure to open the expression and inspect its output. The extension asks you to save modified sources before execution. If the selected language server lacks structured reports, use **Run Project Tests** in the terminal.</span>
+<span id="L30"></span>
+<span id="L31">- **Search Standard Library** finds declarations by name, signature, effect or source file. Try `ConsoleWrite`, press Enter to jump to the definition, or use the copy button to copy a qualified name. The index comes from the active SDK.</span>
+<span id="L32">- **Start Interactive Lessons** opens six exercises in the terminal. Enter an expression using `x`, or ask for `:hint` or `:solution`. Each exercise checks three examples.</span>
+<span id="L33">- **Open Playground** starts an interpreter session. Try `:def twice :: (x) =&gt; x + x;` followed by `twice(21)`. Use `:help` for more commands. Only enter trusted code.</span>
+<span id="L34">- **Run Project Tests** runs the saved project's `test_` functions. Type `test` to insert an example or start with `eidosc new hello --with-tests`. Tests take `()` and return `bool`.</span>
+<span id="L35">- **Run Changed Tests** skips pure tests that already passed with unchanged dependencies. Failed and effectful tests run again. The output counts unchanged results separately. Use **Run Project Tests** for a full run.</span>
+<span id="L36">- **Explore Syntax Tree** opens the parsed tree beside the source. Search by node kind or name, fold branches and select nodes to reveal their source tokens. Follow tracks the cursor. Synthetic nodes share anchors with the expressions that produced them.</span>
+<span id="L37">- **Generate Code** offers match functions for unions and implementation skeletons for protocols in the current buffer, plus snippet templates. Insert the skeleton at a declaration boundary. Press Tab to replace default expressions with bodies of the required types. Module-qualified patterns require visible constructors.</span>
+<span id="L38">- **Fix All Safe Syntax Errors** inserts missing semicolons and final closing delimiters when the whole result parses. For explicit save actions use the following settings.</span>
+<span id="L39">- **Check Project** can check unsaved buffers. With Eidos 1.10 or newer in a trusted workspace, the extension shares checked code between the language server, tests and native builds when the terminal and server use the same compiler. Save the project before building or running tests. **Run Changed Tests** needs this shared service.</span>
+<span id="L40">- **Interpret Program**, **Build Native Program**, **Show Macro Expansion** and **Inspect Intermediate Representation** use the saved project entry or the current standalone file. Native builds require the appropriate LLVM tools and linker. The interpreter runs your program.</span>
+<span id="L41">- **Preview Macro Steps** opens a read-only view beside the source. Place the cursor in a call and run the command to focus its first expansion. Follow the links to the call and the template or declaration. The view includes completed steps and diagnostics even when type checking fails. The command runs offline and requires a server with expansion reports. **Show Macro Expansion** still prints the full program in a terminal.</span>
+<span id="L42">- **Restart Language Server** and **Show Language Server Output** help diagnose a failed launch. Set `eidos.compilerPath` to an absolute path to override the included binary. Custom builds must support the same LSP extensions.</span>
+<span id="L43"></span>
+<span id="L44">When a folder is open, the task working directory is the manifest directory or the standalone file's directory. In a window with no folder, VS Code runs tasks from the user home directory. Open the project folder before interpreting programs that use relative file paths.</span>
+<span id="L45"></span>
+<span id="L46">```json</span>
+<span id="L47">{</span>
+<span id="L48">    &quot;[eidos]&quot;: {</span>
+<span id="L49">        &quot;editor.defaultFormatter&quot;: &quot;dlqw.eidos-ide&quot;,</span>
+<span id="L50">        &quot;editor.formatOnSave&quot;: true,</span>
+<span id="L51">        &quot;editor.codeActionsOnSave&quot;: { &quot;source.fixAll.eidos&quot;: &quot;explicit&quot; }</span>
+<span id="L52">    },</span>
+<span id="L53">    &quot;eidos.inlayHints&quot;: true</span>
+<span id="L54">}</span>
+<span id="L55">```</span>
+<span id="L56"></span>
+<span id="L57">## Build from the compiler checkout</span>
+<span id="L58"></span>
+<span id="L59">The 1.4.0 server completes `IO.` members in effect rows. An unknown member can offer a spelling correction. Follow related diagnostic locations to the declared bound, callback and operation. The editor leaves the choice of which effects to permit to the author.</span>
+<span id="L60"></span>
+<span id="L61">Use Node.js 22 and npm. Set `EIDOS_SDK` to an unpacked [standalone SDK](https://github.com/dlqw/Eidosc/releases) matching the extension version and host platform. In a clean checkout of editors/vscode, run `npm ci`, `npm test`, then `npm run package`. Packaging checks the SDK manifest, file hashes and executable version. The extension supplies the bundled standard library to the server and uses standalone runtime objects for native builds. Use **Extensions: Install from VSIX** to install the resulting file.</span>
+<span id="L62"></span>
+<span id="L63">Packaging also checks the server's initialization response for library definition support. A release SDK with the same version may predate this feature. In that case, rebuild the SDK from the current checkout. After packaging, run the integration suite in an isolated VS Code Extension Development Host from this directory.</span>
+<span id="L64"></span>
+<span id="L65">```powershell</span>
+<span id="L66">code --new-window --wait --disable-extensions --user-data-dir=&quot;$env:TEMP/eidos-host-profile&quot; --extensions-dir=&quot;$env:TEMP/eidos-host-extensions&quot; --extensionDevelopmentPath=&quot;$PWD&quot; --extensionTestsPath=&quot;$PWD/test/host.cjs&quot;</span>
+<span id="L67">code --new-window --wait --disable-extensions --user-data-dir=&quot;$env:TEMP/eidos-switch-profile&quot; --extensions-dir=&quot;$env:TEMP/eidos-switch-extensions&quot; --extensionDevelopmentPath=&quot;$PWD&quot; --extensionTestsPath=&quot;$PWD/test/switch.cjs&quot; ../..</span>
+<span id="L68">```</span>
+<span id="L69"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

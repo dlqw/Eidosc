@@ -21,179 +21,512 @@
     <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
   </div>
 </div></header>
-<main class="wrap source" id="main"><h1>examples/triangle/main.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Windows x64. Handles and pointer-sized arguments cross the ABI as u64.</span>
-<span id="L2">extern &quot;C&quot; GetModuleHandleW: u64 -&gt;{FFI} u64;</span>
-<span id="L3"></span>
-<span id="L4">extern &quot;C&quot; GetLastError: () -&gt;{FFI} u32;</span>
-<span id="L5"></span>
-<span id="L6">extern &quot;C&quot; tri_class: () -&gt;{FFI} u64;</span>
-<span id="L7"></span>
-<span id="L8">extern &quot;C&quot; CreateWindowExW: u32 -&gt; u64 -&gt; u64 -&gt; u32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; u64 -&gt; u64 -&gt; u64 -&gt; u64 -&gt;{FFI} u64;</span>
-<span id="L9"></span>
-<span id="L10">extern &quot;C&quot; ShowWindow: u64 -&gt; i32 -&gt;{FFI} i32;</span>
-<span id="L11"></span>
-<span id="L12">extern &quot;C&quot; IsWindow: u64 -&gt;{FFI} i32;</span>
-<span id="L13"></span>
-<span id="L14">extern &quot;C&quot; DestroyWindow: u64 -&gt;{FFI} i32;</span>
-<span id="L15"></span>
-<span id="L16">extern &quot;C&quot; PeekMessageW: u64 -&gt; u64 -&gt; u32 -&gt; u32 -&gt; u32 -&gt;{FFI} i32;</span>
-<span id="L17"></span>
-<span id="L18">extern &quot;C&quot; TranslateMessage: u64 -&gt;{FFI} i32;</span>
-<span id="L19"></span>
-<span id="L20">extern &quot;C&quot; DispatchMessageW: u64 -&gt;{FFI} i64;</span>
-<span id="L21"></span>
-<span id="L22">extern &quot;C&quot; Sleep: u32 -&gt;{FFI} ();</span>
-<span id="L23"></span>
-<span id="L24">extern &quot;C&quot; D3D11CreateDeviceAndSwapChain: u64 -&gt; u32 -&gt; u64 -&gt; u32 -&gt; u64 -&gt; u32 -&gt; u32 -&gt; u64 -&gt; u64 -&gt; u64 -&gt; u64 -&gt; u64 -&gt;{FFI} i32;</span>
-<span id="L25"></span>
-<span id="L26">extern &quot;C&quot; tri_title: () -&gt;{FFI} u64;</span>
-<span id="L27"></span>
-<span id="L28">extern &quot;C&quot; tri_msg: () -&gt;{FFI} u64;</span>
-<span id="L29"></span>
-<span id="L30">extern &quot;C&quot; tri_desc: u64 -&gt; u32 -&gt; u32 -&gt;{FFI} u64;</span>
-<span id="L31"></span>
-<span id="L32">extern &quot;C&quot; tri_swap: () -&gt;{FFI} u64;</span>
-<span id="L33"></span>
-<span id="L34">extern &quot;C&quot; tri_device: () -&gt;{FFI} u64;</span>
-<span id="L35"></span>
-<span id="L36">extern &quot;C&quot; tri_context: () -&gt;{FFI} u64;</span>
-<span id="L37"></span>
-<span id="L38">extern &quot;C&quot; tri_vertex: u32 -&gt; f32 -&gt; f32 -&gt; f32 -&gt; f32 -&gt; f32 -&gt;{FFI} ();</span>
-<span id="L39"></span>
-<span id="L40">extern &quot;C&quot; tri_pipeline: () -&gt;{FFI} i32;</span>
-<span id="L41"></span>
-<span id="L42">extern &quot;C&quot; tri_clear: f32 -&gt; f32 -&gt; f32 -&gt;{FFI} ();</span>
-<span id="L43"></span>
-<span id="L44">extern &quot;C&quot; tri_draw: u32 -&gt;{FFI} ();</span>
-<span id="L45"></span>
-<span id="L46">extern &quot;C&quot; tri_present: u32 -&gt;{FFI} i32;</span>
-<span id="L47"></span>
-<span id="L48">extern &quot;C&quot; tri_capture: () -&gt;{FFI} i32;</span>
-<span id="L49"></span>
-<span id="L50">extern &quot;C&quot; tri_release: () -&gt;{FFI} ();</span>
-<span id="L51"></span>
-<span id="L52">window :: () -&gt;{FFI} u64 {</span>
-<span id="L53">    () =&gt; unsafe {</span>
-<span id="L54">        instance := GetModuleHandleW(0);</span>
-<span id="L55">        CreateWindowExW(0, tri_class(), tri_title(), 13238272, 120, 90, 816, 559, 0, 0, instance, 0)</span>
-<span id="L56">    },</span>
-<span id="L57">}</span>
-<span id="L58"></span>
-<span id="L59">device :: u64 -&gt; u32 -&gt;{FFI} i32 {</span>
-<span id="L60">    (hwnd, driver) =&gt; unsafe {</span>
-<span id="L61">        desc := tri_desc(hwnd, 800, 520);</span>
-<span id="L62">        D3D11CreateDeviceAndSwapChain(</span>
-<span id="L63">            0,</span>
-<span id="L64">            driver,</span>
-<span id="L65">            0,</span>
-<span id="L66">            0,</span>
-<span id="L67">            0,</span>
-<span id="L68">            0,</span>
-<span id="L69">            7,</span>
-<span id="L70">            desc,</span>
-<span id="L71">            tri_swap(),</span>
-<span id="L72">            tri_device(),</span>
-<span id="L73">            0,</span>
-<span id="L74">            tri_context()</span>
-<span id="L75">        )</span>
-<span id="L76">    },</span>
-<span id="L77">}</span>
-<span id="L78"></span>
-<span id="L79">vertices :: () -&gt;{FFI} () {</span>
-<span id="L80">    () =&gt; unsafe {</span>
-<span id="L81">        _ := tri_vertex(0, 0.00, 0.76, 1.00, 0.30, 0.34);</span>
-<span id="L82">        _ := tri_vertex(1, 0.57, -0.76, 0.16, 1.00, 0.71);</span>
-<span id="L83">        tri_vertex(2, -0.57, -0.76, 0.21, 0.39, 1.00)</span>
-<span id="L84">    },</span>
-<span id="L85">}</span>
-<span id="L86"></span>
-<span id="L87">draw :: () -&gt;{FFI} () {</span>
-<span id="L88">    () =&gt; unsafe {</span>
-<span id="L89">        _ := tri_clear(0.035, 0.055, 0.095);</span>
-<span id="L90">        tri_draw(3)</span>
-<span id="L91">    },</span>
-<span id="L92">}</span>
-<span id="L93"></span>
-<span id="L94">@tailrec</span>
-<span id="L95">loop :: u64 -&gt; u64 -&gt;{FFI} i32 {</span>
-<span id="L96">    (hwnd, msg) =&gt; {</span>
-<span id="L97">        alive := unsafe { IsWindow(hwnd) };</span>
-<span id="L98">        pending := unsafe { PeekMessageW(msg, 0, 0, 0, 1) };</span>
-<span id="L99">        match {</span>
-<span id="L100">            (0, _) =&gt; 0,</span>
-<span id="L101">            (_, 0) =&gt; {</span>
-<span id="L102">                _ := draw();</span>
-<span id="L103">                hr := unsafe { tri_present(1) };</span>
-<span id="L104">                match {</span>
-<span id="L105">                    (true) =&gt; hr,</span>
-<span id="L106">                    (false) =&gt; {</span>
-<span id="L107">                        _ := unsafe { Sleep(1) };</span>
-<span id="L108">                        loop(hwnd, msg)</span>
-<span id="L109">                    },</span>
-<span id="L110">                }(hr &lt; 0)</span>
-<span id="L111">            },</span>
-<span id="L112">            (_, _) =&gt; {</span>
-<span id="L113">                _ := unsafe { TranslateMessage(msg) };</span>
-<span id="L114">                _ := unsafe { DispatchMessageW(msg) };</span>
-<span id="L115">                loop(hwnd, msg)</span>
-<span id="L116">            },</span>
-<span id="L117">        }(alive, pending)</span>
-<span id="L118">    },</span>
-<span id="L119">}</span>
-<span id="L120"></span>
-<span id="L121">render :: u64 -&gt; bool -&gt;{FFI} i32 {</span>
-<span id="L122">    (hwnd, capture) =&gt; {</span>
-<span id="L123">        hardware := match {</span>
-<span id="L124">            (true) =&gt; -1,</span>
-<span id="L125">            (false) =&gt; device(hwnd, 1),</span>
-<span id="L126">        }(capture);</span>
-<span id="L127">        hr := match {</span>
-<span id="L128">            (true) =&gt; device(hwnd, 5),</span>
-<span id="L129">            (false) =&gt; hardware,</span>
-<span id="L130">        }(hardware &lt; 0);</span>
-<span id="L131">        match {</span>
-<span id="L132">            (true) =&gt; hr,</span>
-<span id="L133">            (false) =&gt; {</span>
-<span id="L134">                _ := vertices();</span>
-<span id="L135">                setup := unsafe { tri_pipeline() };</span>
-<span id="L136">                match {</span>
-<span id="L137">                    (true, _) =&gt; setup,</span>
-<span id="L138">                    (_, true) =&gt; {</span>
-<span id="L139">                        _ := draw();</span>
-<span id="L140">                        copy := unsafe { tri_capture() };</span>
-<span id="L141">                        match {</span>
-<span id="L142">                            (0) =&gt; unsafe { tri_present(0) },</span>
-<span id="L143">                            (_) =&gt; copy,</span>
-<span id="L144">                        }(copy)</span>
-<span id="L145">                    },</span>
-<span id="L146">                    (_, false) =&gt; {</span>
-<span id="L147">                        _ := unsafe { ShowWindow(hwnd, 5) };</span>
-<span id="L148">                        loop(hwnd, unsafe { tri_msg() })</span>
-<span id="L149">                    },</span>
-<span id="L150">                }(setup &lt; 0, capture)</span>
-<span id="L151">            },</span>
-<span id="L152">        }(hr &lt; 0)</span>
-<span id="L153">    },</span>
-<span id="L154">}</span>
-<span id="L155"></span>
-<span id="L156">main :: () {</span>
-<span id="L157">    hwnd := window();</span>
-<span id="L158">    match {</span>
-<span id="L159">        (0) =&gt; println(</span>
-<span id="L160">            Text.concat([&quot;CreateWindowExW failed, Win32 &quot;, show(unsafe { GetLastError() })])</span>
-<span id="L161">        ),</span>
-<span id="L162">        (_) =&gt; {</span>
-<span id="L163">            hr := render(hwnd, get(args(), 0) == Some(&quot;--capture&quot;));</span>
-<span id="L164">            _ := unsafe { tri_release() };</span>
-<span id="L165">            _ := unsafe { DestroyWindow(hwnd) };</span>
-<span id="L166">            match {</span>
-<span id="L167">                (true) =&gt; println(Text.concat([&quot;Direct3D failed, HRESULT &quot;, show(hr)])),</span>
-<span id="L168">                (_) =&gt; (),</span>
-<span id="L169">            }(hr &lt; 0)</span>
-<span id="L170">        },</span>
-<span id="L171">    }(hwnd)</span>
-<span id="L172">}</span>
-<span id="L173"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<main class="wrap source" id="main"><h1>examples/triangle/main.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Windows x64. All native storage and COM dispatch stay inside Triangle.</span>
+<span id="L2">Triangle :: module {</span>
+<span id="L3">    @repr(C)</span>
+<span id="L4">    SwapDesc :: union {</span>
+<span id="L5">        SwapDesc(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, i32, u32, u32)</span>
+<span id="L6">    }</span>
+<span id="L7">    @repr(C)</span>
+<span id="L8">    Element :: union { Element(usize, u32, u32, u32, u32, u32, u32) }</span>
+<span id="L9">    @repr(C)</span>
+<span id="L10">    Elements :: union { Elements(Element, Element) }</span>
+<span id="L11">    @repr(C)</span>
+<span id="L12">    BufferDesc :: union { BufferDesc(u32, u32, u32, u32, u32, u32) }</span>
+<span id="L13">    @repr(C)</span>
+<span id="L14">    Subresource :: union { Subresource(usize, u32, u32) }</span>
+<span id="L15">    @repr(C)</span>
+<span id="L16">    Word :: union { Word(u32) }</span>
+<span id="L17">    @repr(C)</span>
+<span id="L18">    Viewport :: union { Viewport(f32, f32, f32, f32, f32, f32) }</span>
+<span id="L19">    @repr(C)</span>
+<span id="L20">    Color :: union { Color(f32, f32, f32, f32) }</span>
+<span id="L21">    @repr(C)</span>
+<span id="L22">    Vertices :: union {</span>
+<span id="L23">        Vertices(f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32)</span>
+<span id="L24">    }</span>
+<span id="L25">    extern &quot;C&quot; GetModuleHandleW: usize -&gt;{FFI} usize;</span>
+<span id="L26">    extern &quot;C&quot; GetLastError: () -&gt;{FFI} u32;</span>
+<span id="L27">    extern &quot;C&quot; CreateWindowExW: u32 -&gt; usize -&gt; usize -&gt; u32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} usize;</span>
+<span id="L28">    extern &quot;C&quot; ShowWindow: usize -&gt; i32 -&gt;{FFI} i32;</span>
+<span id="L29">    extern &quot;C&quot; IsWindow: usize -&gt;{FFI} i32;</span>
+<span id="L30">    extern &quot;C&quot; DestroyWindow: usize -&gt;{FFI} i32;</span>
+<span id="L31">    extern &quot;C&quot; PeekMessageW: usize -&gt; usize -&gt; u32 -&gt; u32 -&gt; u32 -&gt;{FFI} i32;</span>
+<span id="L32">    extern &quot;C&quot; TranslateMessage: usize -&gt;{FFI} i32;</span>
+<span id="L33">    extern &quot;C&quot; DispatchMessageW: usize -&gt;{FFI} i64;</span>
+<span id="L34">    extern &quot;C&quot; GetCommandLineW: () -&gt;{FFI} usize;</span>
+<span id="L35">    extern &quot;C&quot; CommandLineToArgvW: usize -&gt; usize -&gt;{FFI} usize;</span>
+<span id="L36">    extern &quot;C&quot; LocalFree: usize -&gt;{FFI} usize;</span>
+<span id="L37">    extern &quot;C&quot; lstrcmpW: usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L38">    extern &quot;C&quot; lstrlenA: usize -&gt;{FFI} i32;</span>
+<span id="L39">    extern &quot;C&quot; ExitProcess: u32 -&gt;{FFI} ();</span>
+<span id="L40">    extern &quot;C&quot; CreateFileW: usize -&gt; u32 -&gt; u32 -&gt; usize -&gt; u32 -&gt; u32 -&gt; usize -&gt;{FFI} usize;</span>
+<span id="L41">    extern &quot;C&quot; WriteFile: usize -&gt; usize -&gt; u32 -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L42">    extern &quot;C&quot; CloseHandle: usize -&gt;{FFI} i32;</span>
+<span id="L43">    @byRef</span>
+<span id="L44">    extern &quot;C&quot; RtlMoveMemory: usize -&gt; Vertices -&gt; usize -&gt;{FFI} ();</span>
+<span id="L45">    @byRef</span>
+<span id="L46">    extern &quot;C&quot; D3D11CreateDeviceAndSwapChain: usize -&gt; u32 -&gt; usize -&gt; u32 -&gt; usize -&gt; u32 -&gt; u32 -&gt; SwapDesc -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L47">    extern &quot;C&quot; D3DCompile: usize -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt; u32 -&gt; u32 -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L48">    @vtable(2) extern &quot;C&quot; release: usize -&gt;{FFI} u32;</span>
+<span id="L49">    @vtable(8) extern &quot;C&quot; present: usize -&gt; u32 -&gt; u32 -&gt;{FFI} i32;</span>
+<span id="L50">    @vtable(9) extern &quot;C&quot; getBuffer: usize -&gt; u32 -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L51">    @vtable(3) extern &quot;C&quot; blobAddress: usize -&gt;{FFI} usize;</span>
+<span id="L52">    @vtable(4) extern &quot;C&quot; blobSize: usize -&gt;{FFI} usize;</span>
+<span id="L53">    @vtable(9) extern &quot;C&quot; createView: usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L54">    @vtable(12) extern &quot;C&quot; createVS: usize -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L55">    @vtable(15) extern &quot;C&quot; createPS: usize -&gt; usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L56">    @vtable(11)</span>
+<span id="L57">    @byRef</span>
+<span id="L58">    extern &quot;C&quot; createLayout: usize -&gt; Elements -&gt; u32 -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L59">    @vtable(3)</span>
+<span id="L60">    @byRef</span>
+<span id="L61">    extern &quot;C&quot; createBuffer: usize -&gt; BufferDesc -&gt; Subresource -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L62">    @vtable(17) extern &quot;C&quot; setLayout: usize -&gt; usize -&gt;{FFI} ();</span>
+<span id="L63">    @vtable(18)</span>
+<span id="L64">    @byRef</span>
+<span id="L65">    extern &quot;C&quot; setBuffers: usize -&gt; u32 -&gt; u32 -&gt; usize -&gt; Word -&gt; Word -&gt;{FFI} ();</span>
+<span id="L66">    @vtable(24) extern &quot;C&quot; setTopology: usize -&gt; u32 -&gt;{FFI} ();</span>
+<span id="L67">    @vtable(11) extern &quot;C&quot; setVS: usize -&gt; usize -&gt; usize -&gt; u32 -&gt;{FFI} ();</span>
+<span id="L68">    @vtable(9) extern &quot;C&quot; setPS: usize -&gt; usize -&gt; usize -&gt; u32 -&gt;{FFI} ();</span>
+<span id="L69">    @vtable(44)</span>
+<span id="L70">    @byRef</span>
+<span id="L71">    extern &quot;C&quot; setViewport: usize -&gt; u32 -&gt; Viewport -&gt;{FFI} ();</span>
+<span id="L72">    @vtable(33) extern &quot;C&quot; bindTargets: usize -&gt; u32 -&gt; usize -&gt; usize -&gt;{FFI} ();</span>
+<span id="L73">    @vtable(50)</span>
+<span id="L74">    @byRef</span>
+<span id="L75">    extern &quot;C&quot; clear: usize -&gt; usize -&gt; Color -&gt;{FFI} ();</span>
+<span id="L76">    @vtable(13) extern &quot;C&quot; drawVertices: usize -&gt; u32 -&gt; u32 -&gt;{FFI} ();</span>
+<span id="L77">    @vtable(10) extern &quot;C&quot; getDesc: usize -&gt; usize -&gt;{FFI} ();</span>
+<span id="L78">    @vtable(5) extern &quot;C&quot; createTexture: usize -&gt; usize -&gt; usize -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L79">    @vtable(47) extern &quot;C&quot; copyResource: usize -&gt; usize -&gt; usize -&gt;{FFI} ();</span>
+<span id="L80">    @vtable(14) extern &quot;C&quot; mapTexture: usize -&gt; usize -&gt; u32 -&gt; u32 -&gt; u32 -&gt; usize -&gt;{FFI} i32;</span>
+<span id="L81">    @vtable(15) extern &quot;C&quot; unmap: usize -&gt; usize -&gt; u32 -&gt;{FFI} ();</span>
+<span id="L82">    @vtable(110) extern &quot;C&quot; clearState: usize -&gt;{FFI} ();</span>
+<span id="L83">    @vtable(111) extern &quot;C&quot; flush: usize -&gt;{FFI} ();</span>
+<span id="L84">    @utf16z(&quot;STATIC&quot;)</span>
+<span id="L85">    windowClass :: () -&gt;{IO} usize;</span>
+<span id="L86">    @utf16z(&quot;Eidos   /   Direct3D 11&quot;)</span>
+<span id="L87">    title :: () -&gt;{IO} usize;</span>
+<span id="L88">    @utf16z(&quot;triangle.ppm&quot;)</span>
+<span id="L89">    fileName :: () -&gt;{IO} usize;</span>
+<span id="L90">    @utf16z(&quot;--capture&quot;)</span>
+<span id="L91">    switchName :: () -&gt;{IO} usize;</span>
+<span id="L92">    @utf8z(&quot;P6\n800 520\n255\n&quot;)</span>
+<span id="L93">    header :: () -&gt;{IO} usize;</span>
+<span id="L94">    @utf8z(&quot;POSITION&quot;)</span>
+<span id="L95">    position :: () -&gt;{IO} usize;</span>
+<span id="L96">    @utf8z(&quot;COLOR&quot;)</span>
+<span id="L97">    color :: () -&gt;{IO} usize;</span>
+<span id="L98">    @utf8z(&quot;vertex&quot;)</span>
+<span id="L99">    vertex :: () -&gt;{IO} usize;</span>
+<span id="L100">    @utf8z(&quot;pixel&quot;)</span>
+<span id="L101">    pixel :: () -&gt;{IO} usize;</span>
+<span id="L102">    @utf8z(&quot;vs_4_0&quot;)</span>
+<span id="L103">    vsProfile :: () -&gt;{IO} usize;</span>
+<span id="L104">    @utf8z(&quot;ps_4_0&quot;)</span>
+<span id="L105">    psProfile :: () -&gt;{IO} usize;</span>
+<span id="L106">    @utf8z(</span>
+<span id="L107">        &quot;struct Vertex { float4 p : SV_POSITION; float3 rgb : COLOR; };Vertex vertex(float2 p : POSITION, float3 rgb : COLOR) {  Vertex v; v.p = float4(p,0,1); v.rgb = rgb; return v; }float4 pixel(Vertex v) : SV_TARGET { return float4(v.rgb,1); }&quot;</span>
+<span id="L108">    )</span>
+<span id="L109">    shader :: () -&gt;{IO} usize;</span>
+<span id="L110">    @linkAddress(IID_ID3D11Texture2D)</span>
+<span id="L111">    textureId :: () -&gt;{IO} usize;</span>
+<span id="L112">    // Twelve owned interfaces, then mapped surface, texture description,</span>
+<span id="L113">    // MSG, argc, and the WriteFile byte count. All slots begin at zero.</span>
+<span id="L114">    @storage(256, 16)</span>
+<span id="L115">    storage :: () -&gt;{IO} usize;</span>
+<span id="L116">    @storage(60, 4)</span>
+<span id="L117">    points :: () -&gt;{IO} usize;</span>
+<span id="L118">    @storage(2400, 16)</span>
+<span id="L119">    line :: () -&gt;{IO} usize;</span>
+<span id="L120">    address :: usize -&gt;{IO} usize {</span>
+<span id="L121">        (offset) =&gt; unsafe { storage() } + offset,</span>
+<span id="L122">    }</span>
+<span id="L123">    getPtr :: usize -&gt;{IO} usize {</span>
+<span id="L124">        (offset) =&gt; match {</span>
+<span id="L125">            (Some(block)) =&gt; Int.wrapCast(Memory.read64(block, offset) orelse 0),</span>
+<span id="L126">            (None) =&gt; 0,</span>
+<span id="L127">        }(unsafe { Memory.region(storage(), 256) }),</span>
+<span id="L128">    }</span>
+<span id="L129">    swap :: () -&gt;{IO} usize {</span>
+<span id="L130">        () =&gt; getPtr(0),</span>
+<span id="L131">    }</span>
+<span id="L132">    device :: () -&gt;{IO} usize {</span>
+<span id="L133">        () =&gt; getPtr(8),</span>
+<span id="L134">    }</span>
+<span id="L135">    context :: () -&gt;{IO} usize {</span>
+<span id="L136">        () =&gt; getPtr(16),</span>
+<span id="L137">    }</span>
+<span id="L138">    target :: () -&gt;{IO} usize {</span>
+<span id="L139">        () =&gt; getPtr(24),</span>
+<span id="L140">    }</span>
+<span id="L141">    view :: () -&gt;{IO} usize {</span>
+<span id="L142">        () =&gt; getPtr(32),</span>
+<span id="L143">    }</span>
+<span id="L144">    vs :: () -&gt;{IO} usize {</span>
+<span id="L145">        () =&gt; getPtr(40),</span>
+<span id="L146">    }</span>
+<span id="L147">    ps :: () -&gt;{IO} usize {</span>
+<span id="L148">        () =&gt; getPtr(48),</span>
+<span id="L149">    }</span>
+<span id="L150">    layout :: () -&gt;{IO} usize {</span>
+<span id="L151">        () =&gt; getPtr(64),</span>
+<span id="L152">    }</span>
+<span id="L153">    vBlob :: () -&gt;{IO} usize {</span>
+<span id="L154">        () =&gt; getPtr(72),</span>
+<span id="L155">    }</span>
+<span id="L156">    pBlob :: () -&gt;{IO} usize {</span>
+<span id="L157">        () =&gt; getPtr(80),</span>
+<span id="L158">    }</span>
+<span id="L159">    staging :: () -&gt;{IO} usize {</span>
+<span id="L160">        () =&gt; getPtr(88),</span>
+<span id="L161">    }</span>
+<span id="L162">    drop :: usize -&gt;{FFI, IO} u32 {</span>
+<span id="L163">        (offset) =&gt; match {</span>
+<span id="L164">            (0) =&gt; 0,</span>
+<span id="L165">            (ptr) =&gt; {</span>
+<span id="L166">                _ := match {</span>
+<span id="L167">                    (Some(block)) =&gt; Memory.write64(block, offset, 0),</span>
+<span id="L168">                    (None) =&gt; false,</span>
+<span id="L169">                }(unsafe { Memory.region(storage(), 256) });</span>
+<span id="L170">                unsafe { release(ptr) }</span>
+<span id="L171">            },</span>
+<span id="L172">        }(getPtr(offset)),</span>
+<span id="L173">    }</span>
+<span id="L174">    cleanup :: () -&gt;{FFI, IO} u32 {</span>
+<span id="L175">        () =&gt; {</span>
+<span id="L176">            _ := match {</span>
+<span id="L177">                (0) =&gt; (),</span>
+<span id="L178">                (ctx) =&gt; unsafe {</span>
+<span id="L179">                    _ := clearState(ctx);</span>
+<span id="L180">                    flush(ctx)</span>
+<span id="L181">                },</span>
+<span id="L182">            }(context());</span>
+<span id="L183">            _ := drop(88);</span>
+<span id="L184">            _ := drop(80);</span>
+<span id="L185">            _ := drop(72);</span>
+<span id="L186">            _ := drop(64);</span>
+<span id="L187">            _ := drop(56);</span>
+<span id="L188">            _ := drop(48);</span>
+<span id="L189">            _ := drop(40);</span>
+<span id="L190">            _ := drop(32);</span>
+<span id="L191">            _ := drop(24);</span>
+<span id="L192">            _ := drop(0);</span>
+<span id="L193">            _ := drop(16);</span>
+<span id="L194">            drop(8)</span>
+<span id="L195">        },</span>
+<span id="L196">    }</span>
+<span id="L197">    window :: () -&gt;{FFI, IO} usize {</span>
+<span id="L198">        () =&gt; unsafe {</span>
+<span id="L199">            instance := GetModuleHandleW(0);</span>
+<span id="L200">            CreateWindowExW(</span>
+<span id="L201">                0,</span>
+<span id="L202">                windowClass(),</span>
+<span id="L203">                title(),</span>
+<span id="L204">                13238272,</span>
+<span id="L205">                120,</span>
+<span id="L206">                90,</span>
+<span id="L207">                816,</span>
+<span id="L208">                559,</span>
+<span id="L209">                0,</span>
+<span id="L210">                0,</span>
+<span id="L211">                instance,</span>
+<span id="L212">                0</span>
+<span id="L213">            )</span>
+<span id="L214">        },</span>
+<span id="L215">    }</span>
+<span id="L216">    create :: usize -&gt; u32 -&gt;{FFI, IO} i32 {</span>
+<span id="L217">        (hwnd, driver) =&gt; unsafe {</span>
+<span id="L218">            desc := SwapDesc(800, 520, 0, 0, 28, 0, 0, 1, 0, 32, 2, hwnd, 1, 4, 0);</span>
+<span id="L219">            D3D11CreateDeviceAndSwapChain(</span>
+<span id="L220">                0,</span>
+<span id="L221">                driver,</span>
+<span id="L222">                0,</span>
+<span id="L223">                0,</span>
+<span id="L224">                0,</span>
+<span id="L225">                0,</span>
+<span id="L226">                7,</span>
+<span id="L227">                desc,</span>
+<span id="L228">                address(0),</span>
+<span id="L229">                address(8),</span>
+<span id="L230">                0,</span>
+<span id="L231">                address(16)</span>
+<span id="L232">            )</span>
+<span id="L233">        },</span>
+<span id="L234">    }</span>
+<span id="L235">    check :: i32 -&gt; Result(i32, ()) {</span>
+<span id="L236">        (hr) if (hr &lt; 0) =&gt; Err(hr),</span>
+<span id="L237">        (_) =&gt; Ok(()),</span>
+<span id="L238">    }</span>
+<span id="L239">    compileShader :: usize -&gt; usize -&gt; usize -&gt;{FFI, IO} i32 {</span>
+<span id="L240">        (entry, profile, result) =&gt; unsafe {</span>
+<span id="L241">            code := shader();</span>
+<span id="L242">            D3DCompile(</span>
+<span id="L243">                code,</span>
+<span id="L244">                Int.wrapCast(lstrlenA(code)),</span>
+<span id="L245">                0,</span>
+<span id="L246">                0,</span>
+<span id="L247">                0,</span>
+<span id="L248">                entry,</span>
+<span id="L249">                profile,</span>
+<span id="L250">                0,</span>
+<span id="L251">                0,</span>
+<span id="L252">                address(result),</span>
+<span id="L253">                0</span>
+<span id="L254">            )</span>
+<span id="L255">        },</span>
+<span id="L256">    }</span>
+<span id="L257">    pipeline :: () -&gt;{FFI, IO} Result(i32, ()) {</span>
+<span id="L258">        () =&gt; unsafe {</span>
+<span id="L259">            dev := device();</span>
+<span id="L260">            ctx := context();</span>
+<span id="L261">            _ := check(getBuffer(swap(), 0, textureId(), address(24)))?;</span>
+<span id="L262">            _ := check(createView(dev, target(), 0, address(32)))?;</span>
+<span id="L263">            _ := check(compileShader(vertex(), vsProfile(), 72))?;</span>
+<span id="L264">            _ := check(compileShader(pixel(), psProfile(), 80))?;</span>
+<span id="L265">            v := vBlob();</span>
+<span id="L266">            p := pBlob();</span>
+<span id="L267">            _ := check(createVS(dev, blobAddress(v), blobSize(v), 0, address(40)))?;</span>
+<span id="L268">            _ := check(createPS(dev, blobAddress(p), blobSize(p), 0, address(48)))?;</span>
+<span id="L269">            elements := Elements(</span>
+<span id="L270">                Element(position(), 0, 16, 0, 0, 0, 0),</span>
+<span id="L271">                Element(color(), 0, 6, 0, 8, 0, 0)</span>
+<span id="L272">            );</span>
+<span id="L273">            _ := check(createLayout(dev, elements, 2, blobAddress(v), blobSize(v), address(64)))?;</span>
+<span id="L274">            _ := drop(72);</span>
+<span id="L275">            _ := drop(80);</span>
+<span id="L276">            vertices := Vertices(</span>
+<span id="L277">                0.00,</span>
+<span id="L278">                0.76,</span>
+<span id="L279">                1.00,</span>
+<span id="L280">                0.30,</span>
+<span id="L281">                0.34,</span>
+<span id="L282">                0.57,</span>
+<span id="L283">                -0.76,</span>
+<span id="L284">                0.16,</span>
+<span id="L285">                1.00,</span>
+<span id="L286">                0.71,</span>
+<span id="L287">                -0.57,</span>
+<span id="L288">                -0.76,</span>
+<span id="L289">                0.21,</span>
+<span id="L290">                0.39,</span>
+<span id="L291">                1.00</span>
+<span id="L292">            );</span>
+<span id="L293">            _ := RtlMoveMemory(points(), vertices, 60);</span>
+<span id="L294">            _ := check(</span>
+<span id="L295">                createBuffer(</span>
+<span id="L296">                    dev,</span>
+<span id="L297">                    BufferDesc(60, 1, 1, 0, 0, 0),</span>
+<span id="L298">                    Subresource(points(), 0, 0),</span>
+<span id="L299">                    address(56)</span>
+<span id="L300">                )</span>
+<span id="L301">            )?;</span>
+<span id="L302">            _ := setLayout(ctx, layout());</span>
+<span id="L303">            _ := setBuffers(ctx, 0, 1, address(56), Word(20), Word(0));</span>
+<span id="L304">            _ := setTopology(ctx, 4);</span>
+<span id="L305">            _ := setVS(ctx, vs(), 0, 0);</span>
+<span id="L306">            _ := setPS(ctx, ps(), 0, 0);</span>
+<span id="L307">            _ := setViewport(ctx, 1, Viewport(0, 0, 800, 520, 0, 1));</span>
+<span id="L308">            Ok(())</span>
+<span id="L309">        },</span>
+<span id="L310">    }</span>
+<span id="L311">    draw :: () -&gt;{FFI, IO} () {</span>
+<span id="L312">        () =&gt; unsafe {</span>
+<span id="L313">            ctx := context();</span>
+<span id="L314">            _ := bindTargets(ctx, 1, address(32), 0);</span>
+<span id="L315">            _ := clear(ctx, view(), Color(0.035, 0.055, 0.095, 1.0));</span>
+<span id="L316">            drawVertices(ctx, 3, 0)</span>
+<span id="L317">        },</span>
+<span id="L318">    }</span>
+<span id="L319">    // Read back the mapped RGBA texture one row at a time. Only the</span>
+<span id="L320">    // copied pixel can leave the view callback.</span>
+<span id="L321">    @tailrec</span>
+<span id="L322">    pixels :: usize -&gt; Memory.Address -&gt; usize -&gt;{IO} bool {</span>
+<span id="L323">        (_, _, 800) =&gt; true,</span>
+<span id="L324">        (src, dst, x) =&gt; {</span>
+<span id="L325">            pixel := unsafe { Memory.withView(src + x * 4, 4, fn(v) { Memory.viewRead32(v, 0) }) };</span>
+<span id="L326">            match {</span>
+<span id="L327">                (Some(Some(rgba))) =&gt; {</span>
+<span id="L328">                    _ := Memory.write8(dst, 3 * x, Int.wrapCast(rgba));</span>
+<span id="L329">                    _ := Memory.write8(dst, 3 * x + 1, Int.wrapCast(Int.shiftRight(rgba, 8)));</span>
+<span id="L330">                    _ := Memory.write8(dst, 3 * x + 2, Int.wrapCast(Int.shiftRight(rgba, 16)));</span>
+<span id="L331">                    pixels(src, dst, x + 1)</span>
+<span id="L332">                },</span>
+<span id="L333">                (_) =&gt; false,</span>
+<span id="L334">            }(pixel)</span>
+<span id="L335">        },</span>
+<span id="L336">    }</span>
+<span id="L337">    write :: usize -&gt; usize -&gt; u32 -&gt;{FFI, IO} bool {</span>
+<span id="L338">        (file, ptr, bytes) =&gt; unsafe {</span>
+<span id="L339">            ok := WriteFile(file, ptr, bytes, address(216), 0);</span>
+<span id="L340">            match {</span>
+<span id="L341">                (Some(s)) =&gt; ok != 0 &amp;&amp; Memory.read32(s, 216) == Some(bytes),</span>
+<span id="L342">                (_) =&gt; false,</span>
+<span id="L343">            }(Memory.region(storage(), 256))</span>
+<span id="L344">        },</span>
+<span id="L345">    }</span>
+<span id="L346">    @tailrec</span>
+<span id="L347">    rows :: usize -&gt; usize -&gt; usize -&gt; Memory.Address -&gt; usize -&gt;{FFI, IO} bool {</span>
+<span id="L348">        (_, _, _, _, 520) =&gt; true,</span>
+<span id="L349">        (file, src, pitch, dst, y) =&gt; {</span>
+<span id="L350">            filled := pixels(src + y * pitch, dst, 0);</span>
+<span id="L351">            match {</span>
+<span id="L352">                (true) =&gt; rows(file, src, pitch, dst, y + 1),</span>
+<span id="L353">                (false) =&gt; false,</span>
+<span id="L354">            }(filled &amp;&amp; write(file, unsafe { line() }, 2400))</span>
+<span id="L355">        },</span>
+<span id="L356">    }</span>
+<span id="L357">    save :: Memory.Address -&gt;{FFI, IO} Result(i32, ()) {</span>
+<span id="L358">        (s) =&gt; unsafe {</span>
+<span id="L359">            src := getPtr(96);</span>
+<span id="L360">            pitch := Memory.read32(s, 104) orelse 0;</span>
+<span id="L361">            match {</span>
+<span id="L362">                (true, Some(dst)) =&gt; {</span>
+<span id="L363">                    file := CreateFileW(fileName(), 1073741824, 0, 0, 1, 128, 0);</span>
+<span id="L364">                    match {</span>
+<span id="L365">                        (18446744073709551615) =&gt; Err(Int.wrapCast(GetLastError())),</span>
+<span id="L366">                        (_) =&gt; {</span>
+<span id="L367">                            head := write(file, header(), 15);</span>
+<span id="L368">                            body := head &amp;&amp; rows(file, src, Int.wrapCast(pitch), dst, 0);</span>
+<span id="L369">                            closed := CloseHandle(file);</span>
+<span id="L370">                            match {</span>
+<span id="L371">                                (true) =&gt; Ok(()),</span>
+<span id="L372">                                (false) =&gt; Err(-2147467259),</span>
+<span id="L373">                            }(body &amp;&amp; closed != 0)</span>
+<span id="L374">                        },</span>
+<span id="L375">                    }(file)</span>
+<span id="L376">                },</span>
+<span id="L377">                (_, _) =&gt; Err(-2147467259),</span>
+<span id="L378">            }(src != 0 &amp;&amp; pitch &gt;= 3200, Memory.region(line(), 2400))</span>
+<span id="L379">        },</span>
+<span id="L380">    }</span>
+<span id="L381">    capture :: Memory.Address -&gt;{FFI, IO} Result(i32, ()) {</span>
+<span id="L382">        (s) =&gt; unsafe {</span>
+<span id="L383">            ctx := context();</span>
+<span id="L384">            _ := getDesc(target(), address(112));</span>
+<span id="L385">            _ := Memory.write32(s, 140, 3);</span>
+<span id="L386">            _ := Memory.write32(s, 144, 0);</span>
+<span id="L387">            _ := Memory.write32(s, 148, 131072);</span>
+<span id="L388">            _ := Memory.write32(s, 152, 0);</span>
+<span id="L389">            _ := check(createTexture(device(), address(112), 0, address(88)))?;</span>
+<span id="L390">            copy := staging();</span>
+<span id="L391">            _ := copyResource(ctx, copy, target());</span>
+<span id="L392">            _ := check(mapTexture(ctx, copy, 0, 1, 0, address(96)))?;</span>
+<span id="L393">            saved := save(s);</span>
+<span id="L394">            _ := unmap(ctx, copy, 0);</span>
+<span id="L395">            _ := Memory.write64(s, 96, 0);</span>
+<span id="L396">            _ := drop(88);</span>
+<span id="L397">            _ := saved?;</span>
+<span id="L398">            check(present(swap(), 0, 0))</span>
+<span id="L399">        },</span>
+<span id="L400">    }</span>
+<span id="L401">    @tailrec</span>
+<span id="L402">    loop :: usize -&gt; usize -&gt;{FFI, IO} i32 {</span>
+<span id="L403">        (hwnd, msg) =&gt; unsafe {</span>
+<span id="L404">            alive := IsWindow(hwnd);</span>
+<span id="L405">            pending := PeekMessageW(msg, 0, 0, 0, 1);</span>
+<span id="L406">            match {</span>
+<span id="L407">                (0, _) =&gt; 0,</span>
+<span id="L408">                (_, 0) =&gt; {</span>
+<span id="L409">                    _ := draw();</span>
+<span id="L410">                    hr := present(swap(), 1, 0);</span>
+<span id="L411">                    match {</span>
+<span id="L412">                        (true) =&gt; hr,</span>
+<span id="L413">                        (false) =&gt; {</span>
+<span id="L414">                            _ := Thread.sleepMillis(1);</span>
+<span id="L415">                            loop(hwnd, msg)</span>
+<span id="L416">                        },</span>
+<span id="L417">                    }(hr &lt; 0)</span>
+<span id="L418">                },</span>
+<span id="L419">                (_, _) =&gt; {</span>
+<span id="L420">                    _ := TranslateMessage(msg);</span>
+<span id="L421">                    _ := DispatchMessageW(msg);</span>
+<span id="L422">                    loop(hwnd, msg)</span>
+<span id="L423">                },</span>
+<span id="L424">            }(alive, pending)</span>
+<span id="L425">        },</span>
+<span id="L426">    }</span>
+<span id="L427">    render :: usize -&gt; bool -&gt;{FFI, IO} Result(i32, ()) {</span>
+<span id="L428">        (hwnd, snapshot) =&gt; {</span>
+<span id="L429">            hw := match {</span>
+<span id="L430">                (true) =&gt; -1,</span>
+<span id="L431">                (false) =&gt; create(hwnd, 1),</span>
+<span id="L432">            }(snapshot);</span>
+<span id="L433">            _ := match {</span>
+<span id="L434">                (true) =&gt; match {</span>
+<span id="L435">                    (0) =&gt; check(create(hwnd, 5)),</span>
+<span id="L436">                    (_) =&gt; Err(-2),</span>
+<span id="L437">                }(cleanup()),</span>
+<span id="L438">                (false) =&gt; Ok(()),</span>
+<span id="L439">            }(hw &lt; 0)?;</span>
+<span id="L440">            _ := pipeline()?;</span>
+<span id="L441">            match {</span>
+<span id="L442">                (true) =&gt; {</span>
+<span id="L443">                    _ := draw();</span>
+<span id="L444">                    match {</span>
+<span id="L445">                        (Some(s)) =&gt; capture(s),</span>
+<span id="L446">                        (None) =&gt; Err(-1),</span>
+<span id="L447">                    }(unsafe { Memory.region(storage(), 256) })</span>
+<span id="L448">                },</span>
+<span id="L449">                (false) =&gt; {</span>
+<span id="L450">                    _ := unsafe { ShowWindow(hwnd, 5) };</span>
+<span id="L451">                    check(loop(hwnd, address(160)))</span>
+<span id="L452">                },</span>
+<span id="L453">            }(snapshot)</span>
+<span id="L454">        },</span>
+<span id="L455">    }</span>
+<span id="L456">    pub run :: bool -&gt;{FFI, IO} Result(i32, ()) {</span>
+<span id="L457">        (snapshot) =&gt; match {</span>
+<span id="L458">            (0) =&gt; Err(Int.wrapCast(unsafe { GetLastError() })),</span>
+<span id="L459">            (hwnd) =&gt; {</span>
+<span id="L460">                status := render(hwnd, snapshot);</span>
+<span id="L461">                remaining := cleanup();</span>
+<span id="L462">                _ := unsafe { DestroyWindow(hwnd) };</span>
+<span id="L463">                match {</span>
+<span id="L464">                    (0) =&gt; status,</span>
+<span id="L465">                    (_) =&gt; Err(-2),</span>
+<span id="L466">                }(remaining)</span>
+<span id="L467">            },</span>
+<span id="L468">        }(window()),</span>
+<span id="L469">    }</span>
+<span id="L470">    captureRequested :: () -&gt;{FFI, IO} bool {</span>
+<span id="L471">        () =&gt; unsafe {</span>
+<span id="L472">            argv := CommandLineToArgvW(GetCommandLineW(), address(208));</span>
+<span id="L473">            argc := getPtr(208);</span>
+<span id="L474">            match {</span>
+<span id="L475">                (0) =&gt; false,</span>
+<span id="L476">                (_) =&gt; {</span>
+<span id="L477">                    found := match {</span>
+<span id="L478">                        (true) =&gt; match {</span>
+<span id="L479">                            (Some(Some(arg))) =&gt; lstrcmpW(Int.wrapCast(arg), switchName()) == 0,</span>
+<span id="L480">                            (_) =&gt; false,</span>
+<span id="L481">                        }(Memory.withView(argv, 16, fn(v) { Memory.viewRead64(v, 8) })),</span>
+<span id="L482">                        (false) =&gt; false,</span>
+<span id="L483">                    }(argc &gt;= 2);</span>
+<span id="L484">                    _ := LocalFree(argv);</span>
+<span id="L485">                    found</span>
+<span id="L486">                },</span>
+<span id="L487">            }(argv)</span>
+<span id="L488">        },</span>
+<span id="L489">    }</span>
+<span id="L490">    pub start :: () -&gt;{FFI, IO} () {</span>
+<span id="L491">        () =&gt; {</span>
+<span id="L492">            code := match {</span>
+<span id="L493">                (Ok(_)) =&gt; 0,</span>
+<span id="L494">                (Err(0)) =&gt; 1,</span>
+<span id="L495">                (Err(reason)) =&gt; Int.wrapCast(reason),</span>
+<span id="L496">            }(run(captureRequested()));</span>
+<span id="L497">            unsafe { ExitProcess(code) }</span>
+<span id="L498">        },</span>
+<span id="L499">    }</span>
+<span id="L500">}</span>
+<span id="L501"></span>
+<span id="L502">@export</span>
+<span id="L503">pub start :: () -&gt;{FFI, IO} () {</span>
+<span id="L504">    () =&gt; Triangle.start(),</span>
+<span id="L505">}</span>
+<span id="L506"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

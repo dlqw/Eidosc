@@ -22,24 +22,26 @@
 </div></header>
 <main class="wrap source" id="main"><h1>examples/triangle/README.en.md</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># Draw a triangle with Win32 and Direct3D 11</span>
 <span id="L2"></span>
-<span id="L3">This Windows x64 example creates an 800 × 520 swap chain. Install Clang and the Windows SDK. From a source checkout, the script uses Cargo to build the compiler. With a standalone download, put `eidosc` on `PATH` or pass its absolute path to `-Compiler`. Run the script from this directory.</span>
+<span id="L3">This Windows x64 example creates an 800 × 520 swap chain. Install LLVM with Clang and `lld-link`, plus the Windows SDK. From a source checkout, the script uses Cargo to build the compiler. With a standalone download, put `eidosc` on `PATH` or pass its absolute path to `-Compiler`. Run the script from this directory.</span>
 <span id="L4"></span>
 <span id="L5">```powershell</span>
 <span id="L6">.\run.ps1</span>
 <span id="L7">```</span>
 <span id="L8"></span>
-<span id="L9">[The Eidos entry point](main.eidos) declares Windows functions with `extern &quot;C&quot;`. It opens a window with [CreateWindowExW](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-createwindowexw), then calls [D3D11CreateDeviceAndSwapChain](https://learn.microsoft.com/windows/win32/api/d3d11/nf-d3d11-d3d11createdeviceandswapchain). If hardware device creation fails, the program retries with WARP.</span>
+<span id="L9">[The Eidos entry point](main.eidos) calls `Triangle.run` and receives a `Result`. The module keeps native handles and Windows declarations private. It opens a window with [CreateWindowExW](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-createwindowexw), then calls [D3D11CreateDeviceAndSwapChain](https://learn.microsoft.com/windows/win32/api/d3d11/nf-d3d11-d3d11createdeviceandswapchain). If hardware device creation fails, the program retries with WARP.</span>
 <span id="L10"></span>
-<span id="L11">Eidos sets vertex positions and colors, runs the message loop, issues the draw calls and initiates cleanup. The [C bindings](d3d11.c) store Win32 structures and COM pointers, compile two HLSL shaders and wrap the COM methods. Direct3D 11 draws the triangle. DXGI displays the back buffer with [Present](https://learn.microsoft.com/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present). The `u64` pointer representation assumes a 64-bit Windows process.</span>
+<span id="L11">The [script](run.ps1) emits one freestanding Eidos object and links the Windows SDK libraries with `/nodefaultlib` and `/entry:ed_start`. No C source or CRT startup is required. The module defines native records with `@repr(C)`, passes call-scoped copies using `@byRef`, and invokes COM methods through `@vtable`. Direct3D 11 draws the triangle. DXGI displays the back buffer with [Present](https://learn.microsoft.com/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-present).</span>
 <span id="L12"></span>
-<span id="L13">## Capture the back buffer</span>
+<span id="L13">Run one instance of `Triangle.run` at a time because the module uses static storage. Cleanup unbinds the context and releases acquired interfaces on success and failure. A nonzero final device reference count returns error code `-2`.</span>
 <span id="L14"></span>
-<span id="L15">```powershell</span>
-<span id="L16">.\run.ps1 -Capture</span>
-<span id="L17">```</span>
-<span id="L18"></span>
-<span id="L19">This mode uses WARP and keeps the window hidden. Before the first presentation it reads the back buffer into `triangle.ppm` in the working directory. The script refuses to overwrite an existing file. Change the coordinates or colors in `vertices`, then use a fresh output directory to compare the frames.</span>
-<span id="L20"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<span id="L15">## Capture the back buffer</span>
+<span id="L16"></span>
+<span id="L17">```powershell</span>
+<span id="L18">.\run.ps1 -Capture</span>
+<span id="L19">```</span>
+<span id="L20"></span>
+<span id="L21">This mode uses WARP and keeps the window hidden. Before the first presentation the program reads mapped pixels with `Memory.withView` and writes `triangle.ppm` in the working directory. Both the script and the executable refuse to overwrite an existing file. Change the coordinates or colors in `vertices`, then use a fresh working directory to compare frames. The `-OutputDirectory` option controls only the object and executable paths.</span>
+<span id="L22"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

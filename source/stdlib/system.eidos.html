@@ -21,42 +21,72 @@
     <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
   </div>
 </div></header>
-<main class="wrap source" id="main"><h1>stdlib/system.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Directory :: module {</span>
-<span id="L2">    pub list :: Text -&gt;{IO} Result(System.Error, Array(Text)) {</span>
-<span id="L3">        (path) =&gt; {</span>
-<span id="L4">            names := readNames(path)?;</span>
-<span id="L5">            match {</span>
-<span id="L6">                (&quot;&quot;) =&gt; Ok([]),</span>
-<span id="L7">                (_) =&gt; Ok(Array.sort(Text.split(&quot;\0&quot;, names))),</span>
-<span id="L8">            }(names)</span>
-<span id="L9">        },</span>
-<span id="L10">    }</span>
-<span id="L11">}</span>
-<span id="L12"></span>
-<span id="L13">Env :: module {</span>
-<span id="L14">    pub lookup :: Text -&gt;{IO} Result(System.Error, Option(Text)) {</span>
-<span id="L15">        (name) =&gt; match {</span>
-<span id="L16">            (Ok(value)) =&gt; Ok(Some(value)),</span>
-<span id="L17">            (Err(System.NotFound)) =&gt; Ok(None),</span>
-<span id="L18">            (Err(reason)) =&gt; Err(reason),</span>
-<span id="L19">        }(Env.get(name)),</span>
-<span id="L20">    }</span>
-<span id="L21">}</span>
-<span id="L22"></span>
-<span id="L23">Process :: module {</span>
-<span id="L24">    pub run :: Text -&gt; Array(Text) -&gt;{IO} Result(System.Error, Exit) {</span>
-<span id="L25">        (program, arguments) if (program == &quot;&quot; || Text.contains(&quot;\0&quot;, program) || Array.any(Text.contains(&quot;\0&quot;), arguments)) =&gt;</span>
-<span id="L26">            Err(System.InvalidArgument),</span>
-<span id="L27">        (program, arguments) =&gt; {</span>
-<span id="L28">            code := invoke(Text.join(&quot;\0&quot;, fold(Array.append, [program], arguments)))?;</span>
-<span id="L29">            match {</span>
-<span id="L30">                (true) =&gt; Ok(Signaled(Int.wrapCast(0 - code))),</span>
-<span id="L31">                (false) =&gt; Ok(Exited(Int.wrapCast(code))),</span>
-<span id="L32">            }(code &lt; 0)</span>
-<span id="L33">        },</span>
-<span id="L34">    }</span>
-<span id="L35">}</span>
-<span id="L36"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<main class="wrap source" id="main"><h1>stdlib/system.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Console :: module {</span>
+<span id="L2">    pub writeText :: Text -&gt;{IO.ConsoleWrite} bool {</span>
+<span id="L3">        (text) =&gt; writeBytes(Text.bytes(text)),</span>
+<span id="L4">    }</span>
+<span id="L5">    pub errorText :: Text -&gt;{IO.ConsoleWrite} bool {</span>
+<span id="L6">        (text) =&gt; errorBytes(Text.bytes(text)),</span>
+<span id="L7">    }</span>
+<span id="L8">}</span>
+<span id="L9"></span>
+<span id="L10">Directory :: module {</span>
+<span id="L11">    pub list :: Text -&gt;{IO.FileRead} Result(System.Error, Array(Text)) {</span>
+<span id="L12">        (path) =&gt; {</span>
+<span id="L13">            names := readNames(path)?;</span>
+<span id="L14">            match {</span>
+<span id="L15">                (&quot;&quot;) =&gt; Ok([]),</span>
+<span id="L16">                (_) =&gt; Ok(Array.sort(Text.split(&quot;\0&quot;, names))),</span>
+<span id="L17">            }(names)</span>
+<span id="L18">        },</span>
+<span id="L19">    }</span>
+<span id="L20">}</span>
+<span id="L21"></span>
+<span id="L22">Env :: module {</span>
+<span id="L23">    pub lookup :: Text -&gt;{IO.Environment} Result(System.Error, Option(Text)) {</span>
+<span id="L24">        (name) =&gt; match {</span>
+<span id="L25">            (Ok(value)) =&gt; Ok(Some(value)),</span>
+<span id="L26">            (Err(System.NotFound)) =&gt; Ok(None),</span>
+<span id="L27">            (Err(reason)) =&gt; Err(reason),</span>
+<span id="L28">        }(Env.get(name)),</span>
+<span id="L29">    }</span>
+<span id="L30">}</span>
+<span id="L31"></span>
+<span id="L32">Process :: module {</span>
+<span id="L33">    // Only the entry adapter interprets a returned Status as an exit code.</span>
+<span id="L34">    pub status :: u8 -&gt; Status {</span>
+<span id="L35">        (code) =&gt; StatusCode(code),</span>
+<span id="L36">    }</span>
+<span id="L37">    exit :: i64 -&gt; Exit {</span>
+<span id="L38">        (code) if (code &lt; 0) =&gt; Signaled(Int.wrapCast(0 - code)),</span>
+<span id="L39">        (code) =&gt; Exited(Int.wrapCast(code)),</span>
+<span id="L40">    }</span>
+<span id="L41">    command :: Text -&gt; Array(Text) -&gt; Result(System.Error, Text) {</span>
+<span id="L42">        (program, arguments) if (program == &quot;&quot; || Text.contains(&quot;\0&quot;, program) || Array.any(Text.contains(&quot;\0&quot;), arguments)) =&gt;</span>
+<span id="L43">            Err(System.InvalidArgument),</span>
+<span id="L44">        (program, arguments) =&gt; Ok(Text.join(&quot;\0&quot;, fold(Array.append, [program], arguments))),</span>
+<span id="L45">    }</span>
+<span id="L46">    redirect :: Text -&gt; Array(Text) -&gt; Text -&gt; Result(System.Error, Text) {</span>
+<span id="L47">        (_, _, path) if (path == &quot;&quot; || Text.contains(&quot;\0&quot;, path)) =&gt; Err(System.InvalidPath),</span>
+<span id="L48">        (program, arguments, path) =&gt; Ok(Text.concat([path, &quot;\0&quot;, command(program, arguments)?])),</span>
+<span id="L49">    }</span>
+<span id="L50">    pub run :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Exit) {</span>
+<span id="L51">        (program, args) =&gt; Ok(exit(invoke(command(program, args)?)?)),</span>
+<span id="L52">    }</span>
+<span id="L53">    // The child sees EOF on stdin. Both output streams go to stderr.</span>
+<span id="L54">    pub runTool :: Text -&gt; Array(Text) -&gt;{IO.Process} Result(System.Error, Exit) {</span>
+<span id="L55">        (program, args) =&gt; Ok(exit(invokeTool(command(program, args)?)?)),</span>
+<span id="L56">    }</span>
+<span id="L57">    // stdout goes to a new file. The child inherits stdin and stderr.</span>
+<span id="L58">    pub runToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Exit) {</span>
+<span id="L59">        (program, args, path) =&gt; Ok(exit(invokeOutput(redirect(program, args, path)?)?)),</span>
+<span id="L60">    }</span>
+<span id="L61">    // Like runToFile, with EOF on stdin.</span>
+<span id="L62">    pub captureToFile :: Text -&gt; Array(Text) -&gt; Text -&gt;{IO.FileWrite, IO.Process} Result(System.Error, Exit) {</span>
+<span id="L63">        (program, args, path) =&gt; Ok(exit(invokeCapture(redirect(program, args, path)?)?)),</span>
+<span id="L64">    }</span>
+<span id="L65">}</span>
+<span id="L66"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

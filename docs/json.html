@@ -22,8 +22,8 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" aria-current="page">JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> JSON</div><h1 id="eidos-程序如何读取-json-和转换-unicode-文本">Eidos 程序如何读取 JSON 和转换 Unicode 文本</h1>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" aria-current="page">JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> JSON</div><h1 id="eidos-程序如何读取-json-和转换-unicode-文本">Eidos 程序如何读取 JSON 和转换 Unicode 文本</h1>
 <h2 id="我们将怎样选择解码接口">我们将怎样选择解码接口</h2>
 <p>如果输入的数据结构已经确定，我们就可以为联合类型派生 <code>Deserialize</code>。我们接下来先在函数签名中声明结果类型，再用 <code>Json.decode</code> 解析文本。因为解码器会根据返回类型选择实例，所以程序可以直接把 JSON 中的整数读成 <code>u257</code>。<a href="../source/examples/json_decode.eidos.html">完整示例</a>还演示了泛型和递归构造器的用法。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Serialize</b>, <b class="type">Deserialize</b>)
@@ -35,6 +35,44 @@
 
 <b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="fn">read</b>(<b class="value">&quot;{\&quot;Counter\&quot;:{\&quot;total\&quot;:340282366920938463463374607431768211459}}&quot;</b>);
 </code></pre></div><p>如果程序需要根据输入内容选择类型，我们就可以先调用 <code>Json.parse</code>。解析器会返回一个 <code>Json.Value</code>。随后，程序可以用 <code>Json.kind</code> 检查种类，用 <code>Json.field</code> 按名称取值，或者用 <code>Json.entries</code> 按输入顺序读取键名、键名起始位置和值。<code>Json.asArray</code> 会返回数组，<code>Json.asNumber</code> 会保留数字原文。程序在确认类型后可以调用 <code>deserialize</code>。<code>Json.render</code> 会保留对象的键序和数字的原文，并且会重新编码字符串和去掉多余的空白。</p>
+<h2 id="我们怎样兼容旧数据">我们怎样兼容旧数据</h2>
+<p>在 1.6.0 中，<code>@derive(Json)</code> 会为同一种类型生成序列化和反序列化实例。如果程序只需要写数据，我们仍然可以单独使用 <code>@derive(Serialize)</code>。下面的声明来自<a href="../source/examples/scoreboard.eidos.html">计分示例</a>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Json</b>)
+<b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Player</b>(
+        <b class="key">@jsonName</b>(<b class="value">&quot;display_name&quot;</b>) <b class="key">@jsonAlias</b>(<b class="value">&quot;name&quot;</b>) name: <b class="type">Text</b>,
+        <b class="key">@jsonDefault</b>(<b class="value">0</b>) score: <b class="type">i32</b>,
+        <b class="key">@jsonSkip</b> cache: <b class="type">Option</b>(<b class="type">Text</b>)
+    )
+}
+</code></pre></div><p>解码器会把旧数据 <code>{&quot;Player&quot;:{&quot;name&quot;:&quot;Lin&quot;}}</code> 读成 <code>Player(&quot;Lin&quot;, 0, None)</code>。如果我们立即写回这条记录，编码器就会生成 <code>{&quot;Player&quot;:{&quot;display_name&quot;:&quot;Lin&quot;,&quot;score&quot;:0}}</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>字段标注</th>
+<th><a href="../source/stdlib/derive.eidos.html">派生宏</a>和<a href="../source/stdlib/json.eidos.html">解码器</a>会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@jsonName(&quot;display_name&quot;)</code></td>
+<td>编码器会使用指定的键名。Eidos 代码仍然会通过 <code>player.name</code> 读取字段。</td>
+</tr>
+<tr>
+<td><code>@jsonAlias(&quot;name&quot;, &quot;nickname&quot;)</code></td>
+<td>解码器会接受列出的旧名称。如果输入同时提供了同一字段的两个名称，解码器就会在第二个键的位置报告 <code>DuplicateKey</code>。</td>
+</tr>
+<tr>
+<td><code>@jsonDefault(0)</code></td>
+<td>解码器只会在字段缺失时计算默认表达式。如果字段已经存在，解码器就会按声明的类型检查实际值。错误类型和不符合类型的 <code>null</code> 仍会导致解码失败。</td>
+</tr>
+<tr>
+<td><code>@jsonSkip</code></td>
+<td>编码器会省略这个字段。解码器会忽略旧数据中同名的值，并且会使用声明的默认值。<code>Option</code> 字段可以省略默认值，此时解码器会填入 <code>None</code>。其他字段在派生反序列化时必须提供默认值。</td>
+</tr>
+</tbody>
+</table></div>
+<p>同一个构造器的 JSON 键名和别名必须互不重复。因为跳过的字段只会保留原名以便读取旧数据，所以编译器会拒绝在该字段上同时使用 <code>@jsonName</code> 或 <code>@jsonAlias</code>。解码器仍然会拒绝未知字段。程序员需要明确选择允许兼容的变化。</p>
 <h2 id="解码器会怎样处理错误">解码器会怎样处理错误</h2>
 <p><a href="../source/stdlib/json.eidos.html">解析器</a>会从零开始计算 UTF-8 字节偏移量。<code>Json.position</code> 会返回值的首字节位置，<code>Json.offset</code> 会返回错误位置。<code>Json.path</code> 会按从外到内的顺序返回字段名和数组下标。<code>Json.reason</code> 会返回具体原因。当输入中出现重复键时，解析器会在字符串转义处理后比较键名，并且会报告第二个键的起始位置。</p>
 <p>例如，程序将 <code>{&quot;Row&quot;:{&quot;items&quot;:[null,{&quot;Ok&quot;:128}]}}</code> 中的成功值读成 <code>u7</code> 时，解码器会在第 30 号字节报告溢出。路径会依次经过 <code>Row</code>、<code>items</code>、下标 1 和 <code>Ok</code>。因为缺失的字段没有对应的源文本，所以解码器会把错误位置指向所属对象的起始位置，并且会把缺失的字段名加入路径。</p>
@@ -70,16 +108,16 @@
 </tr>
 <tr>
 <td>派生的联合类型</td>
-<td>解码器会要求最外层对象恰好包含一个构造器名称。内层对象会使用声明中的字段名或 <code>field0</code> 等位置名称。无字段的构造器会使用空对象。未知构造器、额外字段和缺少的字段都会引发错误。</td>
+<td>解码器会要求最外层对象恰好包含一个构造器名称。内层对象默认会使用声明中的字段名或 <code>field0</code> 等位置名称。无字段的构造器会使用空对象。未知构造器、额外字段和缺少的必填字段都会引发错误。</td>
 </tr>
 </tbody>
 </table></div>
 <h2 id="unicode-转换会怎样计算位置">Unicode 转换会怎样计算位置</h2>
 <p><a href="../source/stdlib/unicode.eidos.html">Unicode 模块</a>会用 <code>u32</code> 表示标量值，用 <code>u16</code> 表示 UTF-16 码元。<code>Unicode.decodeAt</code> 会返回当前标量和下一个字节位置。输入位置落在 UTF-8 序列内部时，函数会返回 <code>InvalidBoundary</code>。输入位置恰好落在末尾时，函数会返回 <code>EndOfInput</code>。<code>Unicode.foldScalars</code> 会按文本顺序访问标量，并且会传递回调的效果。</p>
-<p><code>Unicode.fromScalars</code> 会报告非法标量的数组下标和值。<code>Unicode.fromUtf16</code> 会把有效的代理对合并成一个标量，并且会报告未配对的代理码元下标。JSON 字符串中的转义序列也会被检查。程序可以在<a href="../source/tests/json.rs.html">对照测试</a>中查看各个编码边界和失败用例。</p>
+<p><code>Unicode.fromScalars</code> 会报告非法标量的数组下标和值。<code>Unicode.fromUtf16</code> 会把有效的代理对合并成一个标量，并且会报告未配对的代理码元下标。JSON 字符串中的转义序列也会被检查。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#我们将怎样选择解码接口">我们将怎样选择解码接口</a><a href="#解码器会怎样处理错误">解码器会怎样处理错误</a><a href="#数值和构造器会怎样转换">数值和构造器会怎样转换</a><a href="#unicode-转换会怎样计算位置">Unicode 转换会怎样计算位置</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#我们将怎样选择解码接口">我们将怎样选择解码接口</a><a href="#我们怎样兼容旧数据">我们怎样兼容旧数据</a><a href="#解码器会怎样处理错误">解码器会怎样处理错误</a><a href="#数值和构造器会怎样转换">数值和构造器会怎样转换</a><a href="#unicode-转换会怎样计算位置">Unicode 转换会怎样计算位置</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

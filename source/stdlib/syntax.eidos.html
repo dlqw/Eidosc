@@ -24,115 +24,200 @@
 <main class="wrap source" id="main"><h1>stdlib/syntax.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Collect the lines in reverse source order, then wrap the result one</span>
 <span id="L2">// binding at a time. Both traversals use ordinary tail calls.</span>
 <span id="L3">Syntax :: module {</span>
-<span id="L4">    line :: Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L5">        (tokens, body) =&gt; match {</span>
-<span id="L6">            (None) =&gt; Syntax.error(tokens, &quot;expected name &lt;- expression&quot;),</span>
-<span id="L7">            (Some((name, rhs))) =&gt; {</span>
-<span id="L8">                value := Syntax.parse(rhs);</span>
-<span id="L9">                next := Syntax.lambda(Syntax.parse(name), body);</span>
-<span id="L10">                quote { bind($value, $next) }</span>
-<span id="L11">            },</span>
-<span id="L12">        }(Syntax.split(tokens, &quot;&lt;-&quot;)),</span>
-<span id="L13">    }</span>
-<span id="L14"></span>
-<span id="L15">    wrap :: List(Syntax(Tokens)) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L16">        (Nil, body) =&gt; body,</span>
-<span id="L17">        (Cons(tokens, tail), body) =&gt; wrap(tail, line(tokens, body)),</span>
-<span id="L18">    }</span>
-<span id="L19"></span>
-<span id="L20">    collect :: Syntax(Tokens) -&gt; Option((Syntax(Tokens), Syntax(Tokens))) -&gt; List(Syntax(Tokens)) -&gt; Syntax(Expr) {</span>
-<span id="L21">        (input, None, lines) =&gt; wrap(lines, Syntax.parse(input)),</span>
-<span id="L22">        (_, Some((first, rest)), lines) =&gt; collect(rest, Syntax.split(rest, &quot;;&quot;), Cons(first, lines)),</span>
-<span id="L23">    }</span>
-<span id="L24"></span>
-<span id="L25">    // A stage expression can have effects of its own. Save the previous</span>
-<span id="L26">    // result before evaluating the next function or its partial arguments.</span>
-<span id="L27">    stage :: Syntax(Expr) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L28">        (value, tokens) =&gt; {</span>
-<span id="L29">            step := Syntax.parse(tokens);</span>
-<span id="L30">            quote { saved := $value; $step(saved) }</span>
-<span id="L31">        },</span>
-<span id="L32">    }</span>
-<span id="L33"></span>
-<span id="L34">    pub pipeline :: Syntax(Expr) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L35">        (value, rest) =&gt; match {</span>
-<span id="L36">            (None) =&gt; stage(value, rest),</span>
-<span id="L37">            (Some((next, tail))) =&gt; pipeline(stage(value, next), tail),</span>
-<span id="L38">        }(Syntax.split(rest, &quot;|&quot;)),</span>
-<span id="L39">    }</span>
-<span id="L40"></span>
-<span id="L41">    // Nested generators thread the same immutable output through each fold.</span>
-<span id="L42">    // Only an explicit identifier from the token tree may bind user code.</span>
-<span id="L43">    generator :: Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L44">        (name, source, rest, output) =&gt; {</span>
-<span id="L45">            values := Syntax.parse(source);</span>
-<span id="L46">            acc := Syntax.fresh();</span>
-<span id="L47">            item := Syntax.fresh();</span>
-<span id="L48">            project := Syntax.lambda(Syntax.parse(name), comprehension(rest, acc));</span>
-<span id="L49">            args := Cons(acc, Cons(item, Nil));</span>
-<span id="L50">            step := Syntax.cases(Cons((args, Syntax.apply(project, item)), Nil));</span>
-<span id="L51">            quote { fold($step, $output, $values) }</span>
-<span id="L52">        },</span>
+<span id="L4">    localBinding :: Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L5">        (pattern, rhs, body) =&gt; Syntax.apply(</span>
+<span id="L6">            Syntax.bindPattern(Syntax.parsePattern(pattern), body),</span>
+<span id="L7">            Syntax.parse(rhs)</span>
+<span id="L8">        ),</span>
+<span id="L9">    }</span>
+<span id="L10">    line :: Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L11">        (tokens, body) =&gt; match {</span>
+<span id="L12">            (None) =&gt; match (Syntax.split(tokens, &quot;:=&quot;)) {</span>
+<span id="L13">                (Some((pattern, rhs))) =&gt; localBinding(pattern, rhs, body),</span>
+<span id="L14">                (None) =&gt; Syntax.error(tokens, &quot;expected pattern &lt;- expression or pattern := expression&quot;),</span>
+<span id="L15">            },</span>
+<span id="L16">            (Some((name, rhs))) =&gt; {</span>
+<span id="L17">                value := Syntax.parse(rhs);</span>
+<span id="L18">                next := Syntax.bindPattern(Syntax.parsePattern(name), body);</span>
+<span id="L19">                quote { bind($value, $next) }</span>
+<span id="L20">            },</span>
+<span id="L21">        }(Syntax.split(tokens, &quot;&lt;-&quot;)),</span>
+<span id="L22">    }</span>
+<span id="L23">    wrap :: List(Syntax(Tokens)) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L24">        (Nil, body) =&gt; body,</span>
+<span id="L25">        (Cons(tokens, tail), body) =&gt; wrap(tail, line(tokens, body)),</span>
+<span id="L26">    }</span>
+<span id="L27">    collect :: Syntax(Tokens) -&gt; Option((Syntax(Tokens), Syntax(Tokens))) -&gt; List(Syntax(Tokens)) -&gt; Syntax(</span>
+<span id="L28">        Expr</span>
+<span id="L29">    ) {</span>
+<span id="L30">        (input, None, lines) =&gt; wrap(lines, Syntax.parse(input)),</span>
+<span id="L31">        (_, Some((first, rest)), lines) =&gt; collect(</span>
+<span id="L32">            rest,</span>
+<span id="L33">            Syntax.split(rest, &quot;;&quot;),</span>
+<span id="L34">            Cons(first, lines)</span>
+<span id="L35">        ),</span>
+<span id="L36">    }</span>
+<span id="L37">    // A stage expression can have effects of its own. Save the previous</span>
+<span id="L38">    // result before evaluating the next function or its partial arguments.</span>
+<span id="L39">    stage :: Syntax(Expr) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L40">        (value, tokens) =&gt; {</span>
+<span id="L41">            step := Syntax.parse(tokens);</span>
+<span id="L42">            quote {</span>
+<span id="L43">                saved := $value;</span>
+<span id="L44">                $step(saved)</span>
+<span id="L45">            }</span>
+<span id="L46">        },</span>
+<span id="L47">    }</span>
+<span id="L48">    pub pipeline :: Syntax(Expr) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L49">        (value, rest) =&gt; match {</span>
+<span id="L50">            (None) =&gt; stage(value, rest),</span>
+<span id="L51">            (Some((next, tail))) =&gt; pipeline(stage(value, next), tail),</span>
+<span id="L52">        }(Syntax.split(rest, &quot;|&quot;)),</span>
 <span id="L53">    }</span>
-<span id="L54"></span>
-<span id="L55">    clause :: Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L56">        (line, rest, output) =&gt; match {</span>
-<span id="L57">            (Some((name, source))) =&gt; generator(name, source, rest, output),</span>
-<span id="L58">            (None) =&gt; match {</span>
-<span id="L59">                (Some((prefix, test))) if (Syntax.isEmpty(prefix)) =&gt; {</span>
-<span id="L60">                    condition := Syntax.parse(test);</span>
-<span id="L61">                    body := comprehension(rest, output);</span>
-<span id="L62">                    quote { match { (true) =&gt; $body, (false) =&gt; $output }($condition) }</span>
-<span id="L63">                },</span>
-<span id="L64">                (_) =&gt; Syntax.error(line, &quot;expected name &lt;- array or if condition&quot;),</span>
-<span id="L65">            }(Syntax.split(line, &quot;if&quot;)),</span>
-<span id="L66">        }(Syntax.split(line, &quot;&lt;-&quot;)),</span>
-<span id="L67">    }</span>
-<span id="L68"></span>
-<span id="L69">    pub comprehension :: Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L70">        (input, output) =&gt; match {</span>
-<span id="L71">            (Some((line, rest))) =&gt; clause(line, rest, output),</span>
-<span id="L72">            (None) =&gt; {</span>
-<span id="L73">                item := Syntax.parse(input);</span>
-<span id="L74">                quote { Array.append($output, $item) }</span>
-<span id="L75">            },</span>
-<span id="L76">        }(Syntax.split(input, &quot;;&quot;)),</span>
-<span id="L77">    }</span>
-<span id="L78"></span>
-<span id="L79">    pub sequence :: Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L80">        (input) =&gt; collect(input, Syntax.split(input, &quot;;&quot;), Nil),</span>
-<span id="L81">    }</span>
-<span id="L82">}</span>
-<span id="L83"></span>
-<span id="L84">pub do :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L85">    (input) =&gt; Syntax.sequence(input),</span>
-<span id="L86">}</span>
-<span id="L87"></span>
-<span id="L88">pub pipe :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L89">    (input) =&gt; match {</span>
-<span id="L90">        (Some((first, rest))) =&gt; Syntax.pipeline(Syntax.parse(first), rest),</span>
-<span id="L91">        (None) =&gt; Syntax.parse(input),</span>
-<span id="L92">    }(Syntax.split(input, &quot;|&quot;)),</span>
-<span id="L93">}</span>
-<span id="L94"></span>
-<span id="L95">pub when :: macro Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
-<span id="L96">    (test, yes, no) =&gt; quote { match { (true) =&gt; $yes, (false) =&gt; $no }($test) },</span>
-<span id="L97">}</span>
-<span id="L98"></span>
-<span id="L99">pub collect :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
-<span id="L100">    (input) =&gt; Syntax.comprehension(input, quote { [] }),</span>
-<span id="L101">}</span>
-<span id="L102"></span>
-<span id="L103">pub lanesOf :: macro Typed(a) -&gt; Typed(i32) {</span>
-<span id="L104">    (value) =&gt; match {</span>
-<span id="L105">        (AppliedType(AppliedType(NamedType(&quot;Simd&quot;), _), NamedType(n))) =&gt; match {</span>
-<span id="L106">            (Some(width)) =&gt; Syntax.integer(width),</span>
-<span id="L107">            (None) =&gt; Syntax.fail(&quot;expected a constant vector width&quot;),</span>
-<span id="L108">        }(parseInt(n)),</span>
-<span id="L109">        (_) =&gt; Syntax.fail(&quot;expected a Simd value&quot;),</span>
-<span id="L110">    }(Syntax.typeOf(value)),</span>
-<span id="L111">}</span>
-<span id="L112"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L54">    // Nested generators thread the same immutable output through each fold.</span>
+<span id="L55">    // A pattern and its body retain the same token-tree scope.</span>
+<span id="L56">    generator :: Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L57">        (name, source, rest, output) =&gt; {</span>
+<span id="L58">            values := Syntax.parse(source);</span>
+<span id="L59">            acc := Syntax.fresh();</span>
+<span id="L60">            item := Syntax.fresh();</span>
+<span id="L61">            project := Syntax.bindPattern(Syntax.parsePattern(name), comprehension(rest, acc));</span>
+<span id="L62">            args := Cons(acc, Cons(item, Nil));</span>
+<span id="L63">            step := Syntax.cases(Cons((args, Syntax.apply(project, item)), Nil));</span>
+<span id="L64">            quote { Collections.foldLeft($step, $output, $values) }</span>
+<span id="L65">        },</span>
+<span id="L66">    }</span>
+<span id="L67">    clause :: Syntax(Tokens) -&gt; Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L68">        (line, rest, output) =&gt; match {</span>
+<span id="L69">            (Some((name, source))) =&gt; generator(name, source, rest, output),</span>
+<span id="L70">            (None) =&gt; match (Syntax.split(line, &quot;:=&quot;)) {</span>
+<span id="L71">                (Some((pattern, rhs))) =&gt; localBinding(pattern, rhs, comprehension(rest, output)),</span>
+<span id="L72">                (None) =&gt; match {</span>
+<span id="L73">                    (Some((prefix, test))) if (Syntax.isEmpty(prefix)) =&gt; {</span>
+<span id="L74">                        condition := Syntax.parse(test);</span>
+<span id="L75">                        body := comprehension(rest, output);</span>
+<span id="L76">                        quote {</span>
+<span id="L77">                            keep: bool = $condition;</span>
+<span id="L78">                            match (keep) {</span>
+<span id="L79">                                (true) =&gt; $body,</span>
+<span id="L80">                                (false) =&gt; $output</span>
+<span id="L81">                            }</span>
+<span id="L82">                        }</span>
+<span id="L83">                    },</span>
+<span id="L84">                    (_) =&gt; Syntax.error(line, &quot;expected pattern &lt;- collection, pattern := expression or if condition&quot;),</span>
+<span id="L85">                }(Syntax.split(line, &quot;if&quot;)),</span>
+<span id="L86">            },</span>
+<span id="L87">        }(Syntax.split(line, &quot;&lt;-&quot;)),</span>
+<span id="L88">    }</span>
+<span id="L89">    pub comprehension :: Syntax(Tokens) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L90">        (input, output) =&gt; match {</span>
+<span id="L91">            (Some((line, rest))) =&gt; clause(line, rest, output),</span>
+<span id="L92">            (None) =&gt; {</span>
+<span id="L93">                item := Syntax.parse(input);</span>
+<span id="L94">                quote { Array.append($output, $item) }</span>
+<span id="L95">            },</span>
+<span id="L96">        }(Syntax.split(input, &quot;;&quot;)),</span>
+<span id="L97">    }</span>
+<span id="L98">    pub sequence :: Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L99">        (input) =&gt; collect(input, Syntax.split(input, &quot;;&quot;), Nil),</span>
+<span id="L100">    }</span>
+<span id="L101"></span>
+<span id="L102">    // Text keys are parsed at expansion time. A zero code denotes an unknown</span>
+<span id="L103">    // key. In an action table only the selected right-hand side is evaluated.</span>
+<span id="L104">    Tables :: module {</span>
+<span id="L105">        pub index :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr) {</span>
+<span id="L106">            (input, indexed) =&gt; {</span>
+<span id="L107">                code := Syntax.textLevels(input, indexed);</span>
+<span id="L108">                match (indexed) {</span>
+<span id="L109">                    (true) =&gt; quote {</span>
+<span id="L110">                        n: usize = $code;</span>
+<span id="L111">                        match (n) { (0) =&gt; None, (_) =&gt; Some(n - 1), }</span>
+<span id="L112">                    },</span>
+<span id="L113">                    (false) =&gt; quote { n: usize = $code; n },</span>
+<span id="L114">                }</span>
+<span id="L115">            },</span>
+<span id="L116">        }</span>
+<span id="L117"></span>
+<span id="L118">        pub table :: Syntax(Tokens) -&gt; bool -&gt; Syntax(Expr) {</span>
+<span id="L119">            (tokens, parsing) =&gt; Syntax.textCases(tokens, parsing),</span>
+<span id="L120">        }</span>
+<span id="L121"></span>
+<span id="L122">        variants :: List(Variant(Syntax(Expr))) -&gt; bool -&gt; i32 -&gt; List((List(Syntax(Expr)), Syntax(Expr))) {</span>
+<span id="L123">            (Nil, _, _) =&gt; Nil,</span>
+<span id="L124">            (Cons(Constructor(name, ctor, fields), more), names, i) =&gt; {</span>
+<span id="L125">                pattern := Syntax.call(ctor, map(_ =&gt; Syntax.fresh(), fields));</span>
+<span id="L126">                code := match (names) {</span>
+<span id="L127">                    (true) =&gt; Syntax.text(name),</span>
+<span id="L128">                    (false) =&gt; Syntax.integer(i),</span>
+<span id="L129">                };</span>
+<span id="L130">                Cons((Cons(pattern, Nil), code), variants(more, names, i + 1))</span>
+<span id="L131">            },</span>
+<span id="L132">        }</span>
+<span id="L133"></span>
+<span id="L134">        pub variant :: Syntax(Expr) -&gt; bool -&gt; Syntax(Expr) {</span>
+<span id="L135">            (x, names) =&gt; Syntax.apply(Syntax.cases(variants(Syntax.variantsOf(x), names, 0)), x),</span>
+<span id="L136">        }</span>
+<span id="L137">    }</span>
+<span id="L138">}</span>
+<span id="L139"></span>
+<span id="L140">pub do :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L141">    (input) =&gt; Syntax.sequence(input),</span>
+<span id="L142">}</span>
+<span id="L143"></span>
+<span id="L144">pub pipe :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L145">    (input) =&gt; match {</span>
+<span id="L146">        (Some((first, rest))) =&gt; Syntax.pipeline(Syntax.parse(first), rest),</span>
+<span id="L147">        (None) =&gt; Syntax.parse(input),</span>
+<span id="L148">    }(Syntax.split(input, &quot;|&quot;)),</span>
+<span id="L149">}</span>
+<span id="L150"></span>
+<span id="L151">pub when :: macro Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L152">    (test, yes, no) =&gt; quote {</span>
+<span id="L153">        match {</span>
+<span id="L154">            (true) =&gt; $yes,</span>
+<span id="L155">            (false) =&gt; $no</span>
+<span id="L156">        }($test)</span>
+<span id="L157">    },</span>
+<span id="L158">}</span>
+<span id="L159"></span>
+<span id="L160">pub collect :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L161">    (input) =&gt; Syntax.comprehension(input, quote { [] }),</span>
+<span id="L162">}</span>
+<span id="L163"></span>
+<span id="L164">pub lanesOf :: macro Typed(a) -&gt; Typed(i32) {</span>
+<span id="L165">    (value) =&gt; match {</span>
+<span id="L166">        (AppliedType(AppliedType(NamedType(&quot;Simd&quot;), _), NamedType(n))) =&gt; match {</span>
+<span id="L167">            (Some(width)) =&gt; Syntax.integer(width),</span>
+<span id="L168">            (None) =&gt; Syntax.fail(&quot;expected a constant vector width&quot;),</span>
+<span id="L169">        }(parseInt(n)),</span>
+<span id="L170">        (_) =&gt; Syntax.fail(&quot;expected a Simd value&quot;),</span>
+<span id="L171">    }(Syntax.typeOf(value)),</span>
+<span id="L172">}</span>
+<span id="L173"></span>
+<span id="L174">pub lookup :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L175">    (input) =&gt; Syntax.Tables.table(input, false),</span>
+<span id="L176">}</span>
+<span id="L177"></span>
+<span id="L178">pub parseTable :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L179">    (input) =&gt; Syntax.Tables.table(input, true),</span>
+<span id="L180">}</span>
+<span id="L181"></span>
+<span id="L182">pub staticIndex :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L183">    (input) =&gt; Syntax.Tables.index(input, true),</span>
+<span id="L184">}</span>
+<span id="L185"></span>
+<span id="L186">pub precedence :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L187">    (input) =&gt; Syntax.Tables.index(input, false),</span>
+<span id="L188">}</span>
+<span id="L189"></span>
+<span id="L190">pub caseName :: macro Typed(a) -&gt; Typed(Text) {</span>
+<span id="L191">    (value) =&gt; Syntax.Tables.variant(value, true),</span>
+<span id="L192">}</span>
+<span id="L193"></span>
+<span id="L194">pub caseIndex :: macro Typed(a) -&gt; Typed(usize) {</span>
+<span id="L195">    (value) =&gt; Syntax.Tables.variant(value, false),</span>
+<span id="L196">}</span>
+<span id="L197"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

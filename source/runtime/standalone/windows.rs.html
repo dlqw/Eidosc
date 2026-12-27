@@ -1,0 +1,222 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/standalone/windows.rs · Eidos</title><meta name="description" content="Eidos · runtime/standalone/windows.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/source/runtime/standalone/windows.rs.html">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/standalone/windows.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">use core::ptr::{null, null_mut};</span>
+<span id="L3"></span>
+<span id="L4">// A Win64 large frame must touch each guard page before moving RSP.</span>
+<span id="L5">// LLVM can keep temporaries live across a dynamic probe, including R10</span>
+<span id="L6">// and R11. The caller's RSP precedes two saved registers and the return PC.</span>
+<span id="L7">core::arch::global_asm!(</span>
+<span id="L8">    r#&quot;</span>
+<span id="L9">.text</span>
+<span id="L10">.globl __chkstk</span>
+<span id="L11">__chkstk:</span>
+<span id="L12">    push r10</span>
+<span id="L13">    push r11</span>
+<span id="L14">    lea r10, [rsp+24]</span>
+<span id="L15">    mov r11, rax</span>
+<span id="L16">2:</span>
+<span id="L17">    cmp r11, 4096</span>
+<span id="L18">    jbe 3f</span>
+<span id="L19">    sub r10, 4096</span>
+<span id="L20">    test byte ptr [r10], 0</span>
+<span id="L21">    sub r11, 4096</span>
+<span id="L22">    jmp 2b</span>
+<span id="L23">3:</span>
+<span id="L24">    sub r10, r11</span>
+<span id="L25">    test byte ptr [r10], 0</span>
+<span id="L26">    pop r11</span>
+<span id="L27">    pop r10</span>
+<span id="L28">    ret</span>
+<span id="L29">&quot;#</span>
+<span id="L30">);</span>
+<span id="L31"></span>
+<span id="L32">unsafe extern &quot;system&quot; {</span>
+<span id="L33">    fn LockFileEx(file:usize, flags:u32,reserved:u32,low:u32,high:u32,overlapped:*mut usize)-&gt;i32;</span>
+<span id="L34">    fn GetCommandLineW() -&gt; *const u16;</span>
+<span id="L35">    fn CommandLineToArgvW(cmd: *const u16, count: *mut i32) -&gt; *mut *const c_void;</span>
+<span id="L36">    fn LocalFree(ptr: *mut c_void) -&gt; *mut c_void;</span>
+<span id="L37">    fn ExitProcess(code: u32) -&gt; !;</span>
+<span id="L38">    fn GetStdHandle(id: u32) -&gt; usize;</span>
+<span id="L39">    fn VirtualAlloc(p: *mut u8, n: usize, kind: u32, protect: u32) -&gt; *mut u8;</span>
+<span id="L40">    fn VirtualFree(p: *mut u8, n: usize, kind: u32) -&gt; i32;</span>
+<span id="L41">    fn GetLastError() -&gt; u32;</span>
+<span id="L42">    fn CreateFileW(</span>
+<span id="L43">        path: *const u16,</span>
+<span id="L44">        access: u32,</span>
+<span id="L45">        share: u32,</span>
+<span id="L46">        security: *const u8,</span>
+<span id="L47">        creation: u32,</span>
+<span id="L48">        flags: u32,</span>
+<span id="L49">        template: usize,</span>
+<span id="L50">    ) -&gt; usize;</span>
+<span id="L51">    fn ReadFile(file: usize, dst: *mut u8, n: u32, used: *mut u32, overlap: *mut u8) -&gt; i32;</span>
+<span id="L52">    fn WriteFile(file: usize, src: *const u8, n: u32, used: *mut u32, overlap: *mut u8) -&gt; i32;</span>
+<span id="L53">    fn CloseHandle(h: *mut c_void) -&gt; i32;</span>
+<span id="L54">    fn BCryptGenRandom(provider: usize, data: *mut u8, len: u32, flags: u32) -&gt; i32;</span>
+<span id="L55">    fn CreateThread(</span>
+<span id="L56">        sa: *const u8,</span>
+<span id="L57">        stack: usize,</span>
+<span id="L58">        callback: *const c_void,</span>
+<span id="L59">        arg: *mut c_void,</span>
+<span id="L60">        flags: u32,</span>
+<span id="L61">        id: *mut u32,</span>
+<span id="L62">    ) -&gt; usize;</span>
+<span id="L63">    fn WaitForSingleObject(h: *mut c_void, ms: u32) -&gt; u32;</span>
+<span id="L64">    fn GetActiveProcessorCount(group: u16) -&gt; u32;</span>
+<span id="L65">    fn WaitOnAddress(addr: *const u32, expected: *const u32, size: usize, ms: u32) -&gt; i32;</span>
+<span id="L66">    fn WakeByAddressSingle(addr: *const u32);</span>
+<span id="L67">    fn WakeByAddressAll(addr: *const u32);</span>
+<span id="L68">}</span>
+<span id="L69">#[unsafe(no_mangle)]</span>
+<span id="L70">pub extern &quot;system&quot; fn eidos_start() -&gt; ! {</span>
+<span id="L71">    let mut n = 0;</span>
+<span id="L72">    // argv stays valid until all scoped workers have joined.</span>
+<span id="L73">    unsafe {</span>
+<span id="L74">        let args = CommandLineToArgvW(GetCommandLineW(), &amp;mut n);</span>
+<span id="L75">        if args.is_null() {</span>
+<span id="L76">            exit(127)</span>
+<span id="L77">        }</span>
+<span id="L78">        let code = eidos_main(n, args);</span>
+<span id="L79">        LocalFree(args.cast());</span>
+<span id="L80">        exit(code as u32)</span>
+<span id="L81">    }</span>
+<span id="L82">}</span>
+<span id="L83">pub fn exit(code: u32) -&gt; ! {</span>
+<span id="L84">    unsafe { ExitProcess(code) }</span>
+<span id="L85">}</span>
+<span id="L86">pub fn map(n: usize) -&gt; *mut u8 {</span>
+<span id="L87">    unsafe { VirtualAlloc(null_mut(), n, 0x3000, 4) }</span>
+<span id="L88">}</span>
+<span id="L89">pub unsafe fn unmap(p: *mut u8, _n: usize) {</span>
+<span id="L90">    if unsafe { VirtualFree(p, 0, 0x8000) } == 0 {</span>
+<span id="L91">        exit(134)</span>
+<span id="L92">    }</span>
+<span id="L93">}</span>
+<span id="L94">pub fn seed() -&gt; Option&lt;u64&gt; {</span>
+<span id="L95">    let mut bits = 0u64;</span>
+<span id="L96">    (unsafe { BCryptGenRandom(0, (&amp;raw mut bits).cast(), 8, 2) } == 0).then_some(bits)</span>
+<span id="L97">}</span>
+<span id="L98">pub fn stdio(index: u32) -&gt; usize {</span>
+<span id="L99">    unsafe { GetStdHandle((-10i32 - index as i32) as u32) }</span>
+<span id="L100">}</span>
+<span id="L101">pub fn open(text: &amp;str, mode: u32) -&gt; Result&lt;usize, u32&gt; {</span>
+<span id="L102">    let n = text</span>
+<span id="L103">        .len()</span>
+<span id="L104">        .checked_add(1)</span>
+<span id="L105">        .and_then(|n| n.checked_mul(2))</span>
+<span id="L106">        .ok_or(5u32)?;</span>
+<span id="L107">    unsafe {</span>
+<span id="L108">        let path = eidos_host_alloc(n).cast::&lt;u16&gt;();</span>
+<span id="L109">        if path.is_null() {</span>
+<span id="L110">            return Err(5);</span>
+<span id="L111">        }</span>
+<span id="L112">        for (i, c) in text.encode_utf16().chain([0]).enumerate() {</span>
+<span id="L113">            path.add(i).write(c)</span>
+<span id="L114">        }</span>
+<span id="L115">        let access = if mode == 0 { 0x80000000 } else { 0x40000000 };</span>
+<span id="L116">        let file = CreateFileW(path, access, 7, null(), [3, 2, 1, 4][mode as usize], 128, 0);</span>
+<span id="L117">        let error = GetLastError();</span>
+<span id="L118">        eidos_host_free(path.cast());</span>
+<span id="L119">        if file == usize::MAX {</span>
+<span id="L120">            return Err(match error {</span>
+<span id="L121">                2 | 3 =&gt; 2,</span>
+<span id="L122">                80 | 183 =&gt; 3,</span>
+<span id="L123">                5 | 32 =&gt; 4,</span>
+<span id="L124">                87 | 123 | 206 =&gt; 1,</span>
+<span id="L125">                _ =&gt; 5,</span>
+<span id="L126">            });</span>
+<span id="L127">        }</span>
+<span id="L128">        if mode==3 &amp;&amp; LockFileEx(file,2,0,u32::MAX,u32::MAX,[0usize;4].as_mut_ptr())==0 {</span>
+<span id="L129">            close(file);</span>
+<span id="L130">            return Err(5);</span>
+<span id="L131">        }</span>
+<span id="L132">        Ok(file)</span>
+<span id="L133">    }</span>
+<span id="L134">}</span>
+<span id="L135">pub fn close(h: usize) -&gt; bool {</span>
+<span id="L136">    unsafe { CloseHandle(h as *mut c_void) != 0 }</span>
+<span id="L137">}</span>
+<span id="L138">pub unsafe fn read(h: usize, p: *mut u8, n: usize) -&gt; isize {</span>
+<span id="L139">    let mut used = 0;</span>
+<span id="L140">    if unsafe { ReadFile(h, p, n.min(i32::MAX as usize) as u32, &amp;mut used, null_mut()) } == 0 {</span>
+<span id="L141">        if unsafe { GetLastError() } == 109 {</span>
+<span id="L142">            return 0;</span>
+<span id="L143">        }</span>
+<span id="L144">        return -1;</span>
+<span id="L145">    }</span>
+<span id="L146">    used as isize</span>
+<span id="L147">}</span>
+<span id="L148">pub fn write(h: usize, bytes: &amp;[u8]) -&gt; isize {</span>
+<span id="L149">    let mut used = 0;</span>
+<span id="L150">    if unsafe {</span>
+<span id="L151">        WriteFile(</span>
+<span id="L152">            h,</span>
+<span id="L153">            bytes.as_ptr(),</span>
+<span id="L154">            bytes.len().min(i32::MAX as usize) as u32,</span>
+<span id="L155">            &amp;mut used,</span>
+<span id="L156">            null_mut(),</span>
+<span id="L157">        )</span>
+<span id="L158">    } == 0</span>
+<span id="L159">    {</span>
+<span id="L160">        return -1;</span>
+<span id="L161">    }</span>
+<span id="L162">    used as isize</span>
+<span id="L163">}</span>
+<span id="L164">#[unsafe(no_mangle)]</span>
+<span id="L165">pub extern &quot;C&quot; fn eidos_cpu_count() -&gt; u32 {</span>
+<span id="L166">    unsafe { GetActiveProcessorCount(u16::MAX) }</span>
+<span id="L167">}</span>
+<span id="L168">#[unsafe(no_mangle)]</span>
+<span id="L169">pub unsafe extern &quot;C&quot; fn eidos_launch(worker: *const c_void, ctx: *mut c_void) -&gt; usize {</span>
+<span id="L170">    unsafe { CreateThread(null(), 0, worker, ctx, 0, null_mut()) }</span>
+<span id="L171">}</span>
+<span id="L172">#[unsafe(no_mangle)]</span>
+<span id="L173">pub extern &quot;C&quot; fn eidos_join(thread: usize) {</span>
+<span id="L174">    if unsafe { WaitForSingleObject(thread as *mut c_void, u32::MAX) } != 0 || !close(thread) {</span>
+<span id="L175">        exit(134)</span>
+<span id="L176">    }</span>
+<span id="L177">}</span>
+<span id="L178">pub fn wait(p: *const u32, old: u32, ms: Option&lt;u32&gt;) {</span>
+<span id="L179">    unsafe {</span>
+<span id="L180">        WaitOnAddress(</span>
+<span id="L181">            p,</span>
+<span id="L182">            &amp;old,</span>
+<span id="L183">            4,</span>
+<span id="L184">            ms.map(|m| m.min(u32::MAX - 1)).unwrap_or(u32::MAX),</span>
+<span id="L185">        );</span>
+<span id="L186">    }</span>
+<span id="L187">}</span>
+<span id="L188">pub fn wake(p: *const u32, all: bool) {</span>
+<span id="L189">    unsafe {</span>
+<span id="L190">        if all {</span>
+<span id="L191">            WakeByAddressAll(p)</span>
+<span id="L192">        } else {</span>
+<span id="L193">            WakeByAddressSingle(p)</span>
+<span id="L194">        }</span>
+<span id="L195">    }</span>
+<span id="L196">}</span>
+<span id="L197"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>
