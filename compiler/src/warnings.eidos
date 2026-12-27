@@ -7,13 +7,17 @@ unreachable :: Source.Buffer -> Typing.Fact -> Option(Driver.Failure) {
     (_, _) => None,
 }
 
-ordered :: Ty.Type -> bool {
-    (Ty.Arrow(container, _, _)) => match {
-        (Some(Ty.Var(_))) => true,
-        (Some(Ty.Name(name))) if (name == "f32" || name == "f64") => true,
-        (_) => false,
-    }(Ty.arguments(container).at(0)),
+mayBeNan :: Ty.Type -> bool {
+    (Ty.Var(_) | Ty.Name("f32") | Ty.Name("f64")) => true,
     (_) => false,
+}
+
+unchecked :: Text -> Ty.Type -> bool {
+    ("Dict.Map.update" | "HashMap.Map.update", Ty.Arrow(key, _, _)) => mayBeNan(key),
+    ("Dict.insert" | "Dict.insertIfAbsent" | "Set.insert" |
+        "Dict.updateWith" | "HashMap.updateWith" | "Dict.update" | "HashMap.update", Ty.Arrow(container, _, _)) =>
+        mayBeNan(Ty.arguments(container).at(0) orelse Ty.Hole),
+    (_, _) => false,
 }
 
 visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node -> Array(
@@ -22,15 +26,26 @@ visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node
     (src, def, items, node) => {
         key := value(node);
         next := match {
-            (Tree.Variable) if (
-                (key == "Dict.insert" || key == "Set.insert") && ordered(Typed.typeOf(def, node))
+            (Tree.Variable | Tree.MethodCall) if (
+                (key == "Dict.insertIfAbsent" || Text.endsWith(".updateWith", key) ||
+                    Text.endsWith(".insert", key) || Text.endsWith(".update", key)) &&
+                unchecked(key, Typed.typeOf(def, match (form(node)) {
+                    (Tree.MethodCall) => Typed.methodSite(node),
+                    (_) => node,
+                }))
             ) => {
                 message := Text.concat(
                     [
                         key,
                         " ignores NaN keys; use ",
                         Names.parent(key),
-                        ".tryInsert to handle invalid keys"
+                        match (key) {
+                            ("Dict.update" | "HashMap.update" | "Dict.Map.update" | "HashMap.Map.update") =>
+                                ".tryUpdate to handle invalid keys",
+                            ("Dict.updateWith" | "HashMap.updateWith") => ".tryUpdateWith to handle invalid keys",
+                            ("Dict.insertIfAbsent") => ".tryInsertIfAbsent to handle invalid keys",
+                            (_) => ".tryInsert to handle invalid keys",
+                        }
                     ]
                 );
                 items.append(Source.issue(src, start(node), "W104", message))
@@ -45,7 +60,9 @@ definition :: Array(Driver.Failure) -> Typed.Definition -> Array(Driver.Failure)
     (items, def) => match {
         (
             Library.Decl(Library.User, Project.Unit(_, _, _, src, _), _, _),
-            Typed.Definition(_, node, _, _, facts, _)
+            // Deferred indexes are private snapshots of this exact
+            // definition after a successful build with zero warnings.
+            Typed.Definition(_, node, _, _, Typed.Indexed(facts), _)
         ) => {
             warnings := Array.flatMap(Array.filterMap(unreachable(src)), Dict.values(facts));
             visit(src, def, Items.concat(items, warnings), node)
@@ -58,6 +75,22 @@ pub collect :: Groups.Checked -> Array(Driver.Failure) {
     (Groups.Checked(_, defs)) => fold(definition, [], Dict.values(defs)),
 }
 
+// An earlier warning-free revision proves that restored definitions
+// have nothing to report. Recompute all positions after any prior warning.
+pub changed :: Groups.Checked -> Option(Set.Set(Text)) -> bool -> Array(Driver.Failure) {
+    (Groups.Checked(_, defs), Some(dirty), true) => Dict.foldLeft(
+        fn(items, name, def) {
+            match (Set.contains(dirty, Recheck.owner(name))) {
+                (true) => definition(items, def),
+                (false) => items,
+            }
+        },
+        [],
+        defs
+    ),
+    (checked, _, _) => collect(checked),
+}
+
 report :: () -> Driver.Failure ->{IO} () {
     ((), warning) => {
         _ := Console.errorText(Text.concat([Driver.describe(warning), "\n"]));
@@ -67,8 +100,22 @@ report :: () -> Driver.Failure ->{IO} () {
 
 pub lower :: Groups.Checked ->{IO} Result(Driver.Failure, Ir.Module) {
     (checked) => {
-        ir := Lower.build(checked)?;
-        Array.foldLeft(report, (), collect(checked));
+        (ir, _) := prepare(checked)?;
         Ok(ir)
+    },
+}
+
+pub prepare :: Groups.Checked ->{IO} Result(Driver.Failure, (Ir.Module, bool)) {
+    (checked) => {
+        ir := Lower.build(checked)?;
+        Ok((ir, emit(checked)))
+    },
+}
+
+pub emit :: Groups.Checked ->{IO} bool {
+    (checked) => {
+        messages := collect(checked);
+        Array.foldLeft(report, (), messages);
+        isEmpty(messages)
     },
 }

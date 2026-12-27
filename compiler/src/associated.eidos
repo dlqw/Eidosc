@@ -34,15 +34,34 @@ pub homes :: Ty.Type -> Array(Text) {
     },
 }
 
-pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) -> Result(
+// A companion and the declaring module can offer different arities.
+// Keep partial applications when there is only one candidate. Resolve a
+// collision only when exactly one candidate accepts this complete call.
+candidates :: Typing.Scope -> usize -> Array(Text) -> Array(Text) {
+    (scope, supplied, keys) if (size(keys) > 1) => {
+        exact := filter(fn(k) {
+            match (Catalog.get(Typing.world(scope), k)) {
+                (Some(symbol)) => Catalog.arity(Catalog.node(symbol)) == supplied,
+                (None) => false,
+            }
+        }, keys);
+        match (size(exact)) {
+            (1) => exact,
+            (_) => keys,
+        }
+    },
+    (_, _, keys) => keys,
+}
+
+pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) -> usize -> Result(
     Driver.Failure,
     (Typing.State, Text)
 ) {
-    (scope, state, node, args) => {
+    (scope, state, node, args, supplied) => {
         marker := value(node);
         short := Text.split("/", marker).at(1) orelse "";
         modules := Array.flatMap(t => homes(Typing.resolve(state, t)), args);
-        keys := filter(k => contains(Names.parent(k), modules), targets(marker));
+        keys := candidates(scope, supplied, filter(k => contains(Names.parent(k), modules), targets(marker)));
         match {
             (1, Some(key)) => {
                 symbol := Option.toResultElse(

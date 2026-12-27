@@ -1,0 +1,229 @@
+use Ir.{reg, ty, code};
+use Items.concat;
+
+// Change a comprehension's state only if its array is used exclusively
+// as the accumulator of append, a nested fold, or the unchanged result.
+// Each nested worker receives the same accumulator and reducer captures.
+Sink :: union { Count, Combine(Ir.Op, Array(usize)) }
+Workers :: union { Workers(Array((Text, Ir.Body)), Array(Ty.Type), Dict.Map(usize, Ir.Instruction), usize) }
+Input :: union { Input(Ir.Module, Ir.Body, Fusion.Counts, Text, usize, Ty.Type, Sink) }
+
+pub Plan :: union {
+    Plan(Array((Text, Ir.Body)), Array(Ty.Type), Array(usize), Array(Ir.Instruction))
+}
+
+producer :: Ir.Module -> Ir.Callee -> bool {
+    (_, Ir.Callee("#fold.range", _, Ir.Ordinary)) => true,
+    (m, Ir.Callee(key, _, Ir.Ordinary)) if (TextParts.sized(key) != None || TextParts.lengths(key)) =>
+        TextParts.bundled(Ir.world(m), key),
+    (m, callee) => Pipelines.folding(callee) && ArrayForward.permits(Ir.world(m), callee),
+}
+
+tail :: usize -> Ty.Type -> Ty.Type -> Option(Ty.Type) {
+    (0, _, acc) => Some(acc),
+    (n, Ty.Arrow(t, e, rest), acc) => Some(Ty.Arrow(t, e, tail(n - 1, rest, acc)?)),
+    (_, _, _) => None,
+}
+
+call :: Ir.Callee -> usize -> Ty.Type -> Ty.Type -> Option(Ir.Op) {
+    (Ir.Callee(key, Ty.Arrow(_, e, Ty.Arrow(_, f, rest)), mode), n, sig, acc) if (n >= 3) => {
+        t := Ty.Arrow(sig, e, Ty.Arrow(acc, f, tail(n - 2, rest, acc)?));
+        Some(Ir.Direct(Ir.Callee(key, t, mode)))
+    },
+    (_, _, _, _) => None,
+}
+
+fields :: Sink -> Array(usize) {
+    (Count) => [],
+    (Combine(_, vs)) => vs,
+}
+
+params :: Sink -> usize -> Sink {
+    (Count, _) => Count,
+    (Combine(op, vs), r) => Combine(op, Array.mapIndexed(fn(i, _) { r + i }, vs)),
+}
+
+replace :: Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> Ir.Instruction {
+    (edits, Ir.Instruction(at, d, op, xs, u)) => Dict.get(edits, d) orelse Ir.Instruction(at, d, op, xs, u),
+}
+
+rewrite :: Array(usize) -> Dict.Map(usize, Ir.Instruction) -> usize -> Ir.Block -> Ir.Block {
+    (env, edits, i, Ir.Block(ps, _, ops, end)) => {
+        args := match (i) {
+            (0) => concat(env, ps),
+            (_) => ps,
+        };
+        Ir.Block(args, [], map(replace(edits), ops), end)
+    },
+}
+
+combine :: Sink -> usize -> usize -> Ir.Operand -> Ir.Operand -> usize -> Ir.Instruction {
+    (Combine(op, env), pos, d, s, x, _) =>
+        Ir.Instruction(pos, d, op, concat(map(Ir.Take, env), [s, x]), false),
+    (Count, pos, d, s, _, one) => Ir.Instruction(pos, d, Ir.Binary("+"), [s, Ir.Take(one)], false),
+}
+
+write :: Input -> Workers -> Array(Ir.Instruction) -> Ir.Instruction -> Option(Workers) {
+    (Input(_, _, _, _, s, acc, sink), Workers(children, ts, edits, uses), _,
+        Ir.Instruction(pos, d, Ir.Direct(Ir.Callee("Array.append", _, Ir.Ordinary)), [state, x], false))
+        if (reg(state) == s) => {
+        inst := combine(sink, pos, d, state, x, size(ts));
+        types := Array.replace(ts, d, acc)?;
+        Some(Workers(children, types, Dict.insert(edits, d, inst), uses + 1))
+    },
+    (Input(m, b, counts, path, s, acc, sink), Workers(children, ts, edits, uses), ops,
+        Ir.Instruction(pos, d, Ir.Direct(c), vs, false)) if (producer(m, c)) => {
+        cb := Array.get(vs, 0)?;
+        state := Array.get(vs, 1)?;
+        source := Callbacks.definition(Callbacks.Site(m, b, counts, Callbacks.index(ops)), cb)?;
+        match (source) {
+            (Ir.Instruction(start, r, Ir.Closure(child), env, _)) if (reg(state) == s) => {
+                name := Text.concat([path, "$lambdaInner", show(d)]);
+                nested := Dict.get(Ir.bodies(m), child)?;
+                (more, inner) := lower(
+                    m, name, nested, acc, sink, map(i => Array.get(ts, i) orelse Ty.Hole, fields(sink))
+                )?;
+                sig := Ir.signature(inner);
+                op := call(c, size(vs), sig, acc)?;
+                args := concat(map(Ir.Take, fields(sink)), env);
+                capture := Ir.Instruction(start, r, Ir.Closure(name), args, false);
+                step := Ir.Instruction(pos, d, op, vs, false);
+                ids := Dict.insert(Dict.insert(edits, r, capture), d, step);
+                types := Array.replace(Array.replace(ts, r, sig)?, d, acc)?;
+                Some(Workers(concat(children, more), types, ids, uses + 1))
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+branch :: Input -> Option(Workers) -> Ir.Block -> Option(Workers) {
+    (Input(_, _, _, _, s, _, _), Some(Workers(cs, ts, edits, uses)), Ir.Block(_, _, _, Ir.Return(v)))
+        if (reg(v) == s) => Some(Workers(cs, ts, edits, uses + 1)),
+    (Input(m, b, counts, path, s, acc, sink), Some(state), Ir.Block(_, _, ops, Ir.Return(v))) => {
+        inst := Array.get(ops, size(ops) - 1)?;
+        match (inst) {
+            (Ir.Instruction(_, d, _, _, _)) if (d == reg(v) && Fusion.reads(counts, d) == Some(1)) =>
+                write(Input(m, b, counts, path, s, acc, sink), state, ops, inst),
+            (_) => None,
+        }
+    },
+    (_, state, _) => state,
+}
+
+withUnit :: usize -> usize -> usize -> Ir.Block -> Ir.Block {
+    (r, at, 0, Ir.Block(ps, _, ops, end)) =>
+        Ir.Block(ps, [], concat([Ir.Instruction(at, r, Ir.Literal("1"), [], false)], ops), end),
+    (_, _, _, part) => part,
+}
+
+lower :: Ir.Module -> Text -> Ir.Body -> Ty.Type -> Sink -> Array(Ty.Type) ->
+    Option((Array((Text, Ir.Body)), Ir.Body)) {
+    (m, name, b, acc, finish, types) if (
+        Ir.arity(b) == 2 && Set.isEmpty(Ir.tails(b))
+    ) => {
+        ps := Ir.params(Ir.block(b, 0));
+        state := Array.get(ps, size(ps) - 2)?;
+        item := Array.get(ps, size(ps) - 1)?;
+        ts := Ir.types(b);
+        sink := params(finish, size(ts));
+        counts := Fusion.references(b);
+        input := Input(m, b, counts, name, state, acc, sink);
+        start := concat(Array.replace(ts, state, acc)?, types);
+        initial := Workers([], start, Dict.empty(), 0);
+        match (fold(branch(input), Some(initial), Ir.blocks(b))?, Ir.signature(b)) {
+            (Workers(children, regs, edits, used), Ty.Arrow(x, e, Ty.Arrow(y, fx, result))) if (
+                !Dict.isEmpty(edits) && Fusion.reads(counts, state) == Some(used) && x == result &&
+                x == ty(b, state) && y == ty(b, item) && Ty.root(x) == "Array"
+            ) => {
+                sig := Ty.Arrow(acc, e, Ty.Arrow(y, fx, acc));
+                parts := Array.mapIndexed(rewrite(fields(sink), edits), Ir.blocks(b));
+                (final, code) := match (sink) {
+                    (Count) => (regs.append(acc), Array.mapIndexed(withUnit(size(regs), Ir.start(b)), parts)),
+                    (_) => (regs, parts),
+                };
+                next := Ir.Body(Ir.start(b), sig, 2, acc, final, code, Ir.schemes(b), Ir.tails(b), Ir.bindings(b));
+                Some((children.append((name, next)), next))
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+// A seed and callback may be written after the comprehension. Moving the
+// traversal past them is safe only for total, unobservable instructions.
+ordered :: Ir.Module -> Ir.Body -> Array(Ir.Instruction) -> usize -> usize -> bool {
+    (m, b, ops, source, dst) => {
+        (_, ok) := fold(match {
+            ((_, safe), Ir.Instruction(_, d, _, _, _)) if (d == source) => (true, safe),
+            ((_, safe), Ir.Instruction(_, d, _, _, _)) if (d == dst) => (false, safe),
+            ((on, safe), Ir.Instruction(_, _, Ir.Partial(_) | Ir.Closure(_), _, _)) => (on, safe),
+            ((true, true), inst) => (true, Callbacks.total(m, b, ops, inst)),
+            (pair, _) => pair,
+        }, (false, true), ops);
+        ok
+    },
+}
+
+consumer :: Callbacks.Site -> Ir.Callee -> Array(Ir.Operand) -> Option((Sink, Option(Ir.Operand), Ir.Operand, Array(usize))) {
+    (Callbacks.Site(m, b, counts, ops), c, [f, init, xs]) if (Pipelines.folding(c)) => {
+        site := Callbacks.Site(m, b, counts, ops);
+        match (Callbacks.resolve(site, f, true)?, ty(b, reg(f))) {
+            (Callbacks.Call(op, vs, _, _), Ty.Arrow(_, a, Ty.Arrow(_, e, _))) if (
+                a == Ty.pure() && e == Ty.pure()
+            ) => Some((Combine(op, vs), Some(init), xs, [reg(f)])),
+            (_, _) => None,
+        }
+    },
+    (_, c, [xs]) if (Pipelines.sizeCall(c)) => Some((Count, None, xs, [])),
+    (_, _, _) => None,
+}
+
+pub plan :: Text -> Ir.Module -> Ir.Body -> Fusion.Counts -> Array(Ir.Instruction) ->
+    Ir.Instruction -> Option(Plan) {
+    (owner, m, b, counts, ops, Ir.Instruction(pos, d, Ir.Direct(c), args, u)) if (
+        (Pipelines.folding(c) || Pipelines.sizeCall(c)) && ArrayForward.permits(Ir.world(m), c)
+    ) => {
+        site := Callbacks.Site(m, b, counts, Callbacks.index(ops));
+        (sink, initial, xs, remove) := consumer(site, c, args)?;
+        match (Callbacks.definition(site, xs)?) {
+            (Ir.Instruction(_, source, Ir.Direct(loop), vs, false)) if (
+                producer(m, loop) && ordered(m, b, ops, source, d)
+            ) => {
+                step := Callbacks.definition(site, Array.get(vs, 0)?)?;
+                zero := Callbacks.definition(site, Array.get(vs, 1)?)?;
+                match (step, zero) {
+                    (Ir.Instruction(_, cb, Ir.Closure(child), captured, _), Ir.Instruction(_, z, Ir.Elements, [], _)) => {
+                        raw := Dict.get(Ir.bodies(m), child)?;
+                        name := Text.concat([owner, "$lambdaCollect", show(d)]);
+                        acc := ty(b, d);
+                        env := fields(sink);
+                        (workers, body) := lower(m, name, raw, acc, sink, map(ty(b), env))?;
+                        sig := Ir.signature(body);
+                        op := call(loop, size(vs), sig, acc)?;
+                        ids := Pipelines.slots(ops, remove.append(source).append(cb).append(z));
+                        r := Array.get(ids, 0)?;
+                        ts := Array.replace(Ir.types(b), r, sig)?;
+                        capture := Ir.Instruction(pos, r, Ir.Closure(name), concat(map(Ir.Take, env), captured), false);
+                        (start, extra, types) := match (initial) {
+                            (Some(v)) => Some((v, [], ts)),
+                            (None) => {
+                                unit := Array.get(ids, 1)?;
+                                first := Ir.Instruction(pos, unit, Ir.Literal("0"), [], false);
+                                Some((Ir.Take(unit), [first], Array.replace(ts, unit, acc)?))
+                            },
+                        }?;
+                        values := concat([Ir.Take(r), start], Array.drop(2, vs));
+                        invocation := Ir.Instruction(pos, d, op, values, u);
+                        Some(Plan(workers, types, Array.drop(1 + size(extra), ids), extra.append(capture).append(invocation)))
+                    },
+                    (_, _) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}

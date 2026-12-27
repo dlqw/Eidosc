@@ -6,7 +6,9 @@ In the [inventory parser](../../examples/inventory/movement/parse.eidos), `[id, 
 
 Eidos aims for zero-cost abstractions. Unused features should add no runtime work. A feature you use should cost as little as a direct implementation with the same guarantees. For example, reading a field through a locally inferred type needs no runtime search for a matching record type.
 
-In 1.6.0, you can sum an array by matching its elements.
+A [record declaration](records.md) can specify its binary representation and validation rules. The compiler generates methods for its actual field types. Calling `Binary.encode(item)` writes the fields in declaration order without looking up their names at runtime. Calling `validate(item)` separately lets the program choose where it needs validation. [Text lookup tables](macros.md#look-up-text-and-parse-tokens) also move work to compilation. The generated lookup evaluates the key once.
+
+You can sum an array by matching its elements.
 
 ```eidos
 @tailrec
@@ -20,7 +22,31 @@ main :: () => total(0, [2, 4, 6]);
 
 This program returns `12`. The only use of `xs` is as the second argument of the next recursive call. The compiler advances an index into the original array, avoiding a copy of the remaining elements at each step. Returning `xs` or using it more than once can require a new array.
 
-Likewise, `@collect{ x <- range(0, n); if x % 2 == 0; x }` iterates over the integers directly. It still builds the result array of even numbers. Accepting old JSON names also has a cost. The decoder checks whether the input supplies more than one spelling for the same field.
+Likewise, `@collect{ x <- range(0, n); if x % 2 == 0; x }` iterates over the integers directly. It still builds the result array of even numbers. If you only need a total, pass the result of a comprehension to `fold`.
+
+```eidos
+total :: Array(i32) -> i32 {
+    (xs) => {
+        scores := @collect{ x <- xs; if x > 0; x * 2 };
+        fold(fn(sum, score) { sum + score }, 0, scores)
+    },
+}
+
+main :: () => total([3, -1, 4]);
+```
+
+This program returns `14`. Only the fold uses `scores`, and computing each score has no observable effects. The compiler can filter, double and sum in one pass. Add [`--performance-report`](compiler.md#locate-costs-in-source-code) to a native build to see `P301` at the fold. The input array still needs storage.
+
+Returning `scores` as well would require keeping the array. For callbacks that print or can fail, the compiler combines traversals only when it can preserve evaluation order and error behavior.
+
+You can put the fold in a helper. This example returns `10`.
+
+```eidos
+sum :: Array(i32) -> i32 { (xs) => fold(fn(n, x) { n + x }, 0, xs) }
+main :: () => sum(range(1, 5));
+```
+
+The native compiler can see that `sum` reads the input once and add the integers from 1 through 4 directly. If the caller also uses the array, the compiler keeps it.
 
 A fold can assemble a path in input order.
 
@@ -331,7 +357,7 @@ An `fn` parameter can destructure a tuple or a single-constructor value. For exa
 
 In the [inventory parser](../../examples/inventory/movement/parse.eidos), `[id, item, quantity]` matches exactly three elements. Use `[]` for an empty array, `[first, ..]` for any nonempty array and `[first, ..rest]` to bind its suffix. A rest pattern can appear only once, at the end. Use `match` when the pattern can fail. A plain binding must accept every possible input.
 
-The [scoreboard](../../examples/scoreboard.eidos) uses `team with { lead.score = 7 }` to return a new team. The original value remains available. The base and each right-hand side run once, in source order. Siblings can share a prefix. Replacing both `lead` and `lead.score` in one update is an error. An early return via `?` skips all subsequent expressions.
+The [scoreboard](../../examples/scoreboard.eidos) uses `team with { lead.score = 7 }` to return a new team. The original value remains available. The compiler can reuse storage for eligible nodes even when a helper function rebuilds the node. If the caller keeps the old value, the update preserves it. The base and each right-hand side run once, in source order. Siblings can share a prefix. Replacing both `lead` and `lead.score` in one update is an error. An early return via `?` skips all subsequent expressions.
 
 ## Higher kinds and protocols
 
@@ -379,7 +405,7 @@ both :: (forall a. a -> a) -> (i32, bool) {
 
 The [prelude](../../src/prelude.eidos) provides `Traverse.mapEffect` for effectful callbacks. It visits elements in container order and preserves the callback's effects in its result arrow. `Functor.map` requires a pure callback. Optimizations must preserve the order and number of observable calls.
 
-[Hash containers](api.md#hash-maps-and-hash-sets) use `Hashable` or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with `Dict.InvalidKey`. The compiler warns with `W104` when a legacy insertion might receive NaN.
+[Hash containers](api.md#hash-maps-and-hash-sets) use `Hashable` or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with `Dict.InvalidKey`. The compiler warns with `W104` when `Dict.insert`, `Set.insert` or `Dict.update` might receive NaN. Use `tryUpdate` to handle an invalid key explicitly.
 
 ## Effects and encapsulation
 
@@ -450,6 +476,30 @@ Scoped [file operations](api.md#files-parallel-computation-and-foreign-callbacks
 
 [Path normalization](../../stdlib/path.eidos), [calendar arithmetic](../../stdlib/calendar.eidos) and [seeded random sequences](../../stdlib/random.eidos) are pure. Environment, directory, process, clock and system seed operations use the corresponding IO members and cannot run during constant evaluation.
 
+### Building an array conditionally
+
+Use `match` inside a `buildArray` callback when a value determines whether to append another element. Here the last channel carries opacity.
+
+```eidos
+channels :: bool -> Array(Text) {
+    (alpha) => buildArray(out => {
+        _ := push(out, "R");
+        _ := push(out, "G");
+        _ := push(out, "B");
+        match (alpha) {
+            (true) => push(out, "A"),
+            (false) => (),
+        }
+    }),
+}
+
+main :: () => (channels(false), channels(true));
+```
+
+This returns `(["R", "G", "B"], ["R", "G", "B", "A"])`. Since both paths push the first three channels, the native compiler can reserve three slots on the first push. The array grows if the program needs a fourth slot. Look for `P307` in the [performance report](compiler.md#locate-costs-in-source-code) to see the initial reservation.
+
+Use the builder directly in the callback. A branch can call `push` on the builder, but storing the handle in a variable or capturing it in a function for later use produces `E402`.
+
 ### Scoped buffers
 
 A helper can read a borrowed buffer if the compiler can identify a fully applied synchronous call and verify all branches and their callees. The callback that obtained the handle may write to it. A borrowing helper cannot mutate it or pass it to another thread.
@@ -466,7 +516,7 @@ This [example](../../tests/fixtures/scoped_reads.eidos) returns `Some(Some(42))`
 
 ### Type aliases, interpolation and alternative patterns
 
-Use the [1.3 SDK](compiler.md) to run the examples. This [tested example](../../tests/fixtures/language_13.eidos) combines all three features.
+The following example combines all three features. You can run it with the [standalone SDK](compiler.md).
 
 ```eidos
 Response :: alias(a) Result(Text, a);

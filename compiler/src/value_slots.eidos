@@ -1,0 +1,235 @@
+use Ir.{reg, params, block};
+use Dict.{get, insert};
+
+// Every block in a body precedes its successors in the loan analysis.
+// A field can use its parent's slot, and a join can select the incoming
+// pointer provided every edge has one. No address into a heap node is
+// taken here. Such a node could be released immediately after a read.
+pub Plan :: union {
+    Plan(views: Set.Set(usize), joins: Set.Set(usize), reuse: Dict.Map(usize, usize), whole: Set.Set(usize))
+}
+
+pub empty :: () -> Plan {
+    () => Plan(Set.empty(), Set.empty(), Dict.empty(), Set.empty()),
+}
+
+Ranges :: union {
+    Ranges(
+        index: usize,
+        addresses: Set.Set(usize),
+        views: Set.Set(usize),
+        joins: Set.Set(usize),
+        incoming: Dict.Map(usize, Array(usize)),
+        definitions: List((usize, usize, Array(usize))),
+        last: Dict.Map(usize, usize)
+    )
+}
+
+read :: Set.Set(usize) -> usize -> Dict.Map(usize, usize) -> usize -> Dict.Map(usize, usize) {
+    (places, i, xs, r) if (places.contains(r)) => insert(xs, r, i),
+    (_, _, xs, _) => xs,
+}
+
+edge :: Ir.Body -> Set.Set(usize) -> Ranges -> Ir.Edge -> Ranges {
+    (b, large, s, Ir.Edge(to, args, drops)) => {
+        live := read(s.addresses, s.index);
+        after := fold(live, fold(live, s.last, drops), map(reg, args));
+        links := fold(match {
+            (xs, (r, v)) if (large.contains(r)) => insert(xs, r, (get(xs, r) orelse []).append(reg(v))),
+            (xs, _) => xs,
+        }, s.incoming, Array.zip(params(block(b, to)), args));
+        s with { incoming = links, last = after }
+    },
+}
+
+exit :: Ir.Body -> Set.Set(usize) -> Ranges -> Ir.End -> Ranges {
+    (_, _, s, Ir.Return(v)) => s with { last = read(s.addresses, s.index, s.last, reg(v)) },
+    (b, large, s, Ir.Jump(e)) => edge(b, large, s, e),
+    (b, large, s, Ir.Branch(_, v, yes, no)) => {
+        next := s with { last = read(s.addresses, s.index, s.last, reg(v)) };
+        edge(b, large, edge(b, large, next, yes), no)
+    },
+    (_, _, s, _) => s,
+}
+
+define :: Ranges -> usize -> Array(usize) -> Ranges {
+    (s, d, parents) if (!isEmpty(parents)) => s with {
+        definitions = Cons((d, s.index, parents), s.definitions),
+        addresses = Set.insert(s.addresses, d)
+    },
+    (s, d, _) if (s.addresses.contains(d)) =>
+        s with { definitions = Cons((d, s.index, []), s.definitions) },
+    (s, _, _) => s,
+}
+
+parameter :: Ranges -> usize -> Ranges {
+    (s, r) => match (get(s.incoming, r)) {
+        (Some(rs)) if (!isEmpty(rs) && Array.all(Set.contains(s.addresses), rs)) =>
+            define(s with { joins = Set.insert(s.joins, r) }, r, rs),
+        (_) => define(s, r, []),
+    },
+}
+
+instruction :: Set.Set(usize) -> Ranges -> Ir.Instruction -> Ranges {
+    (large, s, Ir.Instruction(_, d, op, vs, _)) => {
+        i := s.index + 1;
+        live := read(s.addresses, i);
+        next := match (op) {
+            (Ir.Construct(_, Some(w))) => live(s.last, reg(w)),
+            (_) => s.last,
+        };
+        state := s with { index = i, last = fold(fn(xs, v) { live(xs, reg(v)) }, next, vs) };
+        match (op, vs) {
+            (Ir.Project(_, _), [v]) if (large.contains(d) && s.addresses.contains(reg(v))) =>
+                define(state with { views = Set.insert(s.views, d) }, d, [reg(v)]),
+            (_, _) => define(state, d, []),
+        }
+    },
+}
+
+visit :: Ir.Body -> Set.Set(usize) -> Ranges -> usize -> Ranges {
+    (b, large, s, id) => match (block(b, id)) {
+        (Ir.Block(ps, drops, ops, end)) => {
+            start := fold(parameter, s with { index = s.index + 1 }, ps);
+            live := fold(read(start.addresses, start.index), start.last, drops);
+            body := fold(instruction(large), start with { last = live }, ops);
+            exit(b, large, body with { index = body.index + 1 }, end)
+        },
+    },
+}
+
+// Propagate the last read of each derived address to all its possible
+// owners. Reverse definition order includes nested projections and
+// chains of joins, even when the source blocks have different numbers.
+Intervals :: union { Intervals(Dict.Map(usize, usize), List((usize, usize, usize))) }
+
+extend :: usize -> Dict.Map(usize, usize) -> usize -> Dict.Map(usize, usize) {
+    (n, xs, r) if ((get(xs, r) orelse 0) < n) => insert(xs, r, n),
+    (_, xs, _) => xs,
+}
+
+interval :: Set.Set(usize) -> Set.Set(usize) -> Intervals -> (usize, usize, Array(usize)) -> Intervals {
+    (args, outputs, Intervals(last, rs), (r, start, parents)) => {
+        finish := get(last, r) orelse start;
+        match (isEmpty(parents)) {
+            (false) => Intervals(fold(extend(finish), last, parents), rs),
+            (_) if (args.contains(r) || outputs.contains(r)) => Intervals(last, rs),
+            (_) => Intervals(last, Cons((r, start, finish), rs)),
+        }
+    },
+}
+
+Pool :: union { Pool(Dict.Map(Text, Array((usize, usize))), Dict.Map(usize, usize)) }
+
+// A direct value worker does not write its result before its last
+// operation. A taken input whose own slot and every view end at this
+// call can therefore supply the destination. An input of this function
+// is never in the pool, even when its element ownership was transferred.
+taken :: Ir.Body -> Set.Set(usize) -> Ranges -> Dict.Map(usize, Array(usize)) -> Ir.Instruction ->
+    Dict.Map(usize, Array(usize)) {
+    (b, calls, s, xs, Ir.Instruction(_, d, _, vs, _)) if (
+        calls.contains(d) && s.addresses.contains(d)
+    ) => {
+        args := Array.filterMap(match {
+            (Ir.Take(r)) if (s.addresses.contains(r) && !s.views.contains(r) && !s.joins.contains(r) &&
+                Ir.ty(b, d) == Ir.ty(b, r)) => Some(r),
+            (_) => None,
+        }, vs);
+        match (isEmpty(args)) {
+            (true) => xs,
+            (false) => insert(xs, d, args),
+        }
+    },
+    (_, _, _, xs, _) => xs,
+}
+
+reserve :: Array(Text) -> Dict.Map(usize, Array(usize)) -> Pool -> (usize, usize, usize) -> Pool {
+    (abi, taken, Pool(open, chosen), (r, start, finish)) => {
+        key := abi.at(r) orelse "";
+        slots := get(open, key) orelse [];
+        targets := map(x => get(chosen, x) orelse x, get(taken, r) orelse []);
+        same := Array.find(match {
+            ((id, end)) => end == start && contains(id, targets),
+        }, slots);
+        available := match (same) {
+            (None) => Array.find(match { ((_, end)) => end < start }, slots),
+            (choice) => choice,
+        };
+        match (available) {
+            (None) => Pool(insert(open, key, slots.append((r, finish))), chosen),
+            (Some((slot, _))) => {
+                next := map(match {
+                    ((n, _)) if (n == slot) => (n, finish),
+                    (other) => other,
+                }, slots);
+                Pool(insert(open, key, next), insert(chosen, r, slot))
+            },
+        }
+    },
+}
+
+assign :: Ir.Body -> Ranges -> Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) ->
+    Dict.Map(usize, usize) {
+    (b, s, abi, args, outputs, calls) => {
+        first := Intervals(s.last, Nil);
+        candidates := fold(taken(b, calls, s), Dict.empty(), TailCalls.code(b));
+        match (List.foldLeft(interval(args, outputs), first, s.definitions)) {
+            (Intervals(_, spans)) => match (List.foldLeft(reserve(abi, candidates), Pool(Dict.empty(), Dict.empty()), spans)) {
+                (Pool(_, reused)) => reused,
+            },
+        }
+    },
+}
+
+// Only a consumer of the full SSA value needs an aggregate load.
+// Projection, ownership helpers and a direct call can all read the slot.
+// An edge to a conventional phi still needs the original SSA value.
+demand :: Set.Set(usize) -> Set.Set(usize) -> Ir.Operand -> Set.Set(usize) {
+    (places, xs, v) if (places.contains(reg(v))) => Set.insert(xs, reg(v)),
+    (_, xs, _) => xs,
+}
+
+incoming :: Ir.Body -> Ranges -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
+    (b, s, xs, Ir.Edge(to, args, _)) => fold(match {
+        (out, (r, _)) if (s.joins.contains(r)) => out,
+        (out, (_, v)) => demand(s.addresses, out, v),
+    }, xs, Array.zip(params(block(b, to)), args)),
+}
+
+whole :: Ir.Body -> Ranges -> Set.Set(usize) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
+    (b, s, calls, xs, Ir.Block(_, _, ops, end)) => {
+        mark := demand(s.addresses);
+        live := fold(match {
+            (seen, Ir.Instruction(_, _, Ir.Project(_, _), _, _)) => seen,
+            (seen, Ir.Instruction(_, d, _, _, _)) if (calls.contains(d)) => seen,
+            (seen, Ir.Instruction(_, _, _, vs, _)) => fold(mark, seen, vs),
+        }, xs, ops);
+        match (end) {
+            (Ir.Return(v)) => mark(live, v),
+            (Ir.Jump(e)) => incoming(b, s, live, e),
+            (Ir.Branch(test, v, left, right)) => {
+                both := incoming(b, s, incoming(b, s, live, left), right);
+                match (test) {
+                    (Ir.Tag(_)) => both,
+                    (_) => mark(both, v),
+                }
+            },
+            (_) => live,
+        }
+    },
+}
+
+pub plan :: Ir.Body -> Array(usize) -> Array(Text) -> bool -> Set.Set(usize) -> Set.Set(usize) ->
+    Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> (Set.Set(usize), Plan) {
+    (_, _, _, _, _, _, _, _, places) if (Set.isEmpty(places)) => (places, empty()),
+    (b, order, abi, debug, large, inputs, outputs, calls, places) => {
+        initial := Ranges(0, places, Set.empty(), Set.empty(), Dict.empty(), Nil, Dict.empty());
+        s := fold(visit(b, large), initial, order);
+        reuse := match (debug || Set.size(places) <= Set.size(inputs) + Set.size(outputs) + 1) {
+            (true) => Dict.empty(),
+            (false) => assign(b, s, abi, inputs, outputs, calls),
+        };
+        loaded := fold(whole(b, s, calls), Set.empty(), Ir.blocks(b));
+        (s.addresses, Plan(s.views, s.joins, reuse, loaded))
+    },
+}

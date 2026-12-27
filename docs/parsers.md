@@ -5,8 +5,8 @@
 我们接下来会先运行解释器，再运行 LLVM 后端生成的程序。
 
 ```powershell
-& .\target\debug\eidosc.exe interpret examples/parsers.eidos
-& .\target\debug\eidosc.exe run examples/parsers.eidos
+& eidosc interpret examples/parsers.eidos
+& eidosc run examples/parsers.eidos
 ```
 
 两次运行都会输出相同的结果。
@@ -35,14 +35,14 @@
 
 ## 重复解析何时会停止
 
-如果自定义解析器报告了成功，但是返回的下标没有增加，那么 `many` 会立即返回 `None`。这一检查会阻止解析器在同一位置无限重复。越过数组末尾的成功结果也会被拒绝。[原生测试](../tests/specialization.rs)已经验证了这些边界、空数组和十万个连续元素，并且核对了分配与释放次数。[语义测试](../tests/semantics.rs)还比较了编译期和运行时的解析结果。
+如果自定义解析器报告了成功，但是返回的下标没有增加，那么 `many` 会立即返回 `None`。这一检查会阻止解析器在同一位置无限重复。越过数组末尾的成功结果也会被拒绝。
 
 ## 解析器怎样报告错误位置
 
 [带有错误位置的示例](../examples/parser_errors.eidos)会先解析两组有效输入，再解析以 `"a", "d"` 结尾的输入。我们可以用下面的命令查看结果。
 
 ```powershell
-.\target\release\eidosc.exe run examples/parser_errors.eidos
+eidosc run examples/parser_errors.eidos
 ```
 
 ```console
@@ -62,4 +62,4 @@
 | `tryMany` | 如果本次匹配在起点失败，组合子会返回已经收集的元素。如果错误位置已经前移，组合子就会保留该错误。如果一次匹配成功后位置没有前移，组合子会报告 `NoProgress`。 |
 | `label` | 标签只会替换当前起点的普通匹配错误。组合子会保留更深位置的错误。 |
 
-`InvalidPosition`、`InvalidCursor` 和 `NoProgress` 都表示调用方或解析器违反了位置规则。选择、重复和标签组合子都会直接返回这些错误。[语义测试](../tests/semantics.rs)已经覆盖了回溯、相同位置的错误选择、无效下标和编译期求值。
+`InvalidPosition`、`InvalidCursor` 和 `NoProgress` 都表示调用方或解析器违反了位置规则。选择、重复和标签组合子都会直接返回这些错误。

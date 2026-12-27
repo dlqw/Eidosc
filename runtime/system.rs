@@ -55,6 +55,8 @@ pub enum Action {
     Publish,
     Metadata,
     SymlinkMetadata,
+    RunTool,
+    RunCapture,
 }
 use Action::*;
 
@@ -78,12 +80,14 @@ impl Action {
             Publish,
             Metadata,
             SymlinkMetadata,
+            RunTool,
+            RunCapture,
         ]
         .get(code as usize)
         .copied()
     }
     pub fn has_status(self) -> bool {
-        matches!(self, Run | RunOutput)
+        matches!(self, Run | RunOutput | RunTool | RunCapture)
     }
     pub fn has_text(self) -> bool {
         matches!(
@@ -101,6 +105,8 @@ impl Action {
             "File.remove" => RemoveFile,
             "Process.invoke" => Run,
             "Process.invokeOutput" => RunOutput,
+            "Process.invokeTool" => RunTool,
+            "Process.invokeCapture" => RunCapture,
             "File.canonicalPath" => CanonicalPath,
             "File.identity" => Identity,
             "File.rawMetadata" => Metadata,
@@ -116,7 +122,7 @@ impl Action {
 
 pub fn request(action: Action, input: &str, emit: impl FnMut(&str)) -> Result<i64, Failure> {
     if action.has_status() {
-        let (output, input) = if action == RunOutput {
+        let (output, input) = if matches!(action, RunOutput | RunCapture) {
             let (path, command) = input.split_once('\0').ok_or(InvalidArgument)?;
             if path.is_empty() {
                 return Err(InvalidArgument);
@@ -128,7 +134,7 @@ pub fn request(action: Action, input: &str, emit: impl FnMut(&str)) -> Result<i6
         if input.is_empty() || input.starts_with('\0') {
             return Err(InvalidArgument);
         }
-        return platform::run(input, output);
+        return platform::run(input, output, matches!(action, RunTool | RunCapture));
     }
     if action == Environment {
         if input.is_empty() || input.contains(['\0', '=']) {
@@ -313,7 +319,6 @@ mod platform {
             inherit: i32,
             options: u32,
         ) -> i32;
-        fn SetHandleInformation(handle: usize, mask: u32, flags: u32) -> i32;
         fn InitializeProcThreadAttributeList(
             list: *mut c_void,
             count: u32,
@@ -339,12 +344,14 @@ mod platform {
     }
 
     fn redirect(
-        path: &str,
+        output: Option<&str>,
+        isolated: bool,
         command: *mut u16,
         start: &mut StartupEx,
         info: &mut ProcessInfo,
     ) -> Result<(), Failure> {
         use core::ptr::{null, null_mut};
+        let path = output.unwrap_or_default();
         let mut name = Buffer::<u16>::new(path.len() + 1)?;
         for (dst, c) in name.slice().iter_mut().zip(path.encode_utf16()) {
             *dst = c;
@@ -359,36 +366,67 @@ mod platform {
             if InitializeProcThreadAttributeList(start.list, 1, 0, &mut bytes) == 0 {
                 return Err(failure(GetLastError()));
             }
-            let file = CreateFileW(name.0, 1 << 30, 7, null(), 1, 128, 0);
-            if file == usize::MAX {
-                let err = failure(GetLastError());
-                DeleteProcThreadAttributeList(start.list);
-                return Err(err);
-            }
-            let mut handles = [file, 0, 0];
-            let mut n = 1;
+            let empty = if isolated {
+                let nul = [78u16, 85, 76, 0];
+                let h = CreateFileW(nul.as_ptr(), 0xc0000000, 7, null(), 3, 128, 0);
+                if h == usize::MAX {
+                    let e = failure(GetLastError());
+                    DeleteProcThreadAttributeList(start.list);
+                    return Err(e);
+                }
+                h
+            } else {
+                0
+            };
+            let stderr = match GetStdHandle(-12i32 as u32) {
+                0 | usize::MAX if isolated => empty,
+                h => h,
+            };
+            let target = if output.is_some() {
+                let file = CreateFileW(name.0, 1 << 30, 7, null(), 1, 128, 0);
+                if file == usize::MAX {
+                    let err = failure(GetLastError());
+                    if isolated {
+                        CloseHandle(empty as *mut c_void);
+                    }
+                    DeleteProcThreadAttributeList(start.list);
+                    return Err(err);
+                }
+                file
+            } else {
+                stderr
+            };
+            let stdin = if isolated {
+                empty
+            } else {
+                GetStdHandle(-10i32 as u32)
+            };
+            let mut handles = [0; 3];
+            let mut n = 0;
             start.base.size = size_of::<StartupEx>() as u32;
             start.base.flags = 0x100;
-            start.base.stdout = file as *mut c_void;
-            for (id, slot) in [
-                (-10i32, &mut start.base.stdin),
-                (-12, &mut start.base.stderr),
+            for (handle, slot) in [
+                (target, &mut start.base.stdout),
+                (stdin, &mut start.base.stdin),
+                (stderr, &mut start.base.stderr),
             ] {
-                if DuplicateHandle(
-                    usize::MAX,
-                    GetStdHandle(id as u32),
-                    usize::MAX,
-                    &mut handles[n],
-                    0,
-                    1,
-                    2,
-                ) != 0
+                if handle != 0
+                    && handle != usize::MAX
+                    && DuplicateHandle(usize::MAX, handle, usize::MAX, &mut handles[n], 0, 1, 2)
+                        != 0
                 {
                     *slot = handles[n] as *mut c_void;
                     n += 1;
                 }
             }
-            let ok = SetHandleInformation(file, 1, 1) != 0
+            if output.is_some() {
+                CloseHandle(target as *mut c_void);
+            }
+            if isolated {
+                CloseHandle(empty as *mut c_void);
+            }
+            let ok = !start.base.stdout.is_null()
+                && (!isolated || !start.base.stdin.is_null())
                 && UpdateProcThreadAttribute(
                     start.list,
                     0,
@@ -458,7 +496,7 @@ mod platform {
         Ok(data)
     }
 
-    pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
+    pub(super) fn run(input: &str, output: Option<&str>, isolated: bool) -> Result<i64, Failure> {
         use core::ptr::null;
         let command = command_line(input)?;
         // SAFETY: both Win32 records consist solely of integers and raw pointers.
@@ -467,8 +505,8 @@ mod platform {
         let mut info: ProcessInfo = unsafe { core::mem::zeroed() };
         // SAFETY: the command is writable and terminated. No shell, custom
         // security attributes, environment or working directory are supplied.
-        if let Some(path) = output {
-            redirect(path, command.0, &mut start, &mut info)?;
+        if output.is_some() || isolated {
+            redirect(output, isolated, command.0, &mut start, &mut info)?;
         } else {
             let started = unsafe {
                 CreateProcessW(
@@ -869,7 +907,7 @@ mod platform {
         }
     }
     #[cfg(target_os = "linux")]
-    pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
+    pub(super) fn run(input: &str, output: Option<&str>, isolated: bool) -> Result<i64, Failure> {
         unsafe extern "C" {
             static mut environ: *mut *mut c_char;
             fn posix_spawn_file_actions_init(actions: *mut c_void) -> i32;
@@ -880,6 +918,8 @@ mod platform {
                 flags: i32,
                 mode: u32,
             ) -> i32;
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+            fn posix_spawn_file_actions_adddup2(actions: *mut c_void, fd: i32, target: i32) -> i32;
             fn posix_spawn_file_actions_destroy(actions: *mut c_void) -> i32;
             fn posix_spawnp(
                 pid: *mut i32,
@@ -907,13 +947,26 @@ mod platform {
         let mut name = Buffer::<u8>::new(output.map_or(1, |p| p.len() + 1))?;
         if let Some(path) = output {
             name.slice()[..path.len()].copy_from_slice(path.as_bytes());
+        }
+        if output.is_some() || isolated {
             actions = scratch.as_mut_ptr().cast();
             unsafe {
                 let err = posix_spawn_file_actions_init(actions);
                 if err != 0 {
                     return Err(failure(err));
                 }
-                let err = posix_spawn_file_actions_addopen(actions, 1, name.0.cast(), 0xc1, 0o666);
+                let mut err = if output.is_some() {
+                    posix_spawn_file_actions_addopen(actions, 1, name.0.cast(), 0xc1, 0o666)
+                } else if fcntl(2, 1) < 0 && errno() == 9 {
+                    // F_GETFD reports a closed stderr. Keep the parent's
+                    // stdout private to the compiler service.
+                    posix_spawn_file_actions_addopen(actions, 1, c"/dev/null".as_ptr(), 1, 0)
+                } else {
+                    posix_spawn_file_actions_adddup2(actions, 2, 1)
+                };
+                if isolated && err == 0 {
+                    err = posix_spawn_file_actions_addopen(actions, 0, c"/dev/null".as_ptr(), 0, 0);
+                }
                 if err != 0 {
                     posix_spawn_file_actions_destroy(actions);
                     return Err(failure(err));
@@ -963,7 +1016,7 @@ mod platform {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    pub(super) fn run(_: &str, _: Option<&str>) -> Result<i64, Failure> {
+    pub(super) fn run(_: &str, _: Option<&str>, _: bool) -> Result<i64, Failure> {
         Err(Unavailable)
     }
 
@@ -1160,7 +1213,7 @@ mod platform {
 #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 mod platform {
     use super::*;
-    pub(super) fn run(_: &str, _: Option<&str>) -> Result<i64, Failure> {
+    pub(super) fn run(_: &str, _: Option<&str>, _: bool) -> Result<i64, Failure> {
         Err(Unavailable)
     }
     pub(super) fn call(_: Action, _: &str, _: impl FnMut(&str)) -> Result<(), Failure> {

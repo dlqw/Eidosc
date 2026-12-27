@@ -1,6 +1,0 @@
-<Project>
-  <Import Project="$(MSBuildThisFileDirectory)Eidos.Version.props" />
-  <PropertyGroup>
-    <EidosStdVersion>$(EidosVersion)</EidosStdVersion>
-  </PropertyGroup>
-</Project>

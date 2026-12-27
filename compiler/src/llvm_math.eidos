@@ -248,7 +248,7 @@ checked :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Text -> Resu
         }(t);
         name := concat(["checked.", kind, ".", runtimeBits(LlvmNumber.element(t)), ".", width]);
         match {
-            (true) => Ok((code, name)),
+            (true) => Ok((Llvm.observed(code, name), name)),
             (false) => {
                 (unit, xs) := match {
                     (Llvm.Code(u, out)) => (u, out),
@@ -268,11 +268,45 @@ checked :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Text -> Resu
     },
 }
 
-pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usize -> Result(
+// The checked divide helper may be in a different object during an
+// incremental build. A proven scalar divisor needs no out-of-line call.
+// Test the bit pattern at the operand width, including narrow signed ints.
+division :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Binary("/" | "%"), _, _)) => true,
+    (_) => false,
+}
+
+divisor :: Llvm.Frame -> Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (f, xs, Ir.Instruction(_, d, Ir.Literal(s), [], _)) => {
+        t := Llvm.physical(f, d);
+        match (Constraints.integer(t) && Integers.width(t) > 0 && Integers.width(t) <= 64) {
+            (true) => match (Value.literal(s, t)) {
+                (Ok(Value.Small(n))) => {
+                    k := Integers.wrap(t, n);
+                    match (k == 0 || (Integers.signed(t) && k == -1)) {
+                        (true) => xs,
+                        (false) => Set.insert(xs, d),
+                    }
+                },
+                (_) => xs,
+            },
+            (false) => xs,
+        }
+    },
+    (_, xs, _) => xs,
+}
+
+pub divisors :: Llvm.Frame -> Set.Set(usize) {
+    (f) if (Ir.anyInstruction(division, Llvm.body(f))) =>
+        fold(divisor(f), Set.empty(), TailCalls.code(Llvm.body(f))),
+    (_) => Set.empty(),
+}
+
+pub binary :: Llvm.Frame -> Set.Set(usize) -> Llvm.Code -> usize -> usize -> Text -> usize -> usize -> Result(
     Ir.Error,
     Llvm.Code
 ) {
-    (f, code, at, d, op, x, y) => {
+    (f, proven, code, at, d, op, x, y) => {
         ctx := Llvm.context(f);
         t := Llvm.physical(f, x);
         repr := Llvm.repr(f, x);
@@ -280,6 +314,12 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
         b := param(f, y);
         float := Constraints.floating(LlvmNumber.element(t));
         match {
+            ("Text") if (op == "==" || op == "!=") => {
+                start := snippet(code, "text_compare.ll");
+                cmp := temp(d, "same");
+                checked := line(start, [cmp, " = call i1 @text.equal(", a, ", ", b, ")"]);
+                Ok(assign(checked, d, ["xor i1 ", cmp, ", ", show(op == "!=")]))
+            },
             ("Text") => {
                 pred := Option.toResult(failure(at, op), LlvmNumber.predicate(op, Ty.Name("i32")))?;
                 cmp := temp(d, "compare");
@@ -295,6 +335,11 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
                 cmp := temp(d, "equal");
                 call := line(next, [cmp, " = call i1 @", key, "(", a, ", ", b, ")"]);
                 Ok(assign(call, d, ["xor i1 ", cmp, ", ", show(op == "!=")]))
+            },
+            (_) if ((op == "/" || op == "%") && proven.contains(y)) => {
+                sign := match (Integers.signed(t)) { (true) => "s", (false) => "u" };
+                kind := match (op) { ("/") => "div", (_) => "rem" };
+                Ok(assign(code, d, [sign, kind, " ", a, ", ", reg(y)]))
             },
             (_) if (
                 op == "%" || (

@@ -2,7 +2,7 @@ use Tree.start;
 
 // The builder has exactly one insertion point. Reserve labels before
 // lowering branches, then start each block once with its incoming values.
-pub Context :: union { Context(Catalog.World, Typed.Definition, Text, Ty.Type) }
+pub Context :: union { Context(Catalog.World, Typed.Definition, Text, Ty.Type, Option(usize)) }
 
 pub State :: union {
     State(
@@ -31,19 +31,19 @@ pub empty :: () -> State {
 }
 
 pub world :: Context -> Catalog.World {
-    (Context(w, _, _, _)) => w,
+    (Context(w, _, _, _, _)) => w,
 }
 
 pub name :: Context -> Text {
-    (Context(_, _, name, _)) => name,
+    (Context(_, _, name, _, _)) => name,
 }
 
 pub definition :: Context -> Typed.Definition {
-    (Context(_, d, _, _)) => d,
+    (Context(_, d, _, _, _)) => d,
 }
 
 pub output :: Context -> Ty.Type {
-    (Context(_, _, _, out)) => out,
+    (Context(_, _, _, out, _)) => out,
 }
 
 pub ty :: Context -> Tree.Node -> Ty.Type {
@@ -168,6 +168,13 @@ pub op :: State -> usize -> Ty.Type -> Ir.Op -> Array(usize) -> (State, usize) {
 
 pub jump :: State -> usize -> Array(usize) -> State {
     (s, id, values) => end(s, Ir.Jump(Ir.edge(id, values))),
+}
+
+// A saturated local expression returns to a block in its caller.
+// Propagation inside the expression must take the same exit as its arms.
+pub finish :: Context -> State -> usize -> State {
+    (Context(_, _, _, _, Some(join)), s, r) => jump(s, join, [r]),
+    (_, s, r) => end(s, Ir.Return(Ir.Take(r))),
 }
 
 pub test :: State -> Ir.Test -> usize -> usize -> State {

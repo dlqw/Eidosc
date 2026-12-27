@@ -66,4 +66,4 @@ Player :: union {
 
 [Unicode 模块](../stdlib/unicode.eidos)会用 `u32` 表示标量值，用 `u16` 表示 UTF-16 码元。`Unicode.decodeAt` 会返回当前标量和下一个字节位置。输入位置落在 UTF-8 序列内部时，函数会返回 `InvalidBoundary`。输入位置恰好落在末尾时，函数会返回 `EndOfInput`。`Unicode.foldScalars` 会按文本顺序访问标量，并且会传递回调的效果。
 
-`Unicode.fromScalars` 会报告非法标量的数组下标和值。`Unicode.fromUtf16` 会把有效的代理对合并成一个标量，并且会报告未配对的代理码元下标。JSON 字符串中的转义序列也会被检查。程序可以在[对照测试](../tests/json.rs)中查看各个编码边界和失败用例。
+`Unicode.fromScalars` 会报告非法标量的数组下标和值。`Unicode.fromUtf16` 会把有效的代理对合并成一个标量，并且会报告未配对的代理码元下标。JSON 字符串中的转义序列也会被检查。

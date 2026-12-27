@@ -200,13 +200,48 @@ describe :: Dict.Map(Text, Typed.Definition) -> bool -> Text -> Ir.Body -> Text 
     (_, false, key, body) => function((key, body)),
 }
 
-pub ir :: Resolve.Program -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
-    (program, reuse, explain) => {
-        checked := Groups.analyze(program)?;
+// Lower against the same library bodies as a build. Project functions
+// and their generated workers remain the only roots of a source dump.
+local :: Dict.Map(Text, Typed.Definition) -> Text -> bool {
+    (defs, key) => match (TailCalls.owner(defs, key)) {
+        (Some(d)) => Library.executable(Typed.decl(d), false),
+        (None) => false,
+    },
+}
+
+worker :: Ir.Instruction -> Option(Text) {
+    (Ir.Instruction(_, _, Ir.Invoke(name, _) | Ir.Closure(name), _, _)) if (
+        Text.contains("$lambda", name)
+    ) => Some(name),
+    (_) => None,
+}
+
+visible :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Array((Text, Ir.Body)) {
+    (defs, m) => {
+        bs := Ir.bodies(m);
+        roots := filter(local(defs), Dict.keys(bs));
+        links := Dict.mapValues(fn(_, b) { Array.filterMap(worker, TailCalls.code(b)) }, bs);
+        live := Components.dependencies(links, roots);
+        filter(match { ((key, _)) => Dict.contains(live, key) }, Dict.entries(bs))
+    },
+}
+
+pub ir :: Resolve.Program -> bool -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
+    (program, reuse, explain, optimized) => {
+        checked := Groups.checkProgram(program, true)?;
         defs := match {
             (Groups.Checked(_, items)) => items,
         }(checked);
-        m := Warnings.lower(checked)?;
+        lowered := Warnings.lower(checked)?;
+        ready := match (optimized) {
+            (true) => Native.optimize(None, Native.Cold, lowered),
+            (false) => Ok(lowered),
+        };
+        m := Result.mapError(match {
+            (Ir.Invalid(at, msg)) => Driver.Failure(
+                1, concat(["[E610] ownership at ", show(at), ": ", msg])
+            ),
+        }, Result.andThen(NativeMoves.optimize(reuse, optimized), ready))?;
         layout := Layout.prepare(Ir.world(m));
         items := Array.tryMap(
             match {
@@ -218,13 +253,13 @@ pub ir :: Resolve.Program -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
                                 concat(["[E610] ownership at ", show(at), ": ", msg])
                             ),
                         },
-                        NativeMoves.schedule(layout, b)
+                        NativeMoves.schedule(layout, name, b)
                     )?;
                     Ok(describe(defs, explain, name, next))
                 },
                 ((name, b)) => Ok(describe(defs, explain, name, b)),
             },
-            Dict.entries(Ir.bodies(m))
+            visible(defs, m)
         )?;
         Ok(concat(items))
     },

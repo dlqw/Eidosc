@@ -92,7 +92,7 @@ def compare(name, args, log):
     groups = {}
     with tempfile.TemporaryDirectory(prefix="eidos timings ") as temp:
         project, file, variants = prepare(name, Path(temp))
-        cmd = [args.compiler, "check", project, "--offline"]
+        cmd = [args.compiler, "check", project, "--offline", "--no-cache"]
         if name == "compiler":
             cmd.append("--locked")
         profile = subprocess.run([*cmd, "--timings"], check=True, env=env, timeout=300, capture_output=True)

@@ -76,6 +76,18 @@ enter :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Value.Data) -> Array(T
     ),
 }
 
+// Exact monomorphic recursion can skip rebuilding the global target
+// and matching its signature. Use the same dispatch rule as select.
+// Other modes retain the observer, depth guard and normal diagnostics.
+pub repeats :: Eval.Context -> Frame.Code -> Ir.Op -> usize -> bool {
+    (Eval.Context(program, Eval.Runtime, _), Frame.Code(name, body, env),
+        Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)), n) =>
+        n > 0 && n == Ir.arity(body) && name == key && Dict.isEmpty(env) &&
+        Ir.signature(body) == sig && !Sockets.handles(key) &&
+        Dispatch.implementation(Ir.world(program), key, sig) == name,
+    (_, _, _, _) => false,
+}
+
 pub resolve :: Eval.Context -> Eval.Site -> Value.Target -> Array(Value.Data) -> Result(
     Eval.Error,
     Destination

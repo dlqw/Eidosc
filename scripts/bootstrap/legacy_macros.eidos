@@ -1,0 +1,62 @@
+// The initial compiler only needs the two literal tables used by the
+// parser and formatter. Build ordinary matches with the older token API.
+// The following stages read the regular standard library unchanged.
+Syntax :: module {
+    pub letIn :: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr) {
+        ((p, value), body) => Syntax.apply(Syntax.cases(Cons((Cons(p, Nil), body), Nil)), value),
+    }
+}
+
+pub when :: macro Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+    (test, yes, no) => quote { match ($test) { (true) => $yes, (false) => $no, } },
+}
+
+BootstrapTable :: module {
+    key :: Syntax(Expr) -> Syntax(Expr) -> List((List(Syntax(Expr)), Syntax(Expr))) -> List(
+        (List(Syntax(Expr)), Syntax(Expr))
+    ) {
+        (k, action, rows) => Cons((Cons(k, Nil), action), rows),
+    }
+    labels :: Syntax(Tokens) -> Syntax(Expr) -> List((List(Syntax(Expr)), Syntax(Expr))) -> List(
+        (List(Syntax(Expr)), Syntax(Expr))
+    ) {
+        (tokens, code, rows) => match (Syntax.split(tokens, "|")) {
+            (None) => key(Syntax.parse(tokens), code, rows),
+            (Some((first, rest))) => key(Syntax.parse(first), code, labels(rest, code, rows)),
+        },
+    }
+    some :: Syntax(Expr) -> Syntax(Expr) {
+        (index) => quote { n: usize = $index; Some(n) },
+    }
+    entry :: Syntax(Tokens) -> i32 -> bool -> List((List(Syntax(Expr)), Syntax(Expr))) -> List(
+        (List(Syntax(Expr)), Syntax(Expr))
+    ) {
+        (tokens, i, true, rows) => key(Syntax.parse(tokens), some(Syntax.integer(i)), rows),
+        (tokens, i, false, rows) => labels(tokens, Syntax.integer(i + 1), rows),
+    }
+    entries :: Syntax(Tokens) -> i32 -> bool -> List((List(Syntax(Expr)), Syntax(Expr))) {
+        (tokens, i, index) => {
+            separator := match (index) { (true) => ",", (false) => ";", };
+            match (Syntax.split(tokens, separator)) {
+                (Some((line, rest))) => entry(line, i, index, entries(rest, i + 1, index)),
+                (None) => {
+                    fallback := match (index) { (true) => quote { None }, (false) => Syntax.integer(0), };
+                    entry(tokens, i, index, key(Syntax.fresh(), fallback, Nil))
+                },
+            }
+        },
+    }
+    pub table :: Syntax(Tokens) -> bool -> Syntax(Expr) {
+        (tokens, index) => match (Syntax.split(tokens, ";")) {
+            (Some((x, rows))) => Syntax.apply(Syntax.cases(entries(rows, 0, index)), Syntax.parse(x)),
+            (None) => Syntax.error(tokens, "expected a key and a table"),
+        },
+    }
+}
+
+pub precedence :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (tokens) => BootstrapTable.table(tokens, false),
+}
+pub staticIndex :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (tokens) => BootstrapTable.table(tokens, true),
+}

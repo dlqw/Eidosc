@@ -1,0 +1,111 @@
+// A saturation record belongs to one verified body and the versions of
+// all functions consulted during expansion, including failed attempts.
+// Store only actual rewrites. The unchanged case refers to the verified
+// input. Each rewrite needs an independent IR check or the exact
+// receipt of that check with the same catalog and versioned reads.
+use IrCodec.{string, array, readString, readArray};
+
+pub Update :: union { Skip, Update(Array((Text, Text)), usize) }
+
+pub stats :: Update -> Text {
+    (Skip) => "",
+    (Update(rows, hits)) => Text.concat([
+        " saturationCandidates=", show(size(rows)), " reusedSaturations=", show(hits)
+    ]),
+}
+
+pub publish :: BuildStore.Store -> Text -> Text -> Update ->{IO} Text {
+    (BuildStore.Slot(root, path, _, inputs, _), output, key, Update(rows, _)) => {
+        Result.unwrapOr("", CheckStore.saveSigned(
+            root, inputs.append(output), Text.concat([path, ".sat"]), key, IrCodec.pack(rows)
+        ))
+    },
+    (_, _, _, _) => "",
+}
+
+load :: Option(Text) -> Text -> Text ->{IO} Option((Dict.Map(Text, Text), bool)) {
+    (None, _, _) => None,
+    (Some(path), key, expected) => {
+        (receipt, raw) := CheckStore.signed(Text.concat([path, ".sat"]), key, 134217728)?;
+        items := IrCodec.unpack(raw)?;
+        table := fold(match { (xs, (k, value)) => Dict.insert(xs, k, value) }, Dict.empty(), items);
+        Some((table, receipt == expected))
+    },
+}
+
+stamp :: Dict.Map(Text, Text) -> Text -> Array(Text) -> Text {
+    (versions, name, reads) => {
+        first := string([], Dict.get(versions, name) orelse "");
+        data := fold(fn(xs, key) { string(xs, Dict.get(versions, key) orelse "") }, first, reads);
+        Digest.hex(Digest.hash(data))
+    },
+}
+
+encode :: Dict.Map(Text, Text) -> Text -> Set.Set(Text) -> Ir.Body -> bool -> Text {
+    (versions, key, dependencies, body, changed) => {
+        reads := Set.toArray(dependencies);
+        signature := stamp(versions, key, reads);
+        header := array(string, string([], signature), reads);
+        value := match (changed) {
+            (true) => IrCodec.encode([(key, body)]),
+            (false) => "",
+        };
+        Text.fromBytes(string(header, value)) orelse ""
+    },
+}
+
+reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> Text -> Ir.Body -> Option(Ir.Body) {
+    (m, versions, verified, edits, key, data, original) => {
+        (a, signature) := readString(IrCodec.start(data))?;
+        (b, reads) := readArray(readString, a)?;
+        (c, text) := readString(b)?;
+        match (IrCodec.done(c) && stamp(versions, key, reads) == signature, text) {
+            (true, "") => Some(original),
+            (true, _) => match (IrCodec.decode(text)?) {
+                ([(name, body)]) if (name == key && Ir.signature(original) == Ir.signature(body) &&
+                    Ir.start(original) == Ir.start(body) && Ir.arity(original) == Ir.arity(body) &&
+                    (Set.isEmpty(edits) || !BuildTypes.affected(edits, body))) => {
+                    _ := match (verified) {
+                        (false) => Result.toOption(Verify.verify(m, body)),
+                        (true) => Some(()),
+                    }?;
+                    Some(body)
+                },
+                (_) => None,
+            },
+            (_, _) => None,
+        }
+    },
+}
+
+State :: union { State(Dict.Map(Text, Ir.Body), Array((Text, Text)), usize) }
+
+one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) ->
+    State -> (Text, Ir.Body) -> Result(Driver.Failure, State) {
+    (m, defs, versions, previous, verified, edits, State(out, rows, hits), (key, b)) if (Ir.anyInstruction(Saturate.candidate, b)) => {
+        data := Dict.get(previous, key) orelse "";
+        match (reuse(m, versions, verified, edits, key, data, b)) {
+            (Some(body)) => Ok(State(Dict.insert(out, key, body), rows.append((key, data)), hits + 1)),
+            (None) => {
+                (body, trace, changed) := Saturate.transform(Saturate.Verified, m, defs, key, b, Some(Set.empty()))?;
+                record := encode(versions, key, trace orelse Set.empty(), body, changed);
+                Ok(State(Dict.insert(out, key, body), rows.append((key, record)), hits))
+            },
+        }
+    },
+    (_, _, _, _, _, _, state, _) => Ok(state),
+}
+
+pub apply :: Option(Text) -> Text -> Text -> Set.Set(Text) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) ->
+    {IO} Result(Driver.Failure, (Ir.Module, Update)) {
+    (_, _, _, _, m, defs, versions) if (Dict.isEmpty(versions)) =>
+        Ok((Saturate.optimize(Saturate.Verified, m, defs)?, Skip)),
+    (path, key, expected, edits, m, defs, versions) => {
+        (previous, verified) := load(path, key, expected) orelse (Dict.empty(), false);
+        bodies := Ir.bodies(m);
+        state := Array.tryFold(one(m, defs, versions, previous, verified, edits), State(bodies, [], 0), Dict.entries(bodies))?;
+        match (state) {
+            (State(out, rows, hits)) => Ok((Ir.Module(Ir.world(m), out), Update(rows, hits))),
+        }
+    },
+}

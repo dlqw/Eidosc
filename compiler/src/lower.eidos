@@ -1,4 +1,3 @@
-use Tree.end;
 use Array.{drop, take, tryFold, zip};
 use Dict.{empty, insert, unite};
 
@@ -98,6 +97,46 @@ variable :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> 
     },
 }
 
+// An unguarded reconstruction needs no join. All effects, including
+// propagation from an update's right-hand sides, have already run in
+// the caller. Only variable reads remain in the constructor. Keeping
+// the result in this block lets ownership see its origin at a call.
+reconstruction :: Array(Tree.Node) -> Option((Array(Tree.Node), Tree.Node)) {
+    ([Tree.Node(Tree.Branch, _, _, _, [args, body])]) if (
+        Tree.form(body) == Tree.Call && Array.all(n => Tree.form(n) == Tree.Variable, Tree.parts(body))
+    ) => {
+        patterns := Tree.parts(args);
+        source := patterns.at(0)?;
+        ctor := Tree.parts(body).at(0)?;
+        match (Tree.form(source) == Tree.Constructor && Tree.value(source) == Tree.value(ctor)) {
+            (true) => Some((patterns, body)),
+            (false) => None,
+        }
+    },
+    (_) => None,
+}
+
+immediate :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> Array(usize) -> Ty.Type -> Result(
+    Ir.Error,
+    (Emit.State, usize)
+) {
+    (ctx, env, s, first, regs, out) => match (reconstruction(Catalog.branches(first))) {
+        (Some((patterns, result))) => {
+            (ready, no) := Emit.reserve(s);
+            (next, inner) := fold(Destructure.bind(ctx, no), (ready, env), zip(patterns, regs));
+            sealed := Emit.end(Emit.enter(next, no), Ir.Fail);
+            (done, r) := expression(ctx, inner, Emit.enter(sealed, Emit.current(next)), result)?;
+            Ok(Branches.coerce(done, Tree.start(result), out, r))
+        },
+        (None) => {
+            (ready, join) := Emit.reserve(s);
+            body := Emit.Context(Emit.world(ctx), Emit.definition(ctx), Emit.name(ctx), out, Some(join));
+            done := arms(body, env, ready, first, regs)?;
+            Ok(Emit.parameter(Emit.enter(done, join), out))
+        },
+    },
+}
+
 call :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> Result(
     Ir.Error,
     (Emit.State, usize)
@@ -111,6 +150,14 @@ call :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> Resu
                 variable(ctx, env, next, Typed.methodSite(node), xs.append(Value(receiver)))
             },
             (_, Tree.Variable) => variable(ctx, env, s, first, xs),
+            // Match expressions and immediately applied lambdas already
+            // have every input here. Evaluate the arguments left to right,
+            // then lower the branches in the caller.
+            (Tree.Call, Tree.Lambda) if (Catalog.arity(first) == size(xs)) => {
+                (params, out, _) := Ty.split(Emit.ty(ctx, first), size(xs));
+                (next, regs) := arguments(ctx, env, s, Tree.start(node), xs, params)?;
+                immediate(ctx, env, next, first, regs, out)
+            },
             (_, _) => {
                 pair := expression(ctx, env, s, first)?;
                 tryFold(apply(ctx, env, Tree.start(node)), pair, xs)
@@ -189,7 +236,10 @@ closure :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> R
 ) {
     (ctx, env, s, node) => {
         at := Tree.start(node);
-        key := Text.concat([Emit.name(ctx), "$lambda", show(at), "_", show(end(node))]);
+        // The enclosing name and monotonically growing set of lifted
+        // bodies identify this closure even when macro spans coincide.
+        // Byte offsets still belong to the body and its diagnostics.
+        key := Text.concat([Emit.name(ctx), "$lambda", show(size(Emit.bodies(s)))]);
         names := Items.sortedUnique(filter(Dict.contains(env), Groups.references([], [], node)));
         regs := Array.filterMap(Dict.get(env), names);
         sig := Emit.ty(ctx, node);
@@ -334,7 +384,7 @@ returned :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> 
             (_, _) => {
                 (next, r) := expression(ctx, env, s, node)?;
                 (after, v) := Branches.coerce(next, Tree.start(node), Emit.output(ctx), r);
-                Ok(Emit.end(after, Ir.Return(Ir.Take(v))))
+                Ok(Emit.finish(ctx, after, v))
             },
         }(form(node), Tree.form(head))
     },
@@ -379,7 +429,7 @@ function :: Catalog.World -> Typed.Definition -> Text -> Tree.Node -> Ty.Type ->
     (world, d, key, node, sig, captures) => {
         n := Catalog.arity(node);
         (params, out, _) := Ty.split(sig, n);
-        ctx := Emit.Context(world, d, key, out);
+        ctx := Emit.Context(world, d, key, out, None);
         (first, env) := fold(
             match {
                 ((s, env), (name, t)) => {
@@ -393,7 +443,7 @@ function :: Catalog.World -> Typed.Definition -> Text -> Tree.Node -> Ty.Type ->
         (start, inputs) := Emit.parameters(first, params);
         done := arms(ctx, env, start, node, inputs)?;
         raw := Emit.body(done, Tree.start(node), sig, n, out);
-        body := Verify.schedule(Ir.Module(world, Emit.bodies(done)), Fusion.ranges(raw))?;
+        body := Verify.schedule(Ir.Module(world, Emit.bodies(done)), Fusion.ranges(world, raw))?;
         Ok(insert(Emit.bodies(done), key, body))
     },
 }
@@ -407,7 +457,7 @@ pub report :: Typed.Definition -> Ir.Error -> Driver.Failure {
     ),
 }
 
-compile :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definition) -> Result(
+pub compile :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definition) -> Result(
     Driver.Failure,
     Dict.Map(Text, Ir.Body)
 ) {
@@ -495,14 +545,14 @@ pub constant :: Ir.Module -> Typed.Definition -> Tree.Node -> Result(Ir.Error, I
         key := "#constant";
         at := Tree.start(site);
         t := Typed.typeOf(d, site);
-        ctx := Emit.Context(world, d, key, t);
+        ctx := Emit.Context(world, d, key, t, None);
         (first, _) := Emit.parameter(Emit.empty(), Ty.unit());
         (after, r) := expression(ctx, empty(), first, Kind.child(site, 0))?;
         done := Emit.end(after, Ir.Return(Ir.Take(r)));
         sig := Ty.Arrow(Ty.unit(), Ty.pure(), t);
         body := Verify.schedule(
             Ir.Module(world, Emit.bodies(done)),
-            Fusion.ranges(Emit.body(done, at, sig, 1, t))
+            Fusion.ranges(world, Emit.body(done, at, sig, 1, t))
         )?;
         Ok(Ir.Module(world, insert(unite(bodies, Emit.bodies(done)), key, body)))
     },
@@ -518,7 +568,7 @@ pub verify :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
     (checked, input) => finish(Saturate.Recheck, checked, input),
 }
 
-finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+pub finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
     (source, checked, input) => contracts(checked, optimized(source, checked, input)?),
 }
 
@@ -527,6 +577,12 @@ finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure
 pub optimized :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
     (source, Groups.Checked(_, defs), input) => {
         saturated := Saturate.optimize(source, input, defs)?;
+        fuse(saturated, defs)
+    },
+}
+
+pub fuse :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
+    (saturated, defs) => {
         collections := CollectionFusion.optimize(saturated, defs)?;
         folds := FoldFusion.optimize(collections, defs)?;
         TextFusion.optimize(folds, defs)

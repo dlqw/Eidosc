@@ -3,7 +3,7 @@
 [词频统计示例](../examples/hash_collections.eidos)会用哈希映射记录每个词的出现次数。我们接下来会先运行示例，再检查更新前后的两个版本。
 
 ```powershell
-.\target\release\eidosc.exe run examples/hash_collections.eidos
+eidosc run examples/hash_collections.eidos
 ```
 
 ```console
@@ -26,11 +26,46 @@ Ok((Some(2), Some(3), 2))
 
 至于需要筛选或组合元素的情况，[`@collect`](macros.md#如何扩展局部语法) 已经可以通过 `Collections.foldLeft` 处理数组、链表、队列、有序集合和哈希集合。程序无需先把输入转换成数组。
 
+## 程序怎样按键更新计数
+
+我们可以在有序映射和哈希映射上直接使用 `counts.update(word, 0, n => n + 1)`。映射会在一次查找中取出旧值。只有键不存在时，回调才会收到初始值 `0`。下面的程序会返回 `(Some(1), Some(2))`，所以我们仍然可以从旧映射中读到更新前的计数。
+
+```eidos
+main :: () {
+    before := Dict.insert(Dict.empty(), "tea", 1);
+    after := before.update("tea", 0, n => n + 1);
+    (Dict.get(before, "tea"), Dict.get(after, "tea"))
+}
+```
+
+如果回调可能放弃修改，我们可以调用 `counts.tryUpdate(word, 0, n => Some(n + 1))`。回调返回 `None` 时，方法会返回 `Ok` 包含的原映射，原先不存在的键也会继续缺失。键无效时，`tryUpdate` 方法会返回 `Err(Dict.InvalidKey)`，`update` 方法会返回原映射，两者都会跳过回调。我们也可以使用 `Dict.updateWith`、`Dict.tryUpdateWith`、`HashMap.updateWith` 和 `HashMap.tryUpdateWith` 的函数形式。
+
+至于不带初始值的三参数函数，`Dict.update`、`HashMap.update` 以及各自的 `tryUpdate` 都会把 `Option` 交给回调。在这些函数里，回调返回 `None` 会删除已有的键。如果我们只希望补入缺失的键，可以使用 `Dict.insertIfAbsent`、`Dict.tryInsertIfAbsent` 或 `HashMap.tryInsertIfAbsent`。
+
+## 遍历怎样在遇到错误时停止
+
+我们在统计库存时，如果发现了负数，就可以让步骤函数返回出错的商品名。`Dict.tryFold` 会按键的升序访问各项。下面的第二次遍历会先读到 `"milk"`，所以步骤函数不会再收到 `"tea"`。
+
+```eidos
+add :: i32 -> Text -> i32 -> Result(Text, i32) {
+    (_, key, n) if (n < 0) => Err(key),
+    (sum, _, n) => Ok(sum + n),
+}
+
+main :: () {
+    stock := Dict.insert(Dict.empty(), "tea", 3);
+    changed := Dict.insert(stock, "milk", -1);
+    (Dict.tryFold(add, 0, stock), Dict.tryFold(add, 0, changed))
+}
+```
+
+程序会返回 `(Ok(3), Err("milk"))`。空字典会直接返回包含初始值的 `Ok`。`Queue`、`Set`、`HashMap` 和 `HashSet` 也提供了 [`tryFold`](api.md#队列映射与集合)。每种容器都会沿用自身的 `foldLeft` 遍历顺序。
+
 ## 程序怎样处理非法键
 
 `tryInsert`、`tryRemove` 和 `fromArray` 会返回 `Result`。`tryGet` 会用 `Ok(None)` 表示键不存在，并且会用 `Err(Dict.InvalidKey)` 表示键与自身不相等。集合的 `tryContains` 会遵守同一规则。因为浮点数的 `NaN` 与自身不相等，所以这些接口会拒绝这种键。正零和负零会被视为同一个键。重复插入同一个键时，最后一个值会覆盖先前的值。
 
-旧的 `Dict.insert` 和 `Set.insert` 仍然会在键无效时返回原容器。[类型检查器](../src/check/mod.rs)会对使用浮点键或尚未确定具体键类型的旧插入操作报告 `W104`。迁移时，调用者可以先把 `fold` 改成 `Array.tryFold`，再让回调返回 `tryInsert` 的结果。这样，第一次插入失败就会终止整个折叠。
+`Dict.insert`、`Set.insert` 和 `Dict.update` 会在键无效时返回原容器。[类型检查器](../compiler/src/groups.eidos)会对使用浮点键或尚未确定具体键类型的这些操作报告 `W104`。迁移时，调用者可以先把 `fold` 改成 `Array.tryFold`，再让回调返回 `tryInsert` 的结果。这样，第一次插入失败就会终止整个折叠。
 
 ## 哈希函数会怎样影响结果
 
@@ -56,7 +91,7 @@ Ok((Some(2), Some(3), 2))
 
 ## 链表会怎样存储数值
 
-对于 `f32` 和位宽为 17 至 32 的整数，LLVM 后端已经让链表节点的标签和元素相邻存放。当前受支持的 64 位目标会将标签、元素和尾指针分别放在距离节点起点 24、28 和 32 字节的位置。每个节点会占用 40 字节。这个数字没有包含内存分配器自身的开销。普通元组仍然采用原来的对齐规则。因为链表节点属于编译器内部的存储结构，所以外部程序应当通过公开接口传递数据。[混合位宽测试](../tests/fixtures/mixed_list.eidos)已经检查了共享输入、跨位宽映射、反转和相等性比较。
+对于 `f32` 和位宽为 17 至 32 的整数，LLVM 后端已经让链表节点的标签和元素相邻存放。当前受支持的 64 位目标会将标签、元素和尾指针分别放在距离节点起点 24、28 和 32 字节的位置。每个节点会占用 40 字节。这个数字没有包含内存分配器自身的开销。普通元组仍然采用原来的对齐规则。因为链表节点属于编译器内部的存储结构，所以外部程序应当通过公开接口传递数据。
 
 ## 链表判空和快照更新会产生哪些开销
 

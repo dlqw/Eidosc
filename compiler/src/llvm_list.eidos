@@ -3,11 +3,11 @@ use LlvmAbi.{close, context, name, result};
 
 // Before the first shared cell we own the remaining suffix. From then
 // on keep a single owner alive and traverse the rest as a borrowed list.
-start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Text -> Result(
+start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Result(
     Ir.Error,
     Llvm.Code
 ) {
-    (f, code, reduce, source, src, head, slot) => {
+    (f, code, reduce, source, src, head) => {
         ctx := context(f);
         nil := show(Storage.tag(storage(ctx), 0, source, "Nil")?);
         input := match {
@@ -49,16 +49,12 @@ start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Tex
                     "read:\n  %owner = phi ptr [ %held, %ownership ], [ %saved, %inspect ]\n  %unique = icmp eq ptr %owner, null\n",
                     "  %item = getelementptr ",
                     src,
-                    ", ptr %addr, i32 0, i32 ",
-                    slot,
-                    ", i32 0\n  %value = load ",
+                    ", ptr %addr, i32 0, i32 1, i32 0\n  %value = load ",
                     head,
                     ", ptr %item, align 1\n",
                     "  %next = getelementptr ",
                     src,
-                    ", ptr %addr, i32 0, i32 ",
-                    slot,
-                    ", i32 1\n  %tail = load ptr, ptr %next, align 1\n"
+                    ", ptr %addr, i32 0, i32 1, i32 1\n  %tail = load ptr, ptr %next, align 1\n"
                 ]
             )
         )
@@ -78,10 +74,9 @@ publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, 
     (f, code, source, z) => {
         ctx := context(f);
         out := result(f);
-        payload := Storage.payload(storage(ctx), 0, out)?;
-        repr := ty(ctx, 0, payload)?;
         tag := Storage.tag(storage(ctx), 0, out, "Cons")?;
-        slot := show(tag + 1);
+        payload := Storage.heapPayload(storage(ctx), 0, out, tag)?;
+        repr := ty(ctx, 0, payload)?;
         (init, destroy) := Llvm.require(
             Llvm.define(code, LlvmData.witness(out, tag), ""),
             Llvm.Destroy(payload)
@@ -116,16 +111,12 @@ publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, 
                     repr,
                     " %tagged, ",
                     z,
-                    " %mapped, ",
-                    slot,
-                    ", 0\n  store ",
+                    " %mapped, 1, 0\n  store ",
                     repr,
                     " %filled, ptr %target, align 1\n",
                     "  store ptr %dest, ptr %slot, align 1\n  %link = getelementptr ",
                     repr,
-                    ", ptr %target, i32 0, i32 ",
-                    slot,
-                    ", i32 1\n"
+                    ", ptr %target, i32 0, i32 1, i32 1\n"
                 ]
             )
         )
@@ -145,9 +136,9 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
         );
         t := Option.toResult(failure(0, "missing item type"), Ty.arguments(source).at(0))?;
         a := ty(ctx, 0, t)?;
-        src := ty(ctx, 0, Storage.payload(storage(ctx), 0, source)?)?;
-        slot := show(Storage.tag(storage(ctx), 0, source, "Cons")? + 1);
-        begin := start(f, code, reduce, source, src, a, slot)?;
+        tag := Storage.tag(storage(ctx), 0, source, "Cons")?;
+        src := ty(ctx, 0, Storage.heapPayload(storage(ctx), 0, source, tag)?)?;
+        begin := start(f, code, reduce, source, src, a)?;
         view := LlvmLoop.reads(target);
         prior := match {
             (true) => Ok(begin),

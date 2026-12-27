@@ -7,4 +7,8 @@ This offline documentation set matches the Eidosc version that installed it.
 - [Project toolchain selection](eidosup/project-selection.md)
 - [Distribution sources](eidosup/distribution-sources.md)
 - [Compiler commands](en/compiler.md)
+- [Standard library reference](en/api.md)
+- [Save and validate records](en/records.md)
+- [Macros](en/macros.md)
+- [Projects and tests](en/projects.md)
 - [Language guide](en/language.md)

@@ -1,0 +1,26 @@
+// Timing is opt-in and never changes build results or cache identities.
+// Use separate phase names for source work and backend work. A cached
+// build reports only the phases it actually performed.
+pub start :: bool ->{IO} Option(u64) {
+    (true) => Clock.monotonicNanos(),
+    (false) => None,
+}
+
+pub phase :: Option(u64) -> Text ->{IO} Option(u64) {
+    (None, _) => None,
+    (start, name) => report(start, Text.concat(["build ", name])),
+}
+
+pub report :: Option(u64) -> Text ->{IO} Option(u64) {
+    (None, _) => None,
+    (Some(begin), name) => {
+        end := Clock.monotonicNanos()?;
+        match (end >= begin) {
+            (true) => {
+                _ := Console.errorText(Text.concat([name, " ", show(end - begin), " ns\n"]));
+                Clock.monotonicNanos()
+            },
+            (false) => None,
+        }
+    },
+}

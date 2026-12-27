@@ -6,8 +6,19 @@ use Catalog.{decl, has, node};
 pub Instance :: union { Instance(Text, Ty.Type, Array(Ty.Type)) }
 
 pub Definition :: union { Definition(Text, Instance, Ir.Body) }
+pub Order :: alias Array((Text, Instance));
 
-pub Plan :: union { Plan(Ir.Module, Dict.Map(Text, Text), Array(Definition), Adapters.Table) }
+pub order :: Plan -> Order {
+    (Plan(_, _, defs, _, _)) => map(match {
+        (Definition(name, inst, _)) => (name, inst),
+    }, defs),
+}
+
+pub privateSymbol :: Text -> Text {
+    (identity) => Text.concat(["native.", RegistryFiles.digest(identity)]),
+}
+
+pub Plan :: union { Plan(Ir.Module, Dict.Map(Text, Text), Array(Definition), Adapters.Table, bool) }
 
 Pending :: union { Pending(Dict.Map(Text, Text), List((Text, Instance))) }
 
@@ -16,32 +27,53 @@ pub id :: Instance -> Text {
 }
 
 pub symbol :: Plan -> usize -> Instance -> Result(Ir.Error, Text) {
-    (Plan(_, symbols, _, _), at, instance) => Option.toResult(
+    (Plan(_, symbols, _, _, _), at, instance) => Option.toResult(
         Ir.Invalid(at, "unplanned function instance"),
         Dict.get(symbols, id(instance))
     ),
 }
 
+// A newly discovered specialization must not rename every later callee.
+// Exposed symbols keep their public spelling. Only modular builds pay
+// for globally reproducible internal names.
+pub named :: Plan -> Plan {
+    (Plan(m, symbols, defs, table, compact)) => {
+        replacements := Dict.foldLeft(fn(names, identity, old) {
+            match (Text.startsWith("native.", old)) {
+                (true) => Dict.insert(names, old, privateSymbol(identity)),
+                (false) => names,
+            }
+        }, Dict.empty(), symbols);
+        rename := fn(name) { Dict.get(replacements, name) orelse name };
+        rewritten := map(match {
+            (Definition(symbol, inst, body)) => Definition(rename(symbol), inst, body),
+        }, defs);
+        Plan(m, Dict.mapValues(fn(_, old) { rename(old) }, symbols), rewritten, table, compact)
+    },
+}
+
 pub definitions :: Plan -> Array(Definition) {
-    (Plan(_, _, defs, _)) => defs,
+    (Plan(_, _, defs, _, _)) => defs,
 }
 
 pub tables :: Plan -> Adapters.Table {
-    (Plan(_, _, _, table)) => table,
+    (Plan(_, _, _, table, _)) => table,
 }
 
 pub program :: Plan -> Ir.Module {
-    (Plan(m, _, _, _)) => m,
+    (Plan(m, _, _, _, _)) => m,
 }
 
 // Only fixed-width integers up to the machine width have an injective
 // index conversion. Other ordered domains keep their comparison rules.
+pub indexKey :: Ty.Type -> bool {
+    (key) => Constraints.integer(key) && Integers.width(key) > 0 && Integers.width(key) <= 64,
+}
+
 sequence :: Ir.Module -> Text -> Ty.Type -> Text {
     (m, "Array.distinct", Ty.Arrow(input, _, _)) => match (Ty.arguments(input)) {
         ([key]) if (
-            Ty.root(input) == "Array" && Constraints.integer(key) && Integers.width(key) > 0 && Integers.width(
-                key
-            ) <= 64 && CollectionFusion.standard(m, "Array.distinct") && Dict.contains(
+            Ty.root(input) == "Array" && indexKey(key) && CollectionFusion.standard(m, "Array.distinct") && Dict.contains(
                 Ir.bodies(m),
                 "Array.distinctIntegral"
             ) && CollectionFusion.standard(m, "Array.distinctIntegral")
@@ -49,12 +81,17 @@ sequence :: Ir.Module -> Text -> Ty.Type -> Text {
         (_) => "Array.distinct",
     },
     (m, target, Ty.Arrow(Ty.Arrow(_, _, key), _, _)) if (
-        (target == "Array.groupBy" || target == "Array.sortBy") && Constraints.integer(key) && Integers.width(
-            key
-        ) > 0 && Integers.width(key) <= 64 && CollectionFusion.standard(m, target)
+        (target == "Array.groupBy" || target == "Array.sortBy" || target == "Array.foldPairs" ||
+            target == "Array.reducePairs" || target == "Array.foldPairsRange" ||
+            target == "Array.reducePairsRange") &&
+        indexKey(key) && CollectionFusion.standard(m, target)
     ) => {
         method := match (target) {
             ("Array.groupBy") => "Array.groupIntegral",
+            ("Array.foldPairs") => "Array.foldIntegral",
+            ("Array.reducePairs") => "Array.reduceIntegral",
+            ("Array.foldPairsRange") => "Array.foldIntegralRange",
+            ("Array.reducePairsRange") => "Array.reduceIntegralRange",
             (_) => "Array.sortIntegral",
         };
         match (Dict.contains(Ir.bodies(m), method) && CollectionFusion.standard(m, method)) {
@@ -138,6 +175,22 @@ discover :: Ir.Module -> Ir.Body -> Pending -> Ir.Instruction -> Result(Ir.Error
     }(op),
 }
 
+inspect :: Ir.Module -> Ir.Body -> Pending -> Result(Ir.Error, Pending) {
+    (m, b, queue) => tryFold(
+        fn(q, block) { tryFold(discover(m, b), q, Ir.code(block)) }, queue, Ir.blocks(b)
+    ),
+}
+
+// Replay needs first occurrences in exactly the same order as discovery,
+// including closures, partial applications and packed protocol dictionaries.
+pub requests :: Ir.Module -> Ir.Body -> Result(Ir.Error, Array(Instance)) {
+    (m, b) => match (inspect(m, b, Pending(Dict.empty(), Nil))?) {
+        (Pending(_, todo)) => Ok(map(match {
+            ((_, inst)) => inst,
+        }, List.toArray(List.reverse(todo)))),
+    },
+}
+
 // Type-check the lifted function against its logical scheme. Its physical
 // adapter product belongs to Rank.lower, not to ordinary type unification.
 logicalCaptures :: Ir.Body -> Array(Ty.Type) -> Array(Ty.Type) {
@@ -153,13 +206,58 @@ logicalCaptures :: Ir.Body -> Array(Ty.Type) -> Array(Ty.Type) {
     ),
 }
 
-@tailrec
-walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> Result(
-    Ir.Error,
-    Plan
-) {
-    (compact, m, table, Pending(symbols, Nil), defs) => Ok(Plan(m, symbols, defs, table)),
-    (compact, m, table, Pending(symbols, Cons((symbol, Instance(name, sig, env)), rest)), defs) => {
+// Unwrap only the prelude's exact forwarding methods. All arguments
+// have already been evaluated. Reordering operands across the usize
+// index changes neither evaluation order nor ownership of the array.
+arrayMethod :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Collections.at", _, Ir.Static("#impl.Collections.Indexable(Array).at"))), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Collections.size", _, Ir.Static("#impl.Collections.Sized(Array(a)).size"))), _, _)) => true,
+    (_) => false,
+}
+
+forwards :: Ir.Module -> Text -> Text -> Text -> Array(Ir.Operand) -> bool {
+    (m, name, method, builtin, order) => {
+        world := Ir.world(m);
+        match (Catalog.get(world, name), Catalog.get(world, builtin), Dict.get(Ir.bodies(m), method)) {
+            (Some(owner), Some(target), Some(definition)) if (
+                Library.origin(decl(owner)) == Library.Prelude && Library.origin(decl(target)) == Library.Builtin
+            ) => match (Ir.block(definition, 0)) {
+                (Ir.Block(ps, [], [
+                    Ir.Instruction(_, r, Ir.Direct(Ir.Callee(key, _, Ir.Ordinary)), args, false)
+                ], Ir.Return(Ir.Take(out)))) =>
+                    key == builtin && args == order && r == out && ps == Items.indices(order),
+                (_) => false,
+            },
+            (_, _, _) => false,
+        }
+    },
+}
+
+pub arrayCall :: Ir.Module -> Ir.Instruction -> Ir.Instruction {
+    (m, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(
+        "Collections.at", Ty.Arrow(index, e, Ty.Arrow(xs, f, value)), Ir.Static(method)
+    )), [i, a], unused)) if (method == "#impl.Collections.Indexable(Array).at" &&
+        forwards(m, "Collections.at", method, "Array.get", [Ir.Take(1), Ir.Take(0)])) => {
+        sig := Ty.Arrow(xs, e, Ty.Arrow(index, f, value));
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Array.get", sig, Ir.Ordinary)), [a, i], unused)
+    },
+    (m, Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Collections.size", sig, Ir.Static(method))), args, unused))
+        if (method == "#impl.Collections.Sized(Array(a)).size" &&
+            forwards(m, "Collections.size", method, "Array.size", [Ir.Take(0)])) =>
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Array.size", sig, Ir.Ordinary)), args, unused),
+    (_, op) => op,
+}
+
+arrays :: Ir.Module -> Ir.Body -> Ir.Body {
+    (m, b) if (Ir.anyInstruction(arrayMethod, b)) => Ir.replace(b, map(match {
+        (Ir.Block(ps, ds, code, end)) => Ir.Block(ps, ds, map(arrayCall(m), code), end),
+    }, Ir.blocks(b))),
+    (_, b) => b,
+}
+
+pub instantiate :: bool -> Ir.Module -> Adapters.Table -> Text -> Instance ->
+    Result(Ir.Error, (Ir.Module, Adapters.Table, Ir.Body)) {
+    (compact, m, table, symbol, Instance(name, sig, env)) => {
         raw := Option.toResult(Ir.Invalid(0, "missing function body"), Dict.get(Ir.bodies(m), name))?;
         (updated, newTable, lowered) := Result.mapError(
             match {
@@ -179,12 +277,21 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
             )
         )?;
         decoded := JsonDecoder.lower(updated, name, lowered)?;
-        b := ListPipeline.lower(updated, decoded);
-        next := tryFold(
-            fn(q, block) { tryFold(discover(updated, b), q, Ir.code(block)) },
-            Pending(symbols, rest),
-            Ir.blocks(b)
-        )?;
+        b := ListPipeline.lower(updated, TextParts.lower(updated, decoded));
+        Ok((updated, newTable, arrays(updated, b)))
+    },
+}
+
+@tailrec
+walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> Result(
+    Ir.Error,
+    Plan
+) {
+    (compact, m, table, Pending(symbols, Nil), defs) => Ok(Plan(m, symbols, defs, table, compact)),
+    (compact, m, table, Pending(symbols, Cons((symbol, Instance(name, sig, env)), rest)), defs) => {
+        inst := Instance(name, sig, env);
+        (updated, newTable, b) := instantiate(compact, m, table, symbol, inst)?;
+        next := inspect(updated, b, Pending(symbols, rest))?;
         item := Definition(symbol, Instance(name, sig, env), b);
         walk(compact, updated, newTable, next, defs.append(item))
     },
@@ -236,7 +343,7 @@ pub exportName :: Text -> Text {
     (key) => Text.concat(["ed_", Text.replace(".", "__", key)]),
 }
 
-publicFunctions :: Ir.Module -> bool -> Array(Instance) {
+pub publicFunctions :: Ir.Module -> bool -> Array(Instance) {
     (m, entryOnly) => filterMap(
         match {
             ((k, b)) => match {
@@ -265,7 +372,7 @@ pub exposed :: Ir.Module -> Array(Instance) -> bool -> Result(Ir.Error, Plan) {
         extra := publicFunctions(m, entryOnly);
         plan := build(m, Items.concat(base, extra))?;
         match {
-            (Plan(program, table, defs, adapters)) => {
+            (Plan(program, table, defs, adapters, compact)) => {
                 (symbols, _) := tryFold(
                     match {
                         ((map, used), Instance(k, sig, env)) => {
@@ -296,21 +403,27 @@ pub exposed :: Ir.Module -> Array(Instance) -> bool -> Result(Ir.Error, Plan) {
                     },
                     defs
                 );
-                Ok(Plan(program, symbols, renamed, adapters))
+                Ok(Plan(program, symbols, renamed, adapters, compact))
             },
         }(plan)
     },
 }
 
-pub mainEntry :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Plan, Instance)) {
-    (m, key, entryOnly) => {
+pub entry :: Ir.Module -> Text -> Result(Ir.Error, Instance) {
+    (m, key) => {
         main := Option.toResult(
             Ir.Invalid(0, Text.concat(["missing entry function ", key])),
             Dict.get(bodies(m), key)
         )?;
         (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
         Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
-        entry := Instance(key, Ir.signature(main), []);
-        Ok((exposed(m, exports(m).append(entry), entryOnly)?, entry))
+        Ok(Instance(key, Ir.signature(main), []))
+    },
+}
+
+pub mainEntry :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Plan, Instance)) {
+    (m, key, entryOnly) => {
+        root := entry(m, key)?;
+        Ok((exposed(m, exports(m).append(root), entryOnly)?, root))
     },
 }

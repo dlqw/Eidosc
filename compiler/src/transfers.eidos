@@ -102,25 +102,44 @@ terminate :: Ir.Body -> Dict.Map(usize, State) -> State -> Ir.End -> Result(
     },
 }
 
-inspect :: usize -> State -> Ir.Op -> Array(Ir.Operand) -> Result(Ir.Error, State) {
-    (at, State(owned, tags, reuse), Ir.Project(Some(tag), _), args) => match {
+// A direct pure call on scalars cannot observe a projected owner. Keep
+// its proof until the owner is consumed or another call intervenes.
+scalar :: Ty.Type -> bool {
+    (t) => Constraints.integer(t) || Constraints.floating(t) || t == Ty.Name("bool"),
+}
+
+pub preserves :: Ir.Op -> bool {
+    (Ir.Direct(Ir.Callee(_, sig, Ir.Ordinary))) => closed(sig),
+    (_) => false,
+}
+
+closed :: Ty.Type -> bool {
+    (Ty.Arrow(a, e, b)) => e == Ty.pure() && scalar(a) && closed(b),
+    (t) => scalar(t),
+}
+
+inspect :: Option(usize) -> usize -> State -> Ir.Op -> Array(Ir.Operand) -> Result(Ir.Error, State) {
+    (_, at, State(owned, tags, reuse), Ir.Project(Some(tag), _), args) => match {
         (Some(v)) if (Dict.get(tags, reg(v)) == Some(tag)) => Ok(
             State(owned, tags, Set.insert(reuse, reg(v)))
         ),
         (_) => Err(Ir.Invalid(at, "projection without a matching constructor test")),
     }(Array.get(args, 0)),
-    (at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (reuse.contains(reg(v)) == false) => Err(
+    (supply, at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (
+        !reuse.contains(reg(v)) && supply != Some(reg(v))
+    ) => Err(
         Ir.Invalid(at, "invalid reuse candidate")
     ),
-    (_, state, Ir.Direct(_), _) => Ok(clear(state)),
-    (_, state, Ir.Invoke(_, _), _) => Ok(clear(state)),
-    (_, state, Ir.Apply, _) => Ok(clear(state)),
-    (_, state, _, _) => Ok(state),
+    (_, _, state, op, _) if (preserves(op)) => Ok(state),
+    (_, _, state, Ir.Direct(_), _) => Ok(clear(state)),
+    (_, _, state, Ir.Invoke(_, _), _) => Ok(clear(state)),
+    (_, _, state, Ir.Apply, _) => Ok(clear(state)),
+    (_, _, state, _, _) => Ok(state),
 }
 
-step :: State -> Ir.Instruction -> Result(Ir.Error, State) {
-    (state, Ir.Instruction(at, dst, op, args, unused)) => {
-        before := inspect(at, state, op, args)?;
+step :: Option(usize) -> State -> Ir.Instruction -> Result(Ir.Error, State) {
+    (supply, state, Ir.Instruction(at, dst, op, args, unused)) => {
+        before := inspect(supply, at, state, op, args)?;
         consumed := tryFold(useValue(at), before, args)?;
         next := match {
             (Ir.Construct(_, Some(v))) => useValue(at, consumed, v),
@@ -133,13 +152,13 @@ step :: State -> Ir.Instruction -> Result(Ir.Error, State) {
     },
 }
 
-visit :: Ir.Body -> Dict.Map(usize, State) -> usize -> Result(Ir.Error, Dict.Map(usize, State)) {
-    (body, pending, id) => match {
+visit :: Ir.Body -> Option(usize) -> Dict.Map(usize, State) -> usize -> Result(Ir.Error, Dict.Map(usize, State)) {
+    (body, supply, pending, id) => match {
         (None, Ir.Block(_, _, code, Ir.Fail)) if (isEmpty(code)) => Ok(pending),
         (None, _) => Err(bad(body, "unreachable executable block")),
         (Some(state), Ir.Block(params, discard, code, term)) => {
             first := tryFold(release(start(body)), fold(add, state, params), discard)?;
-            last := tryFold(step, first, code)?;
+            last := tryFold(step(supply), first, code)?;
             terminate(body, Dict.remove(pending, id), last, term)
         },
     }(Dict.get(pending, id), Ir.block(body, id)),
@@ -167,9 +186,20 @@ pub verify :: Ir.Body -> Result(Ir.Error, ()) {
 }
 
 pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
-    (body, order) => {
+    (body, order) => supplied(body, order, None),
+}
+
+// A rebuilding worker owns a separate capture supplied by its caller.
+// The ownership check still consumes it exactly once on every path.
+pub supplied :: Ir.Body -> Array(usize) -> Option(usize) -> Result(Ir.Error, ()) {
+    (body, order, Some(r)) if (
+        Ir.params(Ir.block(body, 0)).at(0) != Some(r) ||
+        size(Ir.params(Ir.block(body, 0))) != Ir.arity(body) + 1 ||
+        ty(body, r) != Ir.result(body)
+    ) => Err(bad(body, "invalid reuse capture")),
+    (body, order, supply) => {
         _ := tryFold(define(body), Set.empty(), Array.flatMap(definitions, blocks(body)))?;
-        _ := tryFold(visit(body), Dict.insert(Dict.empty(), 0, empty()), order)?;
+        _ := tryFold(visit(body, supply), Dict.insert(Dict.empty(), 0, empty()), order)?;
         Ok(())
     },
 }

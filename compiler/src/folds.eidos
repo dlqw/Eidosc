@@ -1,20 +1,22 @@
 use Ir.blocks;
 
-// A local callback can bypass heap storage only when every use is the
-// callback operand of a saturated loop. A returned callback still escapes.
-contains :: usize -> Array(Ir.Operand) -> bool {
-    (r, vs) => Array.any(v => Ir.reg(v) == r, vs),
+// A scope either consumes its callback once or releases it unopened.
+// A chunk reader keeps the callback across an arbitrary number of steps.
+pub once :: Text -> bool {
+    ("buildArray" | "File.withRead" | "File.withWrite" | "File.withCreate" |
+        "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate" | "File.tryWithLock" |
+        "File.withExclusive") => true,
+    (_) => false,
 }
 
-sent :: usize -> Ir.Edge -> bool {
-    (r, Ir.Edge(_, args, _)) => contains(r, args),
+pub position :: Text -> usize {
+    ("File.foldBytes" | "File.tryFoldBytes") => 2,
+    (key) if (key != "buildArray" && once(key)) => 1,
+    (_) => 0,
 }
 
-escapes :: usize -> Ir.End -> bool {
-    (r, Ir.Return(v)) => Ir.reg(v) == r,
-    (r, Ir.Jump(edge)) => sent(r, edge),
-    (r, Ir.Branch(_, v, a, b)) => Ir.reg(v) == r || sent(r, a) || sent(r, b),
-    (_, _) => false,
+pub register :: Ir.Callee -> Array(Ir.Operand) -> usize {
+    (c, args) => Ir.reg(Array.get(args, position(Ir.key(c))) orelse Ir.Take(0)),
 }
 
 pub loop :: Ir.Callee -> Option((Text, usize)) {
@@ -25,6 +27,9 @@ pub loop :: Ir.Callee -> Option((Text, usize)) {
     (Ir.Callee("#list.map", _, Ir.Ordinary)) => Some(("#list.map", 1)),
     (Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft"))) =>
         Some(("fold", 2)),
+    (Ir.Callee("Array.tryFoldRange", _, Ir.Ordinary)) => Some(("#tryFold.range", 2)),
+    (Ir.Callee("Array.foldRightRange", _, Ir.Ordinary)) => Some(("#foldRight.range", 2)),
+    (Ir.Callee("Array.mapIndexedRange", _, Ir.Ordinary)) => Some(("#mapIndexed.range", 2)),
     (Ir.Callee("Array.foldLeft", _, Ir.Ordinary)) => Some(("fold", 2)),
     (Ir.Callee("List.foldLeft", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
     (Ir.Callee("#list.fold", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
@@ -35,45 +40,145 @@ pub loop :: Ir.Callee -> Option((Text, usize)) {
         k == "Array.tryFold" || k == "Array.foldRight" || k == "Array.mapIndexed"
     ) => Some((k, 2)),
     (Ir.Callee("map", _, Ir.Static("#map_array"))) => Some(("#map_array", 1)),
-    (Ir.Callee(k, _, Ir.Ordinary)) if (k == "fold" || k == "#fold.range") => Some((k, 2)),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (k == "fold" || k == "#fold.range" || TextParts.reduces(k) || TextParts.lengths(k)) =>
+        Some((k, 2)),
     (Ir.Callee(k, _, Ir.Ordinary)) if (k == "filter" || k == "#map.range" || k == "#filter.range") => Some(
         (k, 1)
     ),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (once(k)) => Some((k, 1)),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (k == "File.foldBytes" || k == "File.tryFoldBytes") => Some((k, 2)),
     (_) => None,
 }
 
+// The public wrapper hides the lock handle and wraps the client's
+// result in Ok. Never bypass a replacement definition in another SDK.
+lockBody :: Text -> Tree.Node -> bool {
+    (client, Tree.Node(Tree.Lambda, _, _, _, [
+        Tree.Node(Tree.Branch, _, _, _, [
+            Tree.Node(Tree.ArgumentList, _, _, _, [Tree.Node(Tree.Bind, _, _, "_", [])]),
+            Tree.Node(Tree.Call, _, _, _, [
+                Tree.Node(Tree.Variable, _, _, "Ok", []),
+                Tree.Node(Tree.Call, _, _, _, [
+                    Tree.Node(Tree.Variable, _, _, invoke, []),
+                    Tree.Node(Tree.Tuple, _, _, _, [])
+                ])
+            ])
+        ])
+    ])) => invoke == client,
+    (_, _) => false,
+}
+
+exclusive :: Catalog.World -> bool {
+    (world) => match (Catalog.get(world, "File.withExclusive"), Catalog.get(world, "File.tryWithLock")) {
+        (Some(Catalog.Symbol(d, node, _)), Some(sym)) if (
+            Library.origin(d) == Library.Standard && Library.origin(Catalog.decl(sym)) == Library.Builtin
+        ) => match (Catalog.branches(node)) {
+            ([Tree.Node(Tree.Branch, _, _, _, [
+                Tree.Node(Tree.ArgumentList, _, _, _, [
+                    Tree.Node(Tree.Bind, _, _, path, []), Tree.Node(Tree.Bind, _, _, client, [])
+                ]),
+                Tree.Node(Tree.Call, _, _, _, [
+                    Tree.Node(Tree.Variable, _, _, "File.tryWithLock", []),
+                    Tree.Node(Tree.Variable, _, _, file, []), action
+                ])
+            ])]) => path == file && lockBody(client, action),
+            (_) => false,
+        },
+        (_, _) => false,
+    },
+}
+
+pub supported :: Catalog.World -> Ir.Callee -> bool {
+    (w, Ir.Callee("File.withExclusive", _, Ir.Ordinary)) => exclusive(w),
+    (w, Ir.Callee("List.foldLeft", _, Ir.Ordinary)) => CallbackSource.listFold(w),
+    (w, Ir.Callee("map", _, Ir.Static("#impl.Functor(List).map"))) => CallbackSource.listMap(w, "Functor"),
+    (w, Ir.Callee("mapEffect", _, Ir.Static("#impl.Traverse(List).mapEffect"))) => CallbackSource.listMap(w, "Traverse"),
+    (w, Ir.Callee("mapEffect", _, Ir.Static("#impl.Traverse(Array).mapEffect"))) => CallbackSource.arrayTraverse(w),
+    (w, Ir.Callee(k, _, Ir.Ordinary)) if (TextParts.lengths(k)) => TextParts.bundled(w, k),
+    (w, Ir.Callee(k, _, Ir.Ordinary)) if (k == "buildArray" || startsWith("File.", k)) =>
+        match (Catalog.get(w, k)) {
+            (Some(sym)) => Library.origin(Catalog.decl(sym)) == Library.Builtin,
+            (None) => false,
+        },
+    (w, c) => ArrayForward.permits(w, c),
+}
+
+// Discover by signature first. Check the resolved implementation only
+// when the candidate actually refers to a local closure or partial.
 operand :: Ir.Instruction -> Option((usize, usize)) {
     (Ir.Instruction(_, _, Ir.Direct(c), args, _)) => {
-        (_, n) := loop(c)?;
-        Some((Ir.reg(Array.get(args, 0)?), n))
+        (key, n) := loop(c)?;
+        Some((Ir.reg(Array.get(args, position(key))?), n))
     },
     (_) => None,
 }
 
-other :: usize -> Ir.Instruction -> bool {
-    (r, Ir.Instruction(_, _, Ir.Direct(c), args, _)) if (loop(c) != None) => contains(
-        r,
-        Array.drop(1, args)
-    ),
-    (r, Ir.Instruction(_, _, _, args, _)) => contains(r, args),
+// Check each use once. A callback is local only if *all* uses occupy
+// the designated slot of recognized operations with the same arity.
+// A second occurrence in the accumulator, for example, still escapes.
+accepts :: Catalog.World -> Ir.Op -> usize -> bool {
+    (world, Ir.Direct(c), i) => i == position(Ir.key(c)) && loop(c) != None && supported(world, c),
+    (_, _, _) => false,
 }
 
-plain :: Ty.Type -> bool {
+@tailrec
+checkArgs :: Catalog.World -> Ir.Op -> Array(Ir.Operand) -> usize -> Dict.Map(usize, Ir.Instruction) ->
+    Dict.Map(usize, Ir.Instruction) {
+    (_, _, _, _, m) if (Dict.isEmpty(m)) => m,
+    (world, op, args, i, m) => match (Array.get(args, i)) {
+        (None) => m,
+        (Some(v)) => {
+            r := Ir.reg(v);
+            next := match (Dict.contains(m, r) && !accepts(world, op, i)) {
+                (true) => Dict.remove(m, r),
+                (false) => m,
+            };
+            checkArgs(world, op, args, i + 1, next)
+        },
+    },
+}
+
+checkUses :: Catalog.World -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Dict.Map(usize, Ir.Instruction) {
+    (_, m, _) if (Dict.isEmpty(m)) => m,
+    (world, m, b) => {
+        local := fold(
+            fn(items, v) {
+                match (Dict.contains(items, Ir.reg(v))) {
+                    (true) => Dict.remove(items, Ir.reg(v)),
+                    (false) => items,
+                }
+            },
+            m,
+            Fusion.uses(Ir.end(b))
+        );
+        fold(
+            match {
+                (items, Ir.Instruction(_, _, op, args, _)) => checkArgs(world, op, args, 0, items),
+            },
+            local,
+            Ir.code(b)
+        )
+    },
+}
+
+// A function stored in the capture tuple retains its normal calling
+// convention. Its use as a capture excludes it from the direct set.
+concrete :: Ty.Type -> bool {
     (Ty.Forall(_, _)) => false,
-    (t) => Ty.isArrow(t) == false,
+    (_) => true,
 }
 
 eligible :: usize -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Ir.Instruction -> bool {
     (n, m, body, env, Ir.Instruction(_, _, Ir.Closure(name), args, _)) => match {
         (Some(child)) => Ir.arity(child) == n && Array.all(
-            v => plain(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
+            v => concrete(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
             args
         ),
         (None) => false,
     }(Dict.get(Ir.bodies(m), name)),
     (n, m, body, env, Ir.Instruction(at, _, Ir.Partial(Ir.Callee(name, sig, _)), args, _)) => match {
         (Ok((_, arity, _))) => arity == n + size(args) && Array.all(
-            v => plain(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
+            v => concrete(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
             args
         ),
         (_) => false,
@@ -81,11 +186,11 @@ eligible :: usize -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Ir.Inst
     (_, _, _, _, _) => false,
 }
 
-selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.Map(
+pub direct :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.Map(
     usize,
     Ir.Instruction
 ) {
-    (all, m, body, env) => {
+    (m, body, env) => {
         code := TailCalls.code(body);
         used := fold(
             match {
@@ -98,34 +203,27 @@ selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.
             Dict.empty(),
             Array.filterMap(operand, code)
         );
-        fold(
-            fn(out, inst) {
-                match {
-                    (Ir.Instruction(_, r, _, _, _)) if (
-                        (Dict.get(used, r) == Some(2) || (all && Dict.get(used, r) == Some(1))) && eligible(
-                            Dict.get(used, r) orelse 0,
-                            m,
-                            body,
-                            env,
-                            inst
-                        ) && Array.any(other(r), code) == false && Array.any(
-                            b => escapes(r, Ir.end(b)),
-                            blocks(body)
-                        ) == false
-                    ) => Dict.insert(out, r, inst),
-                    (_) => out,
-                }(inst)
+        match (Dict.isEmpty(used)) {
+            (true) => Dict.empty(),
+            (false) => {
+                candidates := fold(
+                    fn(out, inst) {
+                        r := match (inst) { (Ir.Instruction(_, dst, _, _, _)) => dst, };
+                        n := Dict.get(used, r) orelse 0;
+                        match (n != 0 && eligible(n, m, body, env, inst)) {
+                            (true) => Dict.insert(out, r, inst),
+                            (false) => out,
+                        }
+                    },
+                    Dict.empty(),
+                    code
+                );
+                fold(checkUses(Ir.world(m)), candidates, blocks(body))
             },
-            Dict.empty(),
-            code
-        )
+        }
     },
 }
 
-pub direct :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.Map(usize, Ir.Instruction) {
-    (m, b, env) => selectLoops(false, m, b, env),
-}
-
 pub loops :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ir.Instruction) {
-    (m, b) => selectLoops(true, m, b, Dict.empty()),
+    (m, b) => direct(m, b, Dict.empty()),
 }

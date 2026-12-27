@@ -199,7 +199,7 @@ pub(super) fn call(action: Action, input: &str, mut emit: impl FnMut(&str)) -> R
 // Prepare all storage before clone, then use only raw syscalls and the
 // child's private copies. A CLOEXEC pipe distinguishes an exec failure
 // from a successful program returning exit code 127.
-pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
+pub(super) fn run(input: &str, output: Option<&str>, isolated: bool) -> Result<i64, Failure> {
     let mut strings = Buffer::<u8>::new(input.len() + 1)?;
     strings.slice()[..input.len()].copy_from_slice(input.as_bytes());
     let mut argv = Buffer::<*mut u8>::new(input.split('\0').count() + 1)?;
@@ -233,10 +233,24 @@ pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
         }
         return Err(failure(rc));
     }
+    // Move an error writer allocated in a missing standard slot before
+    // redirecting stdin or stdout. It must remain close-on-exec.
+    if pipe[1] <= 2 {
+        let fd = unsafe { sys!(72, 25, pipe[1], 1030, 3) }; // F_DUPFD_CLOEXEC
+        linux::close(pipe[1] as usize);
+        if fd < 0 {
+            linux::close(pipe[0] as usize);
+            if let Some(dest) = dst {
+                linux::close(dest);
+            }
+            return Err(failure(fd));
+        }
+        pipe[1] = fd as i32;
+    }
     let pid = unsafe { sys!(56, 220, 17, 0, 0, 0, 0) };
     if pid == 0 {
         linux::close(pipe[0] as usize);
-        if let Some(fd) = dst {
+        if let Some(fd) = dst.or_else(|| isolated.then_some(2)) {
             let rc = unsafe {
                 if fd == 1 {
                     sys!(72, 25, 1, 2, 0)
@@ -244,6 +258,24 @@ pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
                     sys!(292, 24, fd, 1, 0)
                 }
             };
+            if rc == -9 && dst.is_none() {
+                // No stderr. Never send tool output to the protocol.
+                linux::close(1);
+            } else if rc < 0 {
+                linux::write(pipe[1] as usize, &rc.to_ne_bytes());
+                linux::exit(127)
+            }
+        }
+        if isolated {
+            let mut empty = [0i32; 2];
+            let mut rc = unsafe { sys!(293, 59, empty.as_mut_ptr(), 0) };
+            if rc == 0 {
+                linux::close(empty[1] as usize);
+                if empty[0] != 0 {
+                    rc = unsafe { sys!(292, 24, empty[0], 0, 0) };
+                    linux::close(empty[0] as usize);
+                }
+            }
             if rc < 0 {
                 linux::write(pipe[1] as usize, &rc.to_ne_bytes());
                 linux::exit(127)

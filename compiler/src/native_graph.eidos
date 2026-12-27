@@ -1,0 +1,117 @@
+// Replay the same last-in-first-out traversal as NativePlan.walk. A
+// retained edge names a verified instance, never serialized executable IR.
+use NativePlan.{Definition, Instance};
+
+pub Entry :: union { Entry(Text, Instance, Array(Text)) }
+pub Graph :: alias Dict.Map(Text, Entry);
+
+pub rebuild :: Ir.Module -> Text -> Instance -> Result((), Definition) {
+    (m, symbol, inst) => {
+        (program, adapters, body) := Result.mapError(
+            _ => (), NativePlan.instantiate(true, m, Adapters.empty(), symbol, inst)
+        )?;
+        match (size(Ir.bodies(program)) == size(Ir.bodies(m)) && isEmpty(Adapters.entries(adapters))) {
+            (true) => Ok(Definition(symbol, inst, body)),
+            (false) => Err(()),
+        }
+    },
+}
+
+pub links :: NativePlan.Plan -> Ir.Body -> Result((), Array(Text)) {
+    (plan, b) => {
+        requests := Result.mapError(_ => (), NativePlan.requests(NativePlan.program(plan), b))?;
+        Result.mapError(_ => (), Array.tryMap(NativePlan.symbol(plan, Ir.start(b)), requests))
+    },
+}
+
+// The first reference to an instance determines its place on the stack.
+// The spelling of private symbols is the same as in NativePlan.named.
+Queue :: union { Queue(Dict.Map(Text, Instance), List(Text)) }
+
+enqueue :: Queue -> (Text, Instance) -> Result((), Queue) {
+    (Queue(seen, todo), (name, inst)) => match (Dict.get(seen, name)) {
+        (None) => Ok(Queue(Dict.insert(seen, name, inst), Cons(name, todo))),
+        (Some(previous)) if (previous == inst) => Ok(Queue(seen, todo)),
+        (_) => Err(()),
+    },
+}
+
+known :: Graph -> Queue -> Text -> Result((), Queue) {
+    (graph, queue, name) => match (Dict.get(graph, name)) {
+        (Some(Entry(_, inst, _))) => enqueue(queue, (name, inst)),
+        (None) => Err(()),
+    },
+}
+
+fresh :: Dict.Map(Text, Text) -> Queue -> Instance -> Result((), Queue) {
+    (names, queue, inst) => {
+        id := NativePlan.id(inst);
+        symbol := Dict.get(names, id) orelse NativePlan.privateSymbol(id);
+        enqueue(queue, (symbol, inst))
+    },
+}
+
+pub Revision :: union { Revision(NativePlan.Plan, NativePlan.Order) }
+
+@tailrec
+walk :: Ir.Module -> Graph -> Dict.Map(Text, Text) -> Dict.Map(Text, bool) -> Queue ->
+    NativePlan.Order -> Array(Definition) -> Result((), Revision) {
+    (m, _, _, _, Queue(_, Nil), order, defs) => {
+        symbols := fold(match {
+            (out, (symbol, inst)) => Dict.insert(out, NativePlan.id(inst), symbol),
+        }, Dict.empty(), order);
+        match (size(symbols) == size(order)) {
+            (true) => {
+                plan := NativePlan.Plan(m, symbols, defs, Adapters.empty(), true);
+                match (isEmpty(SimdSource.requirements(plan))) {
+                    (true) => Ok(Revision(plan, order)),
+                    (false) => Err(()),
+                }
+            },
+            (false) => Err(()),
+        }
+    },
+    (m, graph, names, changed, Queue(seen, Cons(name, rest)), order, defs) => {
+        inst := Option.toResult((), Dict.get(seen, name))?;
+        key := match (inst) { (Instance(k, _, _)) => k };
+        next := order.append((name, inst));
+        match (Dict.get(graph, name)) {
+            (Some(Entry(_, prior, uses))) if (prior == inst && !Dict.contains(changed, key)) => {
+                after := Array.tryFold(known(graph), Queue(seen, rest), uses)?;
+                walk(m, graph, names, changed, after, next, defs)
+            },
+            (_) => {
+                item := rebuild(m, name, inst)?;
+                b := match (item) { (Definition(_, _, body)) => body };
+                uses := Result.mapError(_ => (), NativePlan.requests(m, b))?;
+                after := Array.tryFold(fresh(names), Queue(seen, rest), uses)?;
+                walk(m, graph, names, changed, after, next, defs.append(item))
+            },
+        }
+    },
+}
+
+pub revise :: Ir.Module -> Text -> bool -> Array(Entry) -> Dict.Map(Text, bool) -> Option(Revision) {
+    (m, key, entryOnly, records, changed) => {
+        root := Result.toOption(NativePlan.entry(m, key))?;
+        publicRoots := NativePlan.publicFunctions(m, entryOnly);
+        roots := Items.concat(NativePlan.exports(m).append(root), publicRoots);
+        (graph, names) := fold(match {
+            ((graph, names), Entry(symbol, inst, uses)) => (
+                Dict.insert(graph, symbol, Entry(symbol, inst, uses)),
+                Dict.insert(names, NativePlan.id(inst), symbol)
+            ),
+        }, (Dict.empty(), Dict.empty()), records);
+        publicNames := Array.all(match {
+            (Instance(name, sig, env)) => Dict.get(names, NativePlan.id(Instance(name, sig, env))) ==
+                Some(NativePlan.exportName(name)),
+        }, publicRoots);
+        match (size(graph) == size(records) && size(names) == size(records) && publicNames) {
+            (true) => {
+                start := Result.toOption(Array.tryFold(fresh(names), Queue(Dict.empty(), Nil), roots))?;
+                Result.toOption(walk(m, graph, names, changed, start, [], []))
+            },
+            (false) => None,
+        }
+    },
+}

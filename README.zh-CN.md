@@ -13,18 +13,23 @@
 
 **我们希望程序员用更短的代码写清业务规则。** 编译器会推导能够可靠确定的类型，并且会检查程序是否处理了所有情况。标准库会负责集合遍历和数据转换。程序员仍然会决定哪些输入有效，以及程序遇到错误时应该怎样处理。
 
-例如，[库存程序](examples/inventory/movement/parse.eidos)用 `[id, item, quantity]` 表达了每行必须包含三个字段的规则。编译器会检查长度并取出字段，业务代码只需要决定数量是否有效。我们已经在 [1.7.0 的语言指南](design/language.md#简洁的写法会产生哪些开销)中说明了这项设计原则。
+例如，[库存程序](examples/inventory/movement/parse.eidos)用 `[id, item, quantity]` 表达了每行必须包含三个字段的规则。编译器会检查长度并取出字段，业务代码只需要决定数量是否有效。我们已经在 [1.10.0 的语言指南](design/language.md#简洁的写法会产生哪些开销)中说明了这项设计原则。
 
 这个仓库已经收录了[自举的 Eidos 编译器](compiler)、[原生运行时](runtime/native)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
 
-**项目已经弃用了 [Rust 种子编译器](src/main.rs)。** 我们将用 [Eidos 编译器](compiler/src)开发新的语言功能。旧版源码将保留给历史构建和兼容性检查使用。自举编译器仍然会提供可选的 [Rust 源码后端](compiler/src/rust_driver.eidos)。
+我们在修改代码后可以再次运行 `eidosc check .`。[编译器](docs/compiler.md#如何检查执行能力和重复检查的开销)会跨进程复用上一次成功的检查结果。我们可以加上 `--cache-stats` 查看复用情况。
 
-取得独立的 Eidos 工具包后，我们就可以使用 LLVM 和 LLD 从源码[重建运行时和编译器](docs/compiler.md#我们怎样用-eidos-重建编译器)。这个过程无需安装 Cargo、rustc 或 C 运行库。
+我们还可以运行 `eidosc build examples/inventory --offline --performance-report`。[报告](docs/compiler.md#我们怎样定位表达式的运行开销)会标出库存程序逐行汇总的位置，并且会说明编译器已经省去了存放所有行的临时数组。
+
+我们可以从 [Eidos 1.10.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包。我们[启用工具包](docs/compiler.md#我们怎样使用独立工具包)后就可以使用解释器，也可以用 LLVM 和 LLD 从源码[重建运行时和编译器](docs/compiler.md#我们怎样用-eidos-重建编译器)。
+
+我们可以用 `eidosc test . --changed` [重新运行受影响的测试](docs/compiler.md#我们怎样只运行受影响的测试)。编辑器还可以通过[常驻编译服务](docs/compiler.md#编辑器和构建工具怎样共用编译器进程)与测试和构建命令共用项目检查结果。
 
 ## 语言特性
 
 - **[类型与副作用](design/language.md)**　函数的类型会标明它能执行哪些外部操作。比如，编译器会拒绝在纯函数中调用 `println`。
 - **[编译期计算](docs/macros.md)**　`@eval` 会让编译器提前运行纯函数，并把结果嵌入程序。
+- **[记录与数据验证](docs/records.md)**　我们可以在记录上写一次 `@derive(Binary, Json, Validate)`，然后用 `Binary.encode(item)` 编码数据，用 `validate(item)` 检查业务规则。
 - **[整数类型](docs/arithmetic.md)**　Eidos 支持 1 到 65,535 位的有符号和无符号整数。如果整数的大小无法事先确定，你可以使用 `BigInt`。
 - **[内存分配与向量化](docs/compiler.md)**　编译器会检查 `@noalloc` 函数是否分配堆内存，以及 `@requireSimd` 函数是否生成了向量指令。
 - **[裸机编程](docs/freestanding.md)**　驱动可以通过 Eidos 接口访问设备寄存器并控制中断。[AArch64 示例](examples/freestanding/virt/main.eidos)已经在 QEMU 中通过串口输出了文本，整个程序没有链接 C 运行库。
@@ -71,4 +76,4 @@ main :: () {
 - [Direct3D 11 示例](examples/triangle/README.md)调用了 Win32 和 DXGI，在窗口中绘制了一个彩色三角形。
 - [软光栅渲染器](examples/cornell/README.md)完全用 Eidos 编写，在 CPU 上渲染了 Cornell Box。
 
-[版本记录](changelogs/1.7.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)
+[版本记录](changelogs/1.10.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)

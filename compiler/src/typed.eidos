@@ -2,13 +2,21 @@
 // Index by the full span and syntactic form within this one definition.
 pub Constant :: union { Data(Ty.Type, Ir.Op, Array(Constant)) }
 
+// Private, warning-free build records can keep the expression index
+// encoded until the module actually needs to be lowered. Every other
+// consumer receives the ordinary, fully indexed definition.
+pub Facts :: union {
+    Indexed(Dict.Map(usize, Array(Typing.Fact))),
+    Deferred(() -> Option(Array(Typing.Fact)))
+}
+
 pub Definition :: union {
     Definition(
         Library.Decl,
         Tree.Node,
         Ty.Type,
         Array(Ty.Bound),
-        Dict.Map(usize, Array(Typing.Fact)),
+        Facts,
         Dict.Map(usize, Array((Tree.Node, Constant)))
     )
 }
@@ -33,9 +41,17 @@ pub make :: Library.Decl -> Tree.Node -> Ty.Type -> Array(Ty.Bound) -> Array(Typ
         node,
         sig,
         bounds,
-        fold(record, Dict.empty(), facts),
+        Indexed(fold(record, Dict.empty(), facts)),
         Dict.empty()
     ),
+}
+
+pub materialize :: Definition -> Option(Definition) {
+    (Definition(d, n, t, bounds, Deferred(load), values)) => {
+        facts := Indexed(fold(record, Dict.empty(), load()?));
+        Some(Definition(d, n, t, bounds, facts, values))
+    },
+    (d) => Some(d),
 }
 
 pub method :: Ty.Bound -> Text -> Text {
@@ -43,7 +59,7 @@ pub method :: Ty.Bound -> Text -> Text {
 }
 
 pub typeOf :: Definition -> Tree.Node -> Ty.Type {
-    (Definition(_, _, _, _, byStart, _), node) => {
+    (Definition(_, _, _, _, Indexed(byStart), _), node) => {
         all := Dict.get(byStart, Tree.start(node)) orelse [];
         fold(
             match {
@@ -55,6 +71,10 @@ pub typeOf :: Definition -> Tree.Node -> Ty.Type {
             Ty.Hole,
             all
         )
+    },
+    (d, node) => match (materialize(d)) {
+        (Some(ready)) => typeOf(ready, node),
+        (None) => Ty.Hole,
     },
 }
 

@@ -8,6 +8,7 @@ pub Cursor :: union { Cursor(Array(Word), usize, usize, bool) }
 
 pub Fault :: union { Fault(usize, Text, Text) }
 
+@derive(Binary)
 pub Form :: union {
     FileUnit,
     Import,
@@ -79,6 +80,7 @@ pub Form :: union {
     SyntaxError,
 }
 
+@derive(Binary)
 pub Node :: union { Node(Form, usize, usize, Text, Array(Node)) }
 
 pub form :: Node -> Form { (Node(f, _, _, _, _)) => f }
@@ -147,24 +149,23 @@ derives :: Text -> Node -> bool {
     ),
 }
 
-pub Projection :: union { ReadField, UpdateField }
+pub Projection :: union { ReadField, UpdateField, ModifyField }
 
 pub projections :: Node -> Array(Projection) {
-    (node) => match {
-        (true, true) => [ReadField, UpdateField],
-        (true, false) => [ReadField],
-        (false, true) => [UpdateField],
-        (_, _) => [],
-    }(derives("Accessors", node), derives("Updates", node)),
+    (node) => Array.filterMap(match {
+        ((name, kind)) if (derives(name, node)) => Some(kind),
+        (_) => None,
+    }, [("Accessors", ReadField), ("Updates", UpdateField), ("Modifiers", ModifyField)]),
 }
 
 pub memberName :: Projection -> usize -> Node -> Text {
     (ReadField, i, field) => fieldName(i, field),
-    (UpdateField, i, field) => {
+    (kind, i, field) => {
+        prefix := match (kind) { (ModifyField) => "modify", (_) => "with" };
         label := fieldName(i, field);
-        first := slice(label, 0, 1) orelse "";
-        tail := slice(label, 1, Text.byteLength(label)) orelse "";
-        concat(["with", Unicode.toUpper(first), tail])
+        first := slice(label, 0, 1) orelse (Array.get(Text.split("", label), 1) orelse "");
+        tail := slice(label, Text.byteLength(first), Text.byteLength(label)) orelse "";
+        concat([prefix, Unicode.toUpper(first), tail])
     },
 }
 
@@ -172,12 +173,12 @@ pub memberName :: Projection -> usize -> Node -> Text {
 // so a successful search never visits the remaining children.
 pub anyWhere :: (Node -> bool) -> (Node -> bool) -> Node -> bool {
     (descend, test, node) => test(node) || (
-        descend(node) && Array.any(anyWhere(descend, test), parts(node))
+        descend(node) && !isEmpty(parts(node)) && Array.any(anyWhere(descend, test), parts(node))
     ),
 }
 
 pub foldPost :: (Node -> bool) -> (s -> Node -> s) -> s -> Node -> s {
-    (descend, step, state, node) if (descend(node)) => step(
+    (descend, step, state, node) if (descend(node) && !isEmpty(parts(node))) => step(
         fold(foldPost(descend, step), state, parts(node)),
         node
     ),

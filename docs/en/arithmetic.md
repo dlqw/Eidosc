@@ -3,7 +3,7 @@
 Run the [arithmetic example](../../examples/arithmetic.eidos) from the repository root. It scales two bytes and brightens four pixels.
 
 ```powershell
-cargo run --locked -- run examples/arithmetic.eidos
+eidosc run examples/arithmetic.eidos
 ```
 
 The program prints the following result.
@@ -55,8 +55,8 @@ sample :: u24 -> (u24, Option(u24), u24) {
 Doubling 8,388,608 exceeds `u24` by one, so `sample(8388608)` returns `(0, None, 16777215)`. The same program squares 2 to the power of 128 using `u257`. Compare the interpreter and native results with these commands.
 
 ```powershell
-cargo run --locked -- interpret examples/integer_widths.eidos
-cargo run --locked -- run examples/integer_widths.eidos
+eidosc interpret examples/integer_widths.eidos
+eidosc run examples/integer_widths.eidos
 ```
 
 A generic literal must fit every permitted width. `UInt(n)` admits `x + 1` because even `u1` can represent one. The same expression is invalid for unconstrained `Int(n)` because `i1` represents only negative one and zero.
@@ -94,29 +94,13 @@ The result type determines the integer type of `Int.minValue()` and `Int.maxValu
 | `"64"` as `i7` | `Err(Int.Overflow(1))` | The second digit takes the value above 63. |
 | `"-0"` as `u24` | `Err(Int.NegativeUnsigned)` | Unsigned target with a minus sign. |
 
-`Serialize` writes every decimal digit. [Tests](../../tests/semantics.rs) cover records containing `u257` arrays. A JSON consumer that converts those numbers to floating point can lose precision.
+`Serialize` writes every decimal digit of an integer, including each element of a `u257` array inside a record. A JSON consumer that converts those numbers to floating point can lose precision.
 
-## Native implementation
+## Wide integers
 
-The [runtime](../../runtime/integer.rs) processes little-endian 32-bit words and handles a partial high word separately. Comparisons mask padding. External byte conversion still validates it.
+When sharing integers with another program, agree on both byte order and bit width. A `u257` value takes 33 bytes on the wire. Only the low bit of its most significant byte belongs to the integer. Byte conversion validates the other seven padding bits on input.
 
-Both native backends perform software division on magnitudes and restore signs afterward. For a one-word divisor the runtime divides from the high word downward. For a wider divisor it normalizes the top bit to bit 31, estimates each quotient digit from two high dividend words, corrects overestimates and shifts the remainder back. It reuses caller-provided buffers.
-
-The [widest division test](../../tests/fixtures/wide_division.eidos) checks signed remainders and reconstruction. The [layout test](../../tests/fixtures/integer_layout.eidos) reads fields of different widths across module boundaries.
-
-### Verify every width
-
-The [verification script](../../tests/integers/verify.py) calls the [native runtime](../../runtime/format.rs) through its C interface and uses Python integers as an independent reference. It sets padding bits and checks both signs at every width. The cases cover division and remainder, wrapped and saturated products, wrapped addition, saturated subtraction, zero divisors, minimum divided by negative one and overflow flags.
-
-The Windows x86_64 reference run covered 786,420 calls over 131,070 types. The script uses a fixed seed and samples inputs for each type. The [integer tests](../../tests/integers.rs) exhaust all input pairs for widths 1 through 8.
-
-```powershell
-New-Item -ItemType Directory -Path target -Force | Out-Null
-rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o target/wide-verify.dll runtime/format.rs
-if ($LASTEXITCODE) { throw "Cannot build the native runtime" }
-python -B tests/integers/verify.py target/wide-verify.dll
-cargo test --locked --test integers
-```
+Integer division follows the same rules beyond the processor’s native width. Dividing `-17` by `5` as `i257` gives a quotient of `-3` and a remainder of `-2`. The expression `(-3) * 5 + (-2)` recovers the dividend.
 
 ## Integers that grow at runtime
 
@@ -147,7 +131,7 @@ Use [`BigInt.BigInt`](../../stdlib/bigint.eidos) when a fixed width is impractic
 Run the [decimal example](../../examples/decimal.eidos) to compare the rounding policies.
 
 ```powershell
-cargo run --locked -- run examples/decimal.eidos
+eidosc run examples/decimal.eidos
 ```
 
 `Decimal.divide` and `Decimal.rescale` take a target scale. `Decimal.roundSignificant` leaves values alone when they already fit. At two significant digits, `HalfEven` rounds `-0.000125` to `-0.00012` and `12345` to `12000`.
@@ -169,7 +153,7 @@ cargo run --locked -- run examples/decimal.eidos
 
 `x * y + z` rounds twice. `fma(x, y, z)` rounds only the final result for `f32`, `f64` and their vector types. A target without fused instructions may use the system math library.
 
-The [LLVM backend](../../src/llvm/arithmetic.rs) preserves this distinction. [Semantic tests](../../tests/semantics.rs) compare the interpreter, compile-time evaluator and native code. A separate [C reference](../../tests/fixtures/arithmetic.c) checks all pairs of 8-bit inputs.
+The [native backend](../../compiler/src/llvm_numeric.eidos) preserves the rounding rules for each operation.
 
 ## Boundary cases
 

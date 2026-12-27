@@ -24,7 +24,8 @@ pub Frame :: union {
         Array(Text),
         Text,
         NativeLoans.Frame,
-        SharedCode.Dispatch
+        SharedCode.Dispatch,
+        ValueAbi.Plan
     )
 }
 
@@ -46,7 +47,9 @@ pub Request :: union {
     Transfer(Ty.Type, Ty.Type, usize, usize),
     Reducer(Text, Text, Array(Ty.Type), Ty.Type, Array(usize), bool, Option((Text, usize, usize))),
     Table(Ir.Dictionary),
-    Foreign(Text, Ty.Type)
+    Foreign(Text, Ty.Type),
+    SlotRefs(Ty.Type, bool, usize, Array(usize)),
+    AppendSlot(Ty.Type, Array(usize))
 }
 
 pub Unit :: union {
@@ -55,7 +58,8 @@ pub Unit :: union {
         Dict.Map(Text, Text),
         List((Text, Request)),
         DebugMeta.State,
-        MemoryTrace.State
+        MemoryTrace.State,
+        EmitLog.Log
     )
 }
 
@@ -98,27 +102,27 @@ pub moduleOf :: Context -> Ir.Module {
 }
 
 pub context :: Frame -> Context {
-    (Frame(ctx, _, _, _, _, _, _, _)) => ctx,
+    (Frame(ctx, _, _, _, _, _, _, _, _)) => ctx,
 }
 
 pub body :: Frame -> Ir.Body {
-    (Frame(_, _, b, _, _, _, _, _)) => b,
+    (Frame(_, _, b, _, _, _, _, _, _)) => b,
 }
 
 pub name :: Frame -> Text {
-    (Frame(_, n, _, _, _, _, _, _)) => n,
+    (Frame(_, n, _, _, _, _, _, _, _)) => n,
 }
 
 pub result :: Frame -> Text {
-    (Frame(_, _, _, _, _, s, _, _)) => s,
+    (Frame(_, _, _, _, _, s, _, _, _)) => s,
 }
 
 pub physical :: Frame -> usize -> Ty.Type {
-    (Frame(_, _, _, xs, _, _, _, _), r) => Array.get(xs, r) orelse Ty.Hole,
+    (Frame(_, _, _, xs, _, _, _, _, _), r) => Array.get(xs, r) orelse Ty.Hole,
 }
 
 pub info :: Frame -> NativeLoans.Frame {
-    (Frame(_, _, _, _, _, _, x, _)) => x,
+    (Frame(_, _, _, _, _, _, x, _, _)) => x,
 }
 
 pub borrowed :: Frame -> usize -> bool {
@@ -132,8 +136,8 @@ pub ty :: Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
 pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapters.Table -> Dict.Map(
     usize,
     Ir.Instruction
-) -> Result(Ir.Error, Frame) {
-    (ctx, name, mask, NativePlan.Definition(symbol, _, b), tables, reducers) => {
+) -> bool -> Result(Ir.Error, Frame) {
+    (ctx, name, mask, NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), b), tables, reducers, debug) => {
         physical := Storage.physical(storage(ctx), tables);
         types := Array.mapIndexed(
             fn(i, t) {
@@ -146,8 +150,12 @@ pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapter
             },
             Ir.types(b)
         );
-        abi := Array.tryMap(ty(ctx, Ir.start(b)), types)?;
-        out := ty(ctx, Ir.start(b), physical(Ir.result(b)))?;
+        layout := NativeLayout.describe(storage(ctx), Ir.start(b));
+        descriptions := Array.tryMap(layout, types)?;
+        kinds := map(match { ((kind, _)) => kind }, descriptions);
+        abi := map(match { ((_, text)) => text }, descriptions);
+        (out, result) := layout(physical(Ir.result(b)))?;
+        ownership := NativeLoans.frame(loans(ctx), symbol, abi, mask)?;
         Ok(
             Frame(
                 ctx,
@@ -155,9 +163,10 @@ pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapter
                 b,
                 types,
                 abi,
-                out,
-                NativeLoans.frame(loans(ctx), symbol, abi, mask)?,
-                SharedCode.Direct
+                result,
+                ownership,
+                SharedCode.Direct,
+                ValueAbi.plan(ctx, ownership, mask, symbol, key, b, reducers, kinds, out, abi, debug)
             )
         )
     },
@@ -168,7 +177,7 @@ pub reg :: usize -> Text {
 }
 
 pub repr :: Frame -> usize -> Text {
-    (Frame(_, _, _, _, types, _, _, _), r) => Array.get(types, r) orelse "",
+    (Frame(_, _, _, _, types, _, _, _, _), r) => Array.get(types, r) orelse "",
 }
 
 pub param :: Frame -> usize -> Text {
@@ -192,7 +201,22 @@ pub temp :: usize -> Text -> Text {
 }
 
 pub empty :: () -> Unit {
-    () => Unit(Dict.empty(), Dict.empty(), Nil, DebugMeta.empty(), MemoryTrace.Off),
+    () => Unit(Dict.empty(), Dict.empty(), Nil, DebugMeta.empty(), MemoryTrace.Off, EmitLog.Off),
+}
+
+pub modular :: bool -> Unit {
+    (true) => Unit(Dict.empty(), Dict.empty(), Nil, DebugMeta.empty(), MemoryTrace.Off, EmitLog.Modular),
+    (false) => empty(),
+}
+
+pub recordCode :: Code -> Code {
+    (Code(Unit(d, n, t, info, state, log), xs)) =>
+        Code(Unit(d, n, t, info, state, EmitLog.start(log)), xs),
+}
+
+pub mark :: Unit -> usize -> Text -> Text -> Array(usize) -> Unit {
+    (Unit(d, n, t, info, state, log), i, name, source, mask) =>
+        Unit(d, n, t, info, state, EmitLog.mark(log, i, name, source, mask)),
 }
 
 pub begin :: Unit -> Code {
@@ -216,32 +240,45 @@ pub assign :: Code -> usize -> Array(Text) -> Code {
 }
 
 pub define :: Code -> Text -> Text -> Code {
-    (Code(Unit(defs, names, todo, debug, trace), xs), key, source) => Code(
-        Unit(Dict.insert(defs, key, source), names, todo, debug, trace),
+    (Code(Unit(defs, names, todo, debug, trace, log), xs), key, source) => Code(
+        Unit(Dict.insert(defs, key, source), names, todo, debug, trace, EmitLog.definition(log, key, source)),
         xs
     ),
 }
 
 pub known :: Code -> Text -> bool {
-    (Code(Unit(defs, _, _, _, _), _), name) => defs.contains(name),
+    (Code(Unit(defs, _, _, _, _, _), _), name) => defs.contains(name),
+}
+
+pub observed :: Code -> Text -> Code {
+    (Code(Unit(d, n, t, info, state, log), xs), name) =>
+        Code(Unit(d, n, t, info, state, EmitLog.observed(log, name)), xs),
 }
 
 pub require :: Code -> Request -> (Code, Text) {
-    (code, request) => requireAs(code, request, show(request)),
+    (code, request) => register(code, request, show(request)),
 }
 
 pub requireAs :: Code -> Request -> Text -> (Code, Text) {
-    (Code(Unit(defs, names, todo, debug, trace), xs), request, key) => {
+    (code, request, key) => register(code, request, key),
+}
+
+register :: Code -> Request -> Text -> (Code, Text) {
+    (Code(Unit(defs, names, todo, debug, trace, log), xs), request, key) => {
         match {
-            (Some(name)) => (Code(Unit(defs, names, todo, debug, trace), xs), name),
+            (Some(name)) => (Code(Unit(defs, names, todo, debug, trace, EmitLog.reused(log, name)), xs), name),
             (None) => {
-                name := concat(["gen.", show(size(names))]);
+                name := concat(["gen.", EmitLog.helper(log, key, size(names))]);
                 next := Unit(
                     defs,
                     Dict.insert(names, key, name),
                     Cons((name, request), todo),
                     debug,
-                    trace
+                    trace,
+                    match (log) {
+                        (EmitLog.Record(_, _)) => EmitLog.require(log, key, name, NativeRequests.save(request)),
+                        (_) => log,
+                    }
                 );
                 (Code(next, xs), name)
             },
@@ -254,12 +291,12 @@ pub failure :: usize -> Text -> Ir.Error {
 }
 
 pub text :: Code -> Text -> (Code, Text) {
-    (Code(Unit(defs, names, todo, debug, trace), out), s) => {
+    (Code(Unit(defs, names, todo, debug, trace, log), out), s) => {
         key := concat(["text:", s]);
         match {
-            (Some(id)) => (Code(Unit(defs, names, todo, debug, trace), out), id),
+            (Some(id)) => (Code(Unit(defs, names, todo, debug, trace, EmitLog.read(log, key, id)), out), id),
             (None) => {
-                name := concat(["@text.", show(size(names))]);
+                name := EmitLog.text(log, key, size(names));
                 n := show(Text.byteLength(s));
                 hex := bytes("0123456789ABCDEF");
                 digit := fn(i) { Array.get(hex, Int.wrapCast(i)) orelse 0 };
@@ -284,7 +321,8 @@ pub text :: Code -> Text -> (Code, Text) {
                     Dict.insert(names, key, name),
                     todo,
                     debug,
-                    trace
+                    trace,
+                    EmitLog.literal(log, key, name, source)
                 );
                 (Code(updated, out), name)
             },
@@ -324,24 +362,24 @@ pub indices :: Text -> Array(Ty.Type) -> Array(Text) {
 }
 
 pub debug :: Code -> DebugMeta.State {
-    (Code(Unit(_, _, _, info, _), _)) => info,
+    (Code(Unit(_, _, _, info, _, _), _)) => info,
 }
 
 pub withDebug :: Code -> DebugMeta.State -> Code {
-    (Code(Unit(d, n, t, _, trace), xs), info) => Code(Unit(d, n, t, info, trace), xs),
+    (Code(Unit(d, n, t, _, trace, log), xs), info) => Code(Unit(d, n, t, info, trace, log), xs),
 }
 
 pub trace :: Code -> MemoryTrace.State {
-    (Code(Unit(_, _, _, _, state), _)) => state,
+    (Code(Unit(_, _, _, _, state, _), _)) => state,
 }
 
 pub withTrace :: Code -> MemoryTrace.State -> Code {
-    (Code(Unit(d, n, t, info, _), xs), state) => Code(Unit(d, n, t, info, state), xs),
+    (Code(Unit(d, n, t, info, _, log), xs), state) => Code(Unit(d, n, t, info, state, log), xs),
 }
 
 pub record :: Code -> usize -> Text -> Text -> Code {
-    (Code(Unit(d, n, t, info, state), xs), r, action, detail) => Code(
-        Unit(d, n, t, info, MemoryTrace.record(state, r, action, detail)),
+    (Code(Unit(d, n, t, info, state, log), xs), r, action, detail) => Code(
+        Unit(d, n, t, info, MemoryTrace.record(state, r, action, detail), log),
         xs
     ),
 }
@@ -350,12 +388,16 @@ pub shared :: Context -> Set.Set(Text) {
     (Context(_, _, _, _, _, _, names, _)) => names,
 }
 
+pub values :: Frame -> ValueAbi.Plan {
+    (Frame(_, _, _, _, _, _, _, _, p)) => p,
+}
+
 pub dispatch :: Frame -> SharedCode.Dispatch {
-    (Frame(_, _, _, _, _, _, _, v)) => v,
+    (Frame(_, _, _, _, _, _, _, v, _)) => v,
 }
 
 pub withDispatch :: Frame -> SharedCode.Dispatch -> Frame {
-    (Frame(ctx, k, b, ts, abi, out, loans, _), v) => Frame(ctx, k, b, ts, abi, out, loans, v),
+    (Frame(ctx, k, b, ts, abi, out, loans, _, p), v) => Frame(ctx, k, b, ts, abi, out, loans, v, p),
 }
 
 pub multiversion :: Context -> bool {

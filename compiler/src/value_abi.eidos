@@ -1,0 +1,474 @@
+use Llvm.{body, emit, line, param, reg, repr};
+use Text.{concat, join};
+
+// A fastcc aggregate is flattened into machine arguments, even if the
+// corresponding C ABI would use a pointer. Keep small products in SSA.
+// Count scalar lanes, not members of the outermost record or source bytes.
+lanes :: Layout.Kind -> usize {
+    (Layout.Product(xs) | Layout.Packed(xs)) => fold(fn(n, x) {
+        match (n > 6) { (true) => n, (false) => n + lanes(x) }
+    }, 0, xs),
+    (Layout.Integer("1" | "8" | "16" | "32" | "64")) => 1,
+    (Layout.Integer(n)) => Int.wrapCast(((parseInt(n) orelse 64) + 63) / 64),
+    (_) => 1,
+}
+
+pub indirect :: Layout.Kind -> bool {
+    (Layout.Product(xs)) => lanes(Layout.Product(xs)) > 6,
+    (Layout.Packed(xs)) => lanes(Layout.Packed(xs)) > 6,
+    (_) => false,
+}
+
+// The caller owns the backing slot for the duration of a synchronous
+// call. Ownership of the elements still follows the original operands.
+// Neither the public entry nor an escaping adapter changes its signature.
+pub Plan :: union {
+    Plan(
+        inputs: Set.Set(usize),
+        output: bool,
+        backs: Set.Set(usize),
+        pending: Option(RecordPatch.Pending),
+        calls: Set.Set(usize),
+        appends: Dict.Map(usize, (usize, usize)),
+        addresses: Set.Set(usize),
+        stores: Set.Set(usize),
+        forwarded: Set.Set(usize),
+        slots: ValueSlots.Plan,
+        patches: Dict.Map(usize, RecordPatch.Update)
+    )
+}
+
+empty :: () -> Plan {
+    () => Plan(Set.empty(), false, Set.empty(), None, Set.empty(), Dict.empty(),
+        Set.empty(), Set.empty(), Set.empty(), ValueSlots.empty(), Dict.empty()),
+}
+
+// Workers using the dictionary ABI, target variants and library functions
+// with their own emitters keep their existing entry points. This decision
+// must depend only on facts present in a sparse emission plan as well.
+ordinary :: Text -> bool {
+    ("Json.decode" | "Array.concat" | "Array.reserved" | "Array.copyRange" |
+        "HashMap.sharedStorage" | "Encoding.readLE" | "Encoding.readBE" |
+        "Encoding.appendLE" | "Encoding.appendBE") => false,
+    (key) => !endsWith("$lambdaCursor", key),
+}
+
+// Decide the calling convention once, before loan summaries reach their
+// fixed point. A local loop also records the formal registers that must
+// own their contents on entry and on every subsequent iteration.
+pub TailMode :: union { PlainCall, SharedTail, ValueLoop(Set.Set(usize)) }
+
+// A local slot may supply the next iteration only if all paths retire
+// it there. A projection or join can point into an older slot. Keep
+// those paths and cycles that carry a replacement around another turn
+// on the general worker ABI. Permutations of caller slots are safe.
+selfLoop :: Ir.Body -> Text -> Text -> Array(Text) -> Array((Layout.Kind, Text)) -> TailMode {
+    (b, symbol, key, sites, types) if (
+        ordinary(key) && !isEmpty(sites) && size(sites) == Set.size(Ir.tails(b)) &&
+        Array.all(name => name == symbol, sites)
+    ) => {
+        args := Ir.params(Ir.block(b, 0));
+        body := TailCalls.code(b);
+        edges := Array.filterMap(match {
+            (Ir.Instruction(_, d, Ir.Direct(_), vs, false)) if (
+                Ir.tails(b).contains(d) && size(vs) == size(args)
+            ) => Some(Array.zip(args, vs)),
+            (_) => None,
+        }, body);
+        locals := Items.set(Array.filterMap(match {
+            (Ir.Instruction(_, _, Ir.Project(_, _), _, _)) => None,
+            (Ir.Instruction(_, d, _, _, _)) => Some(d),
+        }, body));
+        links := Array.flatMap(xs => xs, edges);
+        changing := Items.set(Array.filterMap(match {
+            ((r, v)) if (locals.contains(Ir.reg(v))) => Some(r),
+            (_) => None,
+        }, links));
+        valid := size(edges) == size(sites) && Array.all(match {
+            ((r, x)) => {
+                v := Ir.reg(x);
+                Ir.ty(b, r) == Ir.ty(b, v) &&
+                    (locals.contains(v) || (contains(v, args) && !changing.contains(v)))
+            },
+        }, links);
+        match (valid) {
+            (false) => SharedTail,
+            (true) => {
+                // A loan is valid across the whole loop only when that
+                // parameter is forwarded unchanged on every back edge.
+                // Include small reference arguments beside wide records.
+                replaced := Items.set(Array.filterMap(match {
+                    ((r, v)) if (v != Ir.Take(r)) => Some(r),
+                    (_) => None,
+                }, links));
+                owned := Array.filterMap(match {
+                    ((r, (_, abi))) if (replaced.contains(r) && Text.contains("ptr", abi)) => Some(r),
+                    (_) => None,
+                }, Array.zip(args, types));
+                ValueLoop(Items.set(owned))
+            },
+        }
+    },
+    (_, _, _, _, _) => SharedTail,
+}
+
+pub tailMode :: Storage.Context -> Ir.Body -> Text -> Text -> Dict.Map(usize, Text) -> TailMode {
+    (_, b, _, _, _) if (Set.isEmpty(Ir.tails(b))) => PlainCall,
+    (storage, b, symbol, key, sites) => {
+        args := Ir.params(Ir.block(b, 0));
+        types := Array.tryMap(r => NativeLayout.describe(storage, Ir.start(b), Ir.ty(b, r)), args);
+        match (types) {
+            (Err(_)) => SharedTail,
+            (Ok(ts)) if (Array.any(match { ((kind, _)) => indirect(kind) }, ts)) => {
+                targets := Array.filterMap(r => Dict.get(sites, r), Set.toArray(Ir.tails(b)));
+                selfLoop(b, symbol, key, targets, ts)
+            },
+            (Ok(_)) => match (NativeLayout.ty(storage, Ir.start(b), Ir.result(b))) {
+                (Ok(s)) if (!startsWith("{", s) && !startsWith("<", s)) => PlainCall,
+                (_) => SharedTail,
+            },
+        }
+    },
+}
+
+pub available :: Llvm.Context -> Text -> Text -> bool {
+    (ctx, symbol, key) => !Set.contains(Llvm.shared(ctx), symbol) && ordinary(key),
+}
+
+eligible :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Op -> Array(Ir.Operand) -> bool {
+    (m, reducers, Ir.Direct(c), vs) if (!LlvmFlow.borrow(Ir.Direct(c))) => {
+        loop := !Dict.isEmpty(reducers) && Folds.loop(c) != None &&
+            Dict.contains(reducers, Folds.register(c, vs));
+        !loop && match (NativePlan.staticCall(m, c)) {
+            (Some(NativePlan.Instance(k, _, _))) => ordinary(k),
+            (None) => false,
+        }
+    },
+    (_, _, Ir.Invoke(k, _), _) => ordinary(k),
+    (_, _, _, _) => false,
+}
+
+callSite :: Llvm.Context -> NativeLoans.Frame -> Dict.Map(usize, Text) -> Dict.Map(usize, Ir.Instruction) ->
+    Set.Set(usize) -> Plan -> Ir.Instruction -> Plan {
+    (ctx, loans, sites, reducers, large, p, op) => match (op) {
+        (Ir.Instruction(_, d, Ir.Direct(c), [x, y], _)) if (
+            !p.backs.contains(d) && (p.addresses.contains(Ir.reg(x)) || p.addresses.contains(Ir.reg(y))) &&
+            isEmpty(NativeLoans.call(loans, d))
+        ) => match (ArrayForward.append(Llvm.world(ctx), c, (Ir.reg(x), Ir.reg(y)))) {
+            (Some((array, item))) if (p.addresses.contains(item)) => p with {
+                calls = Set.insert(p.calls, d),
+                appends = Dict.insert(p.appends, d, (array, item))
+            },
+            (_) => ordinarySite(ctx, sites, reducers, large, p, op),
+        },
+        (_) => ordinarySite(ctx, sites, reducers, large, p, op),
+    },
+}
+
+ordinarySite :: Llvm.Context -> Dict.Map(usize, Text) -> Dict.Map(usize, Ir.Instruction) ->
+    Set.Set(usize) -> Plan -> Ir.Instruction -> Plan {
+    (ctx, sites, reducers, large, p, Ir.Instruction(_, d, op, vs, _)) if (
+        Dict.contains(sites, d) &&
+        (large.contains(d) || Array.any(v => large.contains(Ir.reg(v)), vs)) &&
+        !Set.contains(Llvm.shared(ctx), Dict.get(sites, d) orelse "") &&
+        eligible(Llvm.moduleOf(ctx), reducers, op, vs)
+    ) => {
+        args := fold(fn(rs, v) {
+            r := Ir.reg(v);
+            match (large.contains(r)) { (true) => Set.insert(rs, r), (false) => rs }
+        }, p.addresses, vs);
+        next := match (large.contains(d)) { (true) => Set.insert(args, d), (false) => args };
+        p with { calls = Set.insert(p.calls, d), addresses = next }
+    },
+    (_, _, _, _, p, _) => p,
+}
+
+forward :: Set.Set(usize) -> Ir.Block -> Option(usize) {
+    (calls, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (calls.contains(r) && !isEmpty(ops)) =>
+        match (ops.at(size(ops) - 1)) {
+            (Some(Ir.Instruction(_, d, _, _, false))) if (d == r) => Some(d),
+            (_) => None,
+        },
+    (_, _) => None,
+}
+
+pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text -> Ir.Body -> Dict.Map(usize, Ir.Instruction) ->
+    Array(Layout.Kind) -> Layout.Kind -> Array(Text) -> bool -> Plan {
+    (ctx, loans, mask, symbol, key, b, reducers, types, out, abi, debug) if (
+        available(ctx, symbol, key) &&
+        (indirect(out) || Array.any(indirect, types))
+    ) => {
+        large := Items.set(Array.filterMap(match {
+            ((i, kind)) if (indirect(kind)) => Some(i),
+            (_) => None,
+        }, Items.indexed(types)));
+        params := Items.set(filter(Set.contains(large), Ir.params(Ir.block(b, 0))));
+        (sites, order, mode) := match (Llvm.loans(ctx)) {
+            (NativeLoans.Table(entries, _)) => match (Dict.get(entries, symbol)) {
+                (Some(NativeLoans.Info(_, calls, ids, kind))) => (calls, ids, kind),
+                (None) => (Dict.empty(), [], PlainCall),
+            },
+        };
+        // A different loan mask denotes another entry point, even if both
+        // calls refer to the same source definition.
+        backs := match (mode) {
+            (ValueLoop(_)) if (!Set.isEmpty(params) &&
+                Array.all(r => NativeLoans.call(loans, r) == mask, Set.toArray(Ir.tails(b)))) => Ir.tails(b),
+            (_) => Set.empty(),
+        };
+        first := empty() with { inputs = params, output = indirect(out), addresses = params, backs = backs };
+        p := fold(callSite(ctx, loans, sites, reducers, large), first, TailCalls.code(b));
+        direct := match (p.output) {
+            (true) => Items.set(Array.filterMap(forward(p.calls), Ir.blocks(b))),
+            (false) => Set.empty(),
+        };
+        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, p.addresses);
+        pending := match (debug || Set.isEmpty(backs)) {
+            (true) => None,
+            (false) => RecordPatch.pending(ctx, b, params, backs, slots, p.appends),
+        };
+        stores := filter(r => !RecordPatch.deferred(pending, r) && !params.contains(r) && !p.calls.contains(r) &&
+            !slots.views.contains(r) && !slots.joins.contains(r), Set.toArray(places));
+        patches := match (p.output && !debug && !Set.isEmpty(params)) {
+            (true) => RecordPatch.plan(ctx, b, params),
+            (false) => Dict.empty(),
+        };
+        p with {
+            addresses = places, stores = Items.set(stores), forwarded = direct, slots = slots,
+            patches = patches, pending = pending
+        }
+    },
+    (_, _, _, _, _, _, _, _, _, _, _) => empty(),
+}
+
+pub worker :: Plan -> bool {
+    (p) => p.output || !Set.isEmpty(p.inputs),
+}
+
+pub symbol :: Llvm.Frame -> Text {
+    (f) if (worker(Llvm.values(f))) => concat(["value.", Llvm.name(f)]),
+    (f) => Llvm.name(f),
+}
+
+pub address :: Plan -> usize -> Text {
+    (p, r) if (p.forwarded.contains(r)) => "%out.value",
+    (p, r) => Llvm.temp(Dict.get(p.slots.reuse, r) orelse r, "addr.value"),
+}
+
+pub store :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+    (f, code, r) if (Llvm.values(f).stores.contains(r)) =>
+        line(code, ["store ", param(f, r), ", ptr ", address(Llvm.values(f), r)]),
+    (_, code, _) => code,
+}
+
+localLoad :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+    (f, code, r) if (Llvm.values(f).slots.whole.contains(r)) =>
+        Llvm.assign(code, r, ["load ", repr(f, r), ", ptr ", address(Llvm.values(f), r), ", align 1"]),
+    (_, code, _) => code,
+}
+
+// For a local value passed around the loop, the previous iteration
+// must remain readable until every argument of the next call is ready.
+// Rotate two slots with pointer phis. Slots supplied by the caller never
+// participate in the rotation and are never written through these phis.
+rotation :: Plan -> Array(usize) -> (usize, Array(Ir.Operand)) -> Array(usize) {
+    (p, args, (_, xs)) => Array.filterMap(match {
+        ((r, v)) if (p.inputs.contains(r) && !p.inputs.contains(Ir.reg(v))) =>
+            Some(Dict.get(p.slots.reuse, Ir.reg(v)) orelse Ir.reg(v)),
+        (_) => None,
+    }, Array.zip(args, xs)),
+}
+
+allocate :: Llvm.Frame -> Set.Set(usize) -> Llvm.Code -> usize -> Llvm.Code {
+    (f, rotating, code, r) => {
+        p := Llvm.values(f);
+        place := address(p, r);
+        match {
+            (Some(RecordPatch.Pending(d, _, true))) if (d == r) => code,
+            (_) if (p.forwarded.contains(r) || p.slots.views.contains(r) ||
+                p.slots.joins.contains(r) || p.slots.reuse.contains(r) || p.inputs.contains(r)) => code,
+            (_) if (rotating.contains(r)) => line(code, [
+                place, ".a = alloca ", repr(f, r), "\n  ", place, ".b = alloca ", repr(f, r)
+            ]),
+            (_) => line(code, [place, " = alloca ", repr(f, r)]),
+        }(p.pending)
+    },
+}
+
+Edges :: alias Array((usize, Array(Ir.Operand)));
+
+phi :: Edges -> Text -> Text -> Text -> ((usize, Array(Ir.Operand)) -> Text) -> Text {
+    (edges, name, kind, first, value) => {
+        more := map(match {
+            ((d, xs)) => concat([", [ ", value((d, xs)), ", %back.", show(d), " ]"]),
+        }, edges);
+        concat(["  ", name, " = phi ", kind, " [ ", first, ", %entry ]", concat(more), "\n"])
+    },
+}
+
+initial :: usize -> Text {
+    (r) => Llvm.temp(r, "initial"),
+}
+
+pub header :: Llvm.Frame -> Llvm.Code -> Array(Text) -> Llvm.Code {
+    (f, code, debug) if (!Set.isEmpty(Llvm.values(f).backs)) => {
+        p := Llvm.values(f);
+        args := Ir.params(Ir.block(body(f), 0));
+        edges := Array.filterMap(match {
+            (Ir.Instruction(_, d, _, xs, _)) if (p.backs.contains(d)) => Some((d, xs)),
+            (_) => None,
+        }, TailCalls.code(body(f)));
+        changing := Items.set(filter(r => !RecordPatch.deferred(p.pending, r),
+            Array.flatMap(rotation(p, args), edges)));
+        start := emit(code, ["entry:\n", concat(debug)]);
+        allocated := fold(allocate(f, changing), start, Set.toArray(p.addresses));
+        ready := match (p.pending) {
+            (Some(edit)) => RecordPatch.initialize(f, allocated, edit),
+            (None) => allocated,
+        };
+        params := Array.mapIndexed(fn(i, r) {
+            match (p.inputs.contains(r)) {
+                (true) if (RecordPatch.overlay(p.pending, r)) => concat(map(match {
+                    ((j, x)) => phi(edges, RecordPatch.lane(r, j), repr(f, x),
+                        RecordPatch.initial(r, j), _ => reg(x)),
+                }, RecordPatch.changes(p.pending, r))),
+                (true) => phi(edges, address(p, r), "ptr", initial(r), match {
+                    ((_, xs)) => address(p, Llvm.arg(xs, i)),
+                }),
+                (false) => phi(edges, reg(r), repr(f, r), initial(r), match {
+                    ((_, xs)) => reg(Llvm.arg(xs, i)),
+                }),
+            }
+        }, args);
+        pairs := map(fn(r) {
+            slot := address(p, r);
+            next := concat([slot, ".next"]);
+            concat([
+                phi(edges, slot, "ptr", concat([slot, ".a"]), _ => next),
+                phi(edges, next, "ptr", concat([slot, ".b"]), _ => slot)
+            ])
+        }, Set.toArray(changing));
+        emit(ready, ["  br label %again\nagain:\n", concat(params), concat(pairs), "  br label %bb0\n"])
+    },
+    (_, code, _) => code,
+}
+
+pub back :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+    (f, code, r) => {
+        p := Llvm.values(f);
+        ready := match (p.pending) {
+            (Some(RecordPatch.Pending(d, edit, false))) => RecordPatch.apply(f, code, d, address(p, d), edit),
+            (_) => code,
+        };
+        label := concat(["back.", show(r)]);
+        emit(ready, ["  br label %", label, "\n", label, ":\n  br label %again\n"])
+    },
+}
+
+pub slots :: Llvm.Frame -> Llvm.Code -> Array(Text) -> Llvm.Code {
+    (f, code, debug) => {
+        p := Llvm.values(f);
+        match (Set.isEmpty(p.backs)) {
+            (false) => fold(localLoad(f), code, Set.toArray(p.inputs)),
+            (true) => {
+                allocated := fold(allocate(f, Set.empty()), code, Set.toArray(p.addresses));
+                emit(fold(localLoad(f), allocated, Set.toArray(p.inputs)), debug)
+            },
+        }
+    },
+}
+
+pub joined :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+    (f, code, r) if (Llvm.values(f).slots.joins.contains(r)) => localLoad(f, code, r),
+    (f, code, r) => store(f, code, r),
+}
+
+args :: Llvm.Frame -> Set.Set(usize) -> Array(usize) -> Array(Text) {
+    (f, ptrs, rs) => map(fn(r) {
+        match (ptrs.contains(r)) {
+            (true) => concat(["ptr ", address(Llvm.values(f), r)]),
+            (false) => param(f, r),
+        }
+    }, rs),
+}
+
+invoke :: Llvm.Code -> Text -> Text -> Text -> Text -> Array(Text) -> Llvm.Code {
+    (code, name, out, dst, "", xs) => line(code, [
+        dst, " = call fastcc ", out, " @value.", name, "(", join(", ", xs), ")"
+    ]),
+    (code, name, _, _, slot, xs) => line(code, [
+        "call fastcc void @value.", name, "(", join(", ", Items.concat([concat(["ptr ", slot])], xs)), ")"
+    ]),
+}
+
+pub call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, d, name, vs) => {
+        p := Llvm.values(f);
+        slot := match (p.addresses.contains(d)) { (true) => address(p, d), (false) => "" };
+        next := invoke(code, name, repr(f, d), reg(d), slot, args(f, p.addresses, map(Ir.reg, vs)));
+        match (slot == "" || p.forwarded.contains(d)) {
+            (true) => next,
+            (false) => localLoad(f, next, d),
+        }
+    },
+}
+
+pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
+    (f, code, v) if (Llvm.values(f).forwarded.contains(Ir.reg(v))) => line(code, ["ret void"]),
+    (f, code, v) => match (Dict.get(Llvm.values(f).patches, Ir.reg(v))) {
+        (Some(edit)) => RecordPatch.result(f, code, Ir.reg(v), edit),
+        (None) => line(code, ["store ", Llvm.operand(f, v), ", ptr %out.value\n  ret void"]),
+    },
+}
+
+// Only the public or address-taken entry needs to materialize incoming
+// register values. Direct Eidos calls target the pointer entry itself.
+pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (f, code, linkage, params, suffix) if (worker(Llvm.values(f))) => {
+        p := Llvm.values(f);
+        rs := Ir.params(Ir.block(body(f), 0));
+        out := Llvm.result(f);
+        start := emit(code, [linkage, out, " @", Llvm.name(f), "(", params, ") {\n"]);
+        saved := fold(fn(c, r) {
+            place := address(p, r);
+            line(c, [place, " = alloca ", repr(f, r), "\n  store ", param(f, r), ", ptr ", place])
+        }, start, Set.toArray(p.inputs));
+        (ready, slot) := match (p.output) {
+            (true) => (line(saved, ["%out.value = alloca ", out]), "%out.value"),
+            (false) => (saved, ""),
+        };
+        called := invoke(ready, Llvm.name(f), out, "%result", slot, args(f, p.inputs, rs));
+        done := match (p.output) {
+            (true) => line(called, ["%result = load ", out, ", ptr %out.value"]),
+            (false) => called,
+        };
+        // A worker with both large inputs and a large result can receive
+        // overlapping pointers. It writes only at return, or delegates
+        // that final write to a worker with the same contract.
+        inputs := map(fn(r) {
+            looping := !Set.isEmpty(p.backs);
+            name := match (looping && !RecordPatch.overlay(p.pending, r)) {
+                (true) => initial(r),
+                (false) => address(p, r),
+            };
+            match (p.inputs.contains(r)) {
+                (true) if (p.output) => concat(["ptr nocapture ", name]),
+                (true) => concat(["ptr nocapture readonly ", name]),
+                (false) if (looping) => concat([repr(f, r), " ", name]),
+                (false) => param(f, r),
+            }
+        }, rs);
+        (t, entries) := match (p.output) {
+            (true) if (!Set.isEmpty(p.inputs)) => ("void", Items.concat(["ptr nocapture %out.value"], inputs)),
+            (true) => ("void", Items.concat(["ptr noalias nocapture %out.value"], inputs)),
+            (false) => (out, inputs),
+        };
+        emit(done, [
+            "  ret ", out, " %result\n}\ndefine internal fastcc ", t, " @", symbol(f), "(",
+            join(", ", entries), ")", suffix, " {\n"
+        ])
+    },
+    (f, code, linkage, params, suffix) => emit(code, [
+        linkage, Llvm.result(f), " @", Llvm.name(f), "(", params, ")", suffix, " {\n"
+    ]),
+}

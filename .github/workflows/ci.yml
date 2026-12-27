@@ -20,20 +20,20 @@ jobs:
           - os: windows-2025
             target: win64
             triple: x86_64-pc-windows-msvc
-            archive: eidosc-1.6.0-windows-x64.zip
-            hash: 32f084ab6634e4484c6205090bc3ccd35614ca234f9840cc7e1f942384f21417
+            archive: eidosc-1.7.0-windows-x64.zip
+            hash: 56836ce46e83ccac6e3e38dc27785e4241952bbee3d4eb988942f4d936e281df
             binary: eidosc.exe
           - os: ubuntu-24.04
             target: linux-x64
             triple: x86_64-unknown-linux-gnu
-            archive: eidosc-1.6.0-linux-x64.tar.gz
-            hash: d71323209b8658732a26300bf6a91cdd891d3d98766ae2215f6a5bbc8d478695
+            archive: eidosc-1.7.0-linux-x64.tar.gz
+            hash: 8991b104e4b2f0c805abd96500dc753d98c0f27aeb37ceda6f93d12841a42910
             binary: eidosc
           - os: ubuntu-24.04-arm
             target: linux-arm64
             triple: aarch64-unknown-linux-gnu
-            archive: eidosc-1.6.0-linux-arm64.tar.gz
-            hash: c82aea047ea12156ad1baaf87f6038d0f373ae713066a7e85fda35100c20eae7
+            archive: eidosc-1.7.0-linux-arm64.tar.gz
+            hash: a2182805eff0d6297a1a8b2801c5920f10c37fd4ad36dfd35c272c695dea28ae
             binary: eidosc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -75,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh release download eidosc-v1.6.0 --repo dlqw/Eidosc --pattern "$SDK"
+          gh release download eidosc-v1.7.0 --repo dlqw/Eidosc --pattern "$SDK"
           printf '%s  %s\n' "$SHA" "$SDK" | sha256sum --check
           mkdir sdk
           case "$SDK" in
@@ -110,6 +110,8 @@ jobs:
           Set-Location website
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run playground
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
 
   tools:
@@ -133,196 +135,27 @@ jobs:
   build-test:
     name: build-test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - windows-latest
-          - ubuntu-latest
-
-    env:
-      DOTNET_NOLOGO: "1"
-      EIDOS_TEST_BASE_PATH: ${{ github.workspace }}
-
+        os: [windows-latest, ubuntu-latest]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          path: Eidosc
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-
-      - name: Install LLVM on Linux
-        if: runner.os == 'Linux'
+      - name: Build Eidosup and Bindgen
+        run: dotnet build Eidosc.sln /p:UseSharedCompilation=false /nr:false
+      - name: Verify Eidosup
+        run: dotnet test src/Eidosc.Tests/Eidosc.Tests.csproj --no-build
+      - name: Verify distribution automation
+        shell: pwsh
+        run: ./scripts/release/Test-ReleaseAutomation.ps1
+      - name: Check tool entry points
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm lld
-
-      - name: Install LLVM on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install llvm -y --no-progress
-          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-
-      - name: Print toolchain versions
-        shell: pwsh
-        run: |
-          dotnet --info
-          clang --version
-          if (Get-Command llc -ErrorAction SilentlyContinue) { llc --version }
-
-      - name: Build solution
-        run: dotnet build Eidosc/Eidosc.sln /p:UseSharedCompilation=false /nr:false
-
-      - name: Verify product versions
-        shell: pwsh
-        run: ./Eidosc/scripts/versioning/verify-versions.ps1
-
-      - name: Test release automation
-        shell: pwsh
-        run: ./Eidosc/scripts/release/Test-ReleaseAutomation.ps1
-
-      - name: Run stable verification suite
-        run: >
-          dotnet test Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          --no-build
-          --filter
-          "FullyQualifiedName~Eidosup|FullyQualifiedName~InfoCommandTests|FullyQualifiedName~MirValidatorTests|FullyQualifiedName~MirToLlvmConverterTests|FullyQualifiedName~MirOptimizerTests.CallerOwnedAggregate|FullyQualifiedName~MirOptimizerTests.UniqueRecordUpdate|FullyQualifiedName~MirOptimizerTests.RuntimeArrayRange|FullyQualifiedName~NativeCallerOwnedAggregate_NestedSeqUsesNoHeapAllocation|FullyQualifiedName~RuntimeEffectDispatch_MultiplePayloads_NativeSmoke|FullyQualifiedName~RuntimeEffectDispatch_NinePayloads_NativeSmoke|FullyQualifiedName~RuntimeEffectDispatch_WithThreePayloads_NativeSmoke|FullyQualifiedName~RuntimeContinuationFrameTake_NativeSmoke|FullyQualifiedName~StringLiteralInterning_NativeSmoke"
-          /p:UseSharedCompilation=false
-          /nr:false
-
-      - name: Gate call folding termination tests
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName call-folding-termination
-          -Filter "FullyQualifiedName~ConstantFoldingCallTests"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate recurrence proof and semantic equivalence tests
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName recurrence-soundness
-          -Filter "FullyQualifiedName~LinearRecursionAccumulatorPassTests"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate MIR inlining correctness tests
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName mir-inlining-soundness
-          -Filter "FullyQualifiedName~InliningTests|FullyQualifiedName~MirInliningShapeTests|FullyQualifiedName~MirOptimizerTests.Inlining_"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate traversable consumer specialization proof
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName traversable-consumer-specialization
-          -Filter "FullyQualifiedName~TraversableConsumerSpecializationPassTests"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate sequence fusion proofs and native equivalence
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName sequence-fusion-soundness
-          -Filter "FullyQualifiedName~SequencePipelineFusionPassTests|FullyQualifiedName~SeqMapFilter|FullyQualifiedName~SeqMapFold|FullyQualifiedName~SeqFoldLeft"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate caller-owned escape proof tests
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName caller-owned-escape-proof
-          -Filter "FullyQualifiedName~MirOptimizerTests.CallerOwnedAggregate"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate LLVM call attribute tests
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName llvm-call-attributes
-          -Filter "FullyQualifiedName~LlvmFunctionAttributeInferenceTests|FullyQualifiedName~CallAttributes_"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate call-layer checksum equivalence
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName call-layer-checksum
-          -Filter "FullyQualifiedName~CallLayerChecksum_WithAndWithoutMirOptimization_IsEquivalent"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate recurrence LLVM IR shape
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName recurrence-ir-shape
-          -Filter "FullyQualifiedName~LinearRecursionAccumulatorShapeTests"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate native allocation counts and inlining ownership
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName native-allocation-counts
-          -Filter "FullyQualifiedName~NativeStackPromotion_SmallCopyRecordInBranchAndLoop_PerformsNoHeapAllocations|FullyQualifiedName~NativeCallerOwnedAggregate_NestedSeqUsesNoHeapAllocation|FullyQualifiedName~Inlining_ManagedRecordIdentity_NativeSmoke_PreservesOwnership|FullyQualifiedName~NativeRuntimeArray_ManagedPushSetPopAndExtend_BalanceAllocations"
-          -NoBuild
-          -NoRestore
-
-      - name: Gate caller-owned stack lifetime with ASan
-        if: runner.os == 'Linux'
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/ci/run-required-test-shard.ps1
-          -Project Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          -ShardName caller-owned-asan
-          -Filter "FullyQualifiedName~NativeCallerOwnedAggregate_SeqContainedByReturnedRecord_HasNoStackUseAfterReturn"
-          -NoBuild
-          -NoRestore
-
-      - name: Run LSP performance gate
-        run: >
-          dotnet test Eidosc/src/Eidosc.Tests/Eidosc.Tests.csproj
-          --no-build
-          --filter "FullyQualifiedName~LspPerformanceGateTests"
-          /p:UseSharedCompilation=false
-          /nr:false
-
-      - name: Run performance profile gate
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: >
-          ./Eidosc/scripts/perf/run-benchmarks.ps1
-          -SkipBenchmarks
-          -GateThresholds Eidosc/scripts/perf/eidosc-local-thresholds.json
-          -ProfileIterations 1
-          -ProfileWarmup 0
-
-      - name: Smoke test eidosup help
-        run: dotnet run --project Eidosc/src/Eidosup -- --help
+          dotnet run --project src/Eidosup --no-build -- --help
+          dotnet run --project src/Eidosc.Bindgen --no-build -- --version

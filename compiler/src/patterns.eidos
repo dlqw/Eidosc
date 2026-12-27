@@ -52,7 +52,7 @@ constructor :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Result(
             (Some(Catalog.Symbol(_, variant, sig))) if (
                 Tree.form(variant) == Tree.Variant && width == size(parts(variant))
             ) => {
-                (next, ty) := Typing.instantiate(state, sig);
+                (next, ty) := Typing.instantiate(state, node, sig);
                 (args, result, _) := Ty.split(ty, width);
                 Ok((unify(scope, node, next, t, result)?, args))
             },

@@ -1,0 +1,280 @@
+use Llvm.{emit, line};
+use LlvmAbi.{out, repr, symbol};
+use Text.concat;
+
+// The runtime calls put synchronously, even on an empty field. Keep
+// both the environment and the current accumulator on the caller's
+// stack. A reference to an owned part can safely escape the callback.
+pub runtime :: Llvm.Code -> Llvm.Code {
+    (code) => Llvm.declare(code, "eidos_rt_split", "void", "ptr, i64, ptr, i64, ptr, ptr"),
+}
+
+inputs :: Llvm.Code -> Text -> Text -> Text -> (Llvm.Code, Text) {
+    (code, name, sep, source) => {
+        (setup, pattern) := match (name) {
+            ("Unicode.graphemes" | "#Unicode.graphemeCount" | "#Unicode.foldGraphemes" | "#Unicode.foldGraphemesBySize") => (code, "ptr null, i64 1"),
+            ("Text.lines" | "#Text.lineCount" | "#Text.foldLines" | "#Text.foldLinesBySize") => (code, "ptr null, i64 0"),
+            (_) => (emit(code, [
+                "  %delim = call ptr @text.data(ptr ", sep, ")\n",
+                "  %width = call i64 @text.length(ptr ", sep, ")\n"
+            ]), "ptr %delim, i64 %width"),
+        };
+        ready := emit(setup, [
+            "  %data = call ptr @text.data(ptr ", source, ")\n",
+            "  %length = call i64 @text.length(ptr ", source, ")\n",
+        ]);
+        (ready, concat([pattern, ", ptr %data, i64 %length"]))
+    },
+}
+
+scan :: Llvm.Code -> Text -> Text -> Text -> Text -> Option(Text) -> Llvm.Code {
+    (code, name, sep, source, put, last) => {
+        (setup, args) := inputs(code, name, sep, source);
+        (ready, call, bound) := match (last) {
+            (None) => (setup, "eidos_rt_split", ""),
+            (Some(end)) => {
+                decl := Llvm.declare(setup, "eidos_rt_split_until", "void", "ptr, i64, ptr, i64, ptr, ptr, i64");
+                (decl, "eidos_rt_split_until", concat([", ", end]))
+            },
+        };
+        line(ready, ["call void @", call, "(", args, ", ptr %sink, ptr @", put, bound, ")"])
+    },
+}
+
+pub count :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        init := Llvm.snippet(code, "text/view.ll");
+        seed := Llvm.declare(init, "eidos_rt_part_count", "i64", "ptr, i64, ptr, i64");
+        name := LlvmAbi.name(f);
+        key := match (TextFields.scan(name)) { (Some((src, _, _))) => src, (_) => name };
+        source := match (key) { ("#Text.splitCount" | "Text.split") => "%y", (_) => "%x" };
+        (ready, args) := inputs(seed, key, "%x", source);
+        end := line(ready, ["%total = call i64 @eidos_rt_part_count(", args, ")"]);
+        (done, output) := match (LlvmAbi.result(f)) {
+            (Ty.Tuple([_])) => (LlvmData.inline(end, "%row", out(f), None, false, ["i64 %total"]), "%row"),
+            (_) => (end, "%total"),
+        };
+        LlvmAbi.close(f, done, output, Items.indices(LlvmAbi.keys(f)))
+    },
+}
+
+// The runtime supplies a borrowed UTF-8 span. Copy only the bytes that
+// will be visible to the caller. No borrowed pointer escapes the callback.
+copyField :: bool -> Text {
+    (true) => concat([
+        "  %size = alloca i64\n  %p = call ptr @eidos_rt_trim(ptr %src, i64 %n, ptr %size)\n",
+        "  %len = load i64, ptr %size\n  %value = call ptr @text.copy(ptr %p, i64 %len)\n",
+    ]),
+    (false) => "  %value = call ptr @text.copy(ptr %src, i64 %n)\n",
+}
+
+storage :: Llvm.Code -> bool -> Llvm.Code {
+    (code, trim) => {
+        init := runtime(LlvmText.storage(code));
+        match (trim) {
+            (true) => Llvm.snippet(init, "text/trim.ll"),
+            (false) => init,
+        }
+    },
+}
+
+pub collect :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        name := LlvmAbi.name(f);
+        (source, trim, put) := match (TextFields.collect(name)) {
+            (Some(k)) => (k, true, "text.trimmedPart"),
+            (None) => (name, false, "text.part"),
+        };
+        (init, alloc) := Llvm.require(storage(code, trim), Llvm.ArrayNew(Ty.Name("Text")));
+        (start, push) := Llvm.require(init, Llvm.Push(Ty.Name("Text")));
+        part := Llvm.define(start, put, concat([
+            "define internal void @", put, "(ptr %sink, ptr %src, i64 %n) {\n",
+            copyField(trim), "  call {} @", push, "(ptr %sink, ptr %value)\n  ret void\n}\n",
+        ]));
+        seed := emit(part, [
+            "  %sink = alloca %builder\n  %initial = call ptr @", alloc, "(i64 0)\n",
+            "  store %builder zeroinitializer, ptr %sink\n  store ptr %initial, ptr %sink\n",
+        ]);
+        text := match (source) { ("Text.split") => "%y", (_) => "%x" };
+        result := scan(seed, source, "%x", text, put, None);
+        done := line(result, ["%result = load ptr, ptr %sink"]);
+        LlvmAbi.close(f, done, "%result", Items.indices(LlvmAbi.keys(f)))
+    },
+}
+
+// A dense request only needs the result tuple. For a sparse request,
+// pair each index with its destination and visit the pairs in order.
+// The tuple remains at offset zero in either layout.
+fieldSink :: Llvm.Code -> Text -> Text -> Array(Text) -> Llvm.Code {
+    (code, layout, result, positions) => {
+        alloc := emit(code, [
+            "  %sink = alloca ", layout, "\n  store ", result, " %empty, ptr %sink\n",
+        ]);
+        match (positions) {
+            ([]) => alloc,
+            ([arg]) => emit(alloc, [
+                "  %pos = getelementptr ", layout, ", ptr %sink, i32 0, i32 1\n",
+                "  store ", arg, ", ptr %pos\n",
+            ]),
+            (_) => {
+                init := emit(Llvm.snippet(alloc, "text/order.ll"), [
+                    "  %cur = getelementptr ", layout, ", ptr %sink, i32 0, i32 1\n",
+                    "  store i64 0, ptr %cur\n",
+                    "  %table = getelementptr ", layout, ", ptr %sink, i32 0, i32 2\n",
+                ]);
+                fold(match {
+                    (c, (i, arg)) => emit(c, [
+                        "  %out", show(i), " = getelementptr ", result, ", ptr %sink, i32 0, i32 ", show(i + 1), "\n",
+                        "  call void @text.request(ptr %table, i64 ", show(i), ", ", arg, ", ptr %out", show(i), ")\n",
+                    ]),
+                }, init, Items.indexed(positions))
+            },
+        }
+    },
+}
+
+fieldSlot :: Llvm.Code -> Text -> usize -> bool -> Llvm.Code {
+    (code, _, width, true) => emit(code, [
+        "  %keep = icmp ult i64 %i, ", show(width), "\n  br i1 %keep, label %save, label %done\nsave:\n",
+    ]),
+    (code, layout, 1, false) => emit(code, [
+        "  %pos = getelementptr ", layout, ", ptr %sink, i32 0, i32 1\n",
+        "  %wanted = load i64, ptr %pos\n  %keep = icmp eq i64 %i, %wanted\n",
+        "  br i1 %keep, label %save, label %done\nsave:\n",
+    ]),
+    (code, layout, width, false) => emit(code, [
+        "  %cur = getelementptr ", layout, ", ptr %sink, i32 0, i32 1\n",
+        "  %table = getelementptr ", layout, ", ptr %sink, i32 0, i32 2\n",
+        "  %j = load i64, ptr %cur\n  %more = icmp ult i64 %j, ", show(width),
+        "\n  br i1 %more, label %check, label %done\ncheck:\n",
+        "  %where = getelementptr {i64, ptr}, ptr %table, i64 %j\n",
+        "  %wanted = load i64, ptr %where\n  %keep = icmp eq i64 %i, %wanted\n",
+        "  br i1 %keep, label %save, label %done\nsave:\n",
+    ]),
+}
+
+// A repeated runtime index shares the first copy. Each result slot
+// owns one reference, just as if the caller had read the array twice.
+saveField :: Llvm.Code -> Text -> Text -> usize -> bool -> Llvm.Code {
+    (code, result, part, 1, _) => emit(code, [
+        "  %slot = getelementptr ", result, ", ptr %sink, i32 0, i32 1\n",
+        "  store ", part, " %some, ptr %slot\n  br label %done\n",
+    ]),
+    (code, result, part, _, true) => emit(code, [
+        "  %base = getelementptr ", result, ", ptr %sink, i32 0, i32 1\n",
+        "  %slot = getelementptr ", part, ", ptr %base, i64 %i\n",
+        "  store ", part, " %some, ptr %slot\n  br label %done\n",
+    ]),
+    (code, _, part, width, false) => emit(code, [
+        "  br label %fill\nfill:\n",
+        "  %k = phi i64 [ %j, %save ], [ %advance, %repeat ]\n",
+        "  %address = getelementptr {i64, ptr}, ptr %table, i64 %k, i32 1\n",
+        "  %slot = load ptr, ptr %address\n  store ", part, " %some, ptr %slot\n",
+        "  %advance = add i64 %k, 1\n  store i64 %advance, ptr %cur\n",
+        "  %again = icmp ult i64 %advance, ", show(width), "\n",
+        "  br i1 %again, label %compare, label %done\ncompare:\n",
+        "  %following = getelementptr {i64, ptr}, ptr %table, i64 %advance\n",
+        "  %at = load i64, ptr %following\n  %same = icmp eq i64 %at, %i\n",
+        "  br i1 %same, label %repeat, label %done\nrepeat:\n",
+        "  call void @rc.dup(ptr %value)\n  br label %fill\n",
+    ]),
+}
+
+// The count is followed by a homogeneous sequence of Option(Text) fields.
+// A synchronous callback owns no raw pointer after returning. Unrequested
+// fields only contribute to the count.
+pub fields :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) if (LlvmAbi.result(f) == Ty.Tuple([Ty.Name("usize")])) => count(f, code),
+    (f, code) => {
+        error := Ir.Invalid(0, "invalid native text fields");
+        (source, trim, prefix) := Option.toResult(error, TextFields.scan(LlvmAbi.name(f)))?;
+        width := match (LlvmAbi.result(f)) {
+            (Ty.Tuple(ts)) if (size(ts) > 1) => Ok(size(ts) - 1),
+            (_) => Err(error),
+        }?;
+        part := TextFields.field();
+        repr := Llvm.ty(LlvmAbi.context(f), 0, part)?;
+        put := concat([symbol(f), ".field"]);
+        start := storage(code, trim);
+        blank := LlvmAbi.variant(f, start, "%blank", part, "None", [])?;
+        slots := map(_ => concat([repr, " %blank"]), range(0, Int.wrapCast(width)));
+        zero := LlvmData.inline(blank, "%empty", out(f), None, false, Array.concat(["i64 0"], slots));
+        offset := match (source) { ("Text.split") => 2, (_) => 1 };
+        positions := Array.drop(offset, LlvmAbi.args(f));
+        layout := match (size(positions)) {
+            (0) => out(f),
+            (1) => concat(["{", out(f), ", i64}"]),
+            (_) => concat(["{", out(f), ", i64, [", show(width), " x {i64, ptr}]}"]),
+        };
+        seed := fieldSink(zero, layout, out(f), positions);
+        text := match (source) { ("Text.split") => "%y", (_) => "%x" };
+        // Use the maximum requested position as an inclusive bound.
+        // This also accepts usize.max without forming index + 1.
+        (ready, last) := match (prefix, size(positions)) {
+            (false, _) => (seed, None),
+            (true, 0) => (seed, Some(concat(["i64 ", show(width - 1)]))),
+            (true, 1) => (seed, positions[0]),
+            (true, n) => (emit(seed, [
+                "  %end = getelementptr {i64, ptr}, ptr %table, i64 ", show(n - 1), "\n",
+                "  %last = load i64, ptr %end\n",
+            ]), Some("i64 %last")),
+        };
+        result := scan(ready, source, "%x", text, put, last);
+        done := line(result, ["%result = load ", out(f), ", ptr %sink"]);
+        end := LlvmAbi.close(f, done, "%result", Items.indices(LlvmAbi.keys(f)))?;
+        count := emit(end, [
+            "}\ndefine internal void @", put, "(ptr %sink, ptr %src, i64 %n) {\nentry:\n",
+            "  %i = load i64, ptr %sink\n  %next = add i64 %i, 1\n  store i64 %next, ptr %sink\n",
+        ]);
+        dense := isEmpty(positions);
+        selected := fieldSlot(count, layout, width, dense);
+        value := emit(selected, [copyField(trim)]);
+        some := LlvmAbi.variant(f, value, "%some", part, "Some", ["ptr %value"])?;
+        saved := saveField(some, out(f), repr, width, dense);
+        Ok(emit(saved, ["done:\n  ret void\n"]))
+    },
+}
+
+pub reduce :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, callback) => {
+        name := LlvmAbi.name(f);
+        put := concat([symbol(f), ".part"]);
+        state := concat(["{", repr(f, 0), ", ", out(f), "}"]);
+        lengths := TextParts.nativeLengths(name);
+        base := match (lengths) {
+            (true) => Llvm.snippet(code, "text/view.ll"),
+            (false) => LlvmText.storage(code),
+        };
+        start := emit(runtime(base), [
+            "  %sink = alloca ", state, "\n",
+            "  %slot = getelementptr ", state, ", ptr %sink, i32 0, i32 1\n",
+            "  store ", repr(f, 0), " %x, ptr %sink\n  store ", out(f), " %y, ptr %slot\n"
+        ]);
+        (source, release) := match (name) {
+            ("#Text.foldSplit" | "#Text.foldSplitBySize") => ("%w", [0, 2, 3]),
+            (_) => ("%z", [0, 2]),
+        };
+        scanned := scan(start, name, "%z", source, put, None);
+        done := line(scanned, ["%total = load ", out(f), ", ptr %slot"]);
+        end := LlvmAbi.close(f, done, "%total", release)?;
+        item := emit(end, [
+            "}\ndefine internal void @", put, "(ptr %sink, ptr %src, i64 %n) {\nentry:\n",
+            "  %slot = getelementptr ", state, ", ptr %sink, i32 0, i32 1\n",
+            "  %x = load ", repr(f, 0), ", ptr %sink\n  %acc = load ", out(f), ", ptr %slot\n",
+            match (lengths) {
+                (true) => "",
+                (false) => "  %value = call ptr @text.copy(ptr %src, i64 %n)\n",
+            }
+        ]);
+        part := match (lengths) { (true) => "i64 %n", (false) => "ptr %value" };
+        called := LlvmLoop.invoke(f, item, callback, "%result", out(f), [
+            concat([out(f), " %acc"]), part
+        ])?;
+        saved := line(called, ["store ", out(f), " %result, ptr %slot"]);
+        final := match (!lengths && LlvmLoop.reads(callback)) {
+            (true) => NativeRefs.reference(LlvmAbi.context(f), 0, false, Ty.Name("Text"), "%value", saved),
+            (false) => Ok(saved),
+        }?;
+        Ok(line(final, ["ret void"]))
+    },
+}

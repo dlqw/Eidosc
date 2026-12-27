@@ -11,8 +11,13 @@ pub matchBody :: Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
         actual := Ty.Tuple(captures.append(sig));
         pattern := Ty.Tuple(map(ty(body), formals).append(signature(body)));
         all := Ty.Tuple(types(body).append(pattern));
-        (s, _, _, env) := Solve.instantiate(Solve.isolated(actual), [], all, []);
-        solved := Solve.unify(s, Ty.rename(env, pattern), actual)?;
-        Ok(Dict.mapValues(fn(_, t) { Solve.resolve(solved, t) }, env))
+        match (pattern == actual && isEmpty(Ty.variables(all))) {
+            (true) => Ok(Dict.empty()),
+            (false) => {
+                (s, _, _, env) := Solve.instantiate(Solve.isolated(actual), [], all, []);
+                solved := Solve.unify(s, Ty.rename(env, pattern), actual)?;
+                Ok(Dict.mapValues(fn(_, t) { Solve.resolve(solved, t) }, env))
+            },
+        }
     },
 }

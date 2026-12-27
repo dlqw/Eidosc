@@ -9,15 +9,15 @@ Identity :: union { Identity(Text, Text, usize, Text, Array((Text, Text))) }
 
 Parsed :: union { Parsed(Identity, Text, Array(Library.Decl)) }
 
-parse :: Dict.Map(Text, Parsed) -> Project.Unit -> Result(Driver.Failure, Parsed) {
+parse :: Dict.Map(Text, Parsed) -> Project.Unit -> Result(Driver.Failure, (Parsed, bool)) {
     (old, Project.Unit(name, owner, start, source, resources)) => {
         id := Identity(name, owner, start, source.path, resources);
         match (Dict.get(old, source.path)) {
             (Some(Parsed(before, text, items))) if (before == id && text == source.text) =>
-                Ok(Parsed(id, text, items)),
+                Ok((Parsed(id, text, items), true)),
             (_) => {
                 unit := Project.Unit(name, owner, start, source, resources);
-                Ok(Parsed(id, source.text, Library.parse(Library.User, [], unit)?))
+                Ok((Parsed(id, source.text, Library.parse(Library.User, [], unit)?), false))
             },
         }
     },
@@ -28,7 +28,15 @@ Base :: union {
         Option(Recheck.Frozen), Dict.Map(Text, Parsed), Array(Library.Decl))
 }
 
-Cache :: union {
+// A summary from disk and a partial dependency proof never qualify as
+// a complete in-memory program for tools or code generation.
+pub Image :: union {
+    Image(index: Names.Index, decls: Array(Library.Decl), typed: Groups.Checked,
+        ir: Ir.Module, macros: MacroCache.Cache, evidence: BuildTypes.EvidenceCache,
+        warnings: Array(Text), calls: StaticCalls.Cache)
+}
+
+pub Cache :: opaque union {
     Cache(
         Text,
         Array(Text),
@@ -38,12 +46,14 @@ Cache :: union {
         Dict.Map(Text, Tree.Node),
         Dict.Map(Text, Lower.Entry),
         Array(Text),
-        Option(Base)
+        usize,
+        Option(Base),
+        Option(Image)
     )
 }
 
-empty :: () -> Cache {
-    () => Cache("", [], [], None, [], Dict.empty(), Dict.empty(), [], None),
+pub empty :: () -> Cache {
+    () => Cache("", [], [], None, [], Dict.empty(), Dict.empty(), [], 0, None, None),
 }
 
 // Reuse resolution only when names, owners, imports, visibility and all
@@ -65,41 +75,35 @@ header :: Library.Decl -> Interface {
     },
 }
 
-resolveFile :: Names.Index -> (Library.Decl, Library.Decl) -> Result(Driver.Failure, Library.Decl) {
-    (_, (Library.Decl(_, a, _, _), Library.Decl(kind, b, scope, n))) if (a == b) =>
-        Ok(Library.Decl(kind, b, scope, n)),
-    (index, (d, _)) => Resolve.resolve(index, d),
+// Parsing checks module, owner, byte base, path, text and resources
+// once per file. Rechecking its byte array for every declaration would
+// make resolution quadratic in large unchanged source files.
+resolveFile :: Names.Index -> Set.Set(Text) -> (Library.Decl, Library.Decl) -> Result(Driver.Failure, Library.Decl) {
+    (_, unchanged, (Library.Decl(_, Project.Unit(_, _, _, source, _), _, _),
+        Library.Decl(kind, Project.Unit(name, owner, at, old, refs), scope, n)))
+        if (source.path == old.path && Set.contains(unchanged, source.path)) =>
+        Ok(Library.Decl(kind, Project.Unit(name, owner, at, old, refs), scope, n)),
+    (index, _, (d, _)) => Resolve.resolve(index, d),
 }
 
-snapshot :: Array((Text, Text)) -> Text ->{IO} Result(Driver.Failure, Source.Buffer) {
-    (sources, path) => match (Array.find(match { ((file, _)) => file == path }, sources)) {
-        (Some((_, text))) => Ok(Source.fromText(path, text)),
-        (None) => Err(Driver.Failure(1, Text.concat(["missing SDK source ", path]))),
-    },
-}
-
-resolve :: Array((Text, Text)) -> Option(Base) -> Array(Interface) -> Array(Library.Decl) ->{IO} Result(
-    Driver.Failure, (Names.Index, Array(Library.Decl), Resolve.Program, Option(Recheck.Frozen))
+resolve :: Array((Text, Text)) -> Set.Set(Text) -> Option(Base) -> Array(Interface) -> Array(Library.Decl) ->{IO} Result(
+    Driver.Failure, (Names.Index, Array(Library.Decl), Names.Index, Array(Library.Decl), Option(Recheck.Frozen))
 ) {
-    (_, Some(Base(isolated, library, resolved, previous, frozen, _, readyUsers)), headers, users) if (
+    (_, unchanged, Some(Base(isolated, library, resolved, previous, frozen, _, readyUsers)), headers, users) if (
         previous == headers && size(resolved) == size(library) &&
-        size(readyUsers) == size(filter(d => Tree.form(Library.node(d)) != Tree.Import, users)) &&
-        Array.all(
-            d => Tree.form(Library.node(d)) != Tree.Alias, users
-        )
+        size(readyUsers) == size(filter(d => Tree.form(Library.node(d)) != Tree.Import, users))
     ) => {
         (index, all) := Names.extend(isolated, library, users)?;
-        local := Array.tryMap(resolveFile(index), Array.zip(Array.drop(size(library), all), readyUsers))?;
-        ready := Aliases.expand(index, Items.concat(resolved, local))?;
-        Ok((isolated, library, ready, frozen))
+        local := Array.tryMap(resolveFile(index, unchanged), Array.zip(Array.drop(size(library), all), readyUsers))?;
+        Ok((isolated, library, index, Items.concat(resolved, local), frozen))
     },
-    (sources, base, _, users) => {
+    (sources, _, base, _, users) => {
         library := match (base) {
             (Some(Base(_, items, _, _, _, _, _))) => Ok(items),
-            (None) => Library.loadWith(snapshot(sources)),
+            (None) => Library.loadWith(Library.snapshot(sources)),
         }?;
-        (isolated, items, ready) := Resolve.indexed(library, users)?;
-        Ok((isolated, items, ready, None))
+        (isolated, index, ready) := Resolve.raw(library, users)?;
+        Ok((isolated, library, index, ready, None))
     },
 }
 
@@ -117,7 +121,7 @@ interface :: Library.Decl -> Interface {
 }
 
 staged :: Tree.Node -> bool {
-    (node) => Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.MacroCall, node),
+    (node) => Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.MacroCall || Tree.form(n) == Tree.TypedCall, node),
 }
 
 changed :: Dict.Map(Text, Tree.Node) -> Library.Decl -> Option(Text) {
@@ -133,7 +137,7 @@ changed :: Dict.Map(Text, Tree.Node) -> Library.Decl -> Option(Text) {
     },
 }
 
-candidates :: Dict.Map(Text, Tree.Node) -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Dict.Map(Text, Lower.Entry) {
+candidates :: Dict.Map(Text, Tree.Node) -> Array(Library.Decl) -> Dict.Map(Text, a) -> Dict.Map(Text, a) {
     (_, _, old) if (Dict.isEmpty(old)) => old,
     (original, decls, old) => {
         functions := filter(
@@ -152,129 +156,298 @@ candidates :: Dict.Map(Text, Tree.Node) -> Array(Library.Decl) -> Dict.Map(Text,
     },
 }
 
-check :: Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
-    (project, Cache(digest, paths, sources, stage, shapes, original, entries, warnings, base)) => {
+pub sources :: Cache -> Array((Text, Text)) {
+    (Cache(_, _, files, _, _, _, _, _, _, _, _)) => files,
+}
+
+pub image :: Cache -> Option(Image) {
+    (Cache(_, _, _, _, _, _, _, _, _, _, value)) => value,
+}
+
+pub native :: bool -> bool -> Cache ->{IO} Cache {
+    (timed, stats, Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(info))) => {
+        before := BuildTime.start(timed);
+        proofs := BuildTypes.prepare(info.decls, info.typed, info.evidence);
+        start := BuildTime.report(before, "check nativeEvidence");
+        // Retain only a complete pass. On failure the ordinary native
+        // path will report the error with the requested build options.
+        calls := match (StaticCalls.resident(info.ir, info.calls)) {
+            (Ok((cache, total, hits))) => {
+                _ := match (stats) {
+                    (true) => Console.errorText(Text.concat([
+                        "closure cache candidates=", show(total), " reusedClosures=", show(hits), "\n"
+                    ])),
+                    (false) => true,
+                };
+                cache
+            },
+            (Err(_)) => StaticCalls.empty(),
+        };
+        _ := BuildTime.report(start, "check nativeClosures");
+        next := info with { evidence = proofs, calls = calls };
+        Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(next))
+    },
+    (_, _, other) => other,
+}
+
+pub resident :: bool -> Array((Text, Text)) -> Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
+    (timed, sdk, project, cache) => {
+        flags := ["--incremental", "--no-cache", "--json"];
+        check(Some(sdk), None, match (timed) {
+            (true) => flags.append("--timings"),
+            (false) => flags,
+        }, project, cache)
+    },
+}
+
+check :: Option(Array((Text, Text))) -> Option(Text) -> Array(Text) -> Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
+    (sdk, dir, flags, project, Cache(digest, paths, sources, stage, shapes, original, entries, warnings, count, base, image)) => {
+        timed := contains("--timings", flags) && contains("--incremental", flags);
+        start := BuildTime.start(timed);
         inputs := Result.mapError(Driver.Failure(1), Project.protected(project))?;
         fingerprint := Project.fingerprint(project);
-        current := Library.inputs()?;
+        resident := Option.isSome(sdk);
+        current := match (sdk) {
+            (Some(snapshot)) => Ok(snapshot),
+            (None) => Library.inputs(),
+        }?;
         valid := current == sources;
         match {
             (true) => Ok(
                 (
-                    Cache(digest, paths, sources, stage, shapes, original, entries, warnings, base),
+                    Cache(digest, paths, sources, stage, shapes, original, entries, warnings, count, base, image),
                     warnings,
                     "unchanged",
-                    size(entries)
+                    count
                 )
             ),
             (false) => {
-                prior := match (valid && inputs == paths) {
-                    (true) => base,
-                    (false) => None,
+                store := CheckStore.select(dir, flags, project, inputs, current);
+                disk := match (base) {
+                    (None) => CheckStore.hit(store, fingerprint),
+                    (Some(_)) => None,
                 };
-                before := match (prior) {
-                    (Some(Base(_, _, _, _, _, units, _))) => units,
-                    (None) => Dict.empty(),
-                };
-                parsed := Array.tryMap(parse(before), Project.files(project))?;
-                units := fold(
-                    match {
-                        (table, Parsed(Identity(m, owner, at, path, resources), text, items)) =>
-                            Dict.insert(table, path, Parsed(Identity(m, owner, at, path, resources), text, items)),
-                    },
-                    Dict.empty(),
-                    parsed
-                );
-                stable := Array.all(
-                    match {
-                        (Parsed(Identity(m, owner, at, path, resources), _, _)) => match (Dict.get(before, path)) {
-                            (Some(Parsed(id, _, _))) => id == Identity(m, owner, at, path, resources),
-                            (None) => false,
-                        },
-                    },
-                    parsed
-                ) && size(units) == size(before);
-                users := Array.flatMap(match { (Parsed(_, _, items)) => items }, parsed);
-                headers := map(header, users);
-                (isolated, library, program, frozen) := resolve(current, prior, headers, users)?;
-                (resolved, readyUsers) := match (program) {
-                    (Resolve.Program(_, items, _)) => Array.partition(d => Library.origin(d) != Library.User, items),
-                };
-                previous := match {
-                    (true) => stage,
-                    (false) => None,
-                }(valid);
-                (machine, next) := Schedule.prepare(isolated, library, program, previous)?;
-                expanded := Schedule.applyEngine(machine, program)?;
-                decls := match {
-                    (Resolve.Program(_, items, _)) => items,
-                }(expanded);
-                keys := map(interface, decls);
-                compatible := stable && shapes == keys;
-                local := filter(d => Library.executable(d, false), decls);
-                (checked, saved, hits, proof) := match (frozen) {
-                    (Some(snapshot)) if (compatible && Recheck.eligible(local)) => {
-                        old := candidates(original, local, entries);
-                        Recheck.verify(snapshot, expanded, old)
-                    },
-                    (_) => {
-                        old := match (compatible) {
-                            (true) => candidates(original, decls, entries),
-                            (false) => Dict.empty(),
+                match (disk) {
+                    (Some((count, messages))) => Ok((
+                        Cache(fingerprint, inputs, current, None, [], Dict.empty(), Dict.empty(), messages, count, None, None),
+                        messages, "unchanged", count
+                    )),
+                    (None) => {
+                        parsing := BuildTime.report(start, "check inputs");
+                        prior := match (valid && inputs == paths) {
+                            (true) => base,
+                            (false) => None,
                         };
-                        (_, checked) := Groups.cached(expanded, true, Lower.saved(old))?;
-                        (m, saved, hits) := Lower.cached(checked, old)?;
-                        proof := Recheck.first(checked, m, saved)?;
-                        Ok((checked, saved, hits, proof))
+                        before := match (prior) {
+                            (Some(Base(_, _, _, _, _, units, _))) => units,
+                            (None) => Dict.empty(),
+                        };
+                        files := Array.tryMap(parse(before), Project.files(project))?;
+                        parsed := map(match { ((item, _)) => item }, files);
+                        shared := Items.set(Array.filterMap(match {
+                            ((Parsed(Identity(_, _, _, path, _), _, _), true)) => Some(path),
+                            (_) => None,
+                        }, files));
+                        units := fold(
+                            match {
+                                (table, Parsed(Identity(m, owner, at, path, resources), text, items)) =>
+                                    Dict.insert(table, path, Parsed(Identity(m, owner, at, path, resources), text, items)),
+                            },
+                            Dict.empty(),
+                            parsed
+                        );
+                        unchanged := match (size(units) == size(files)) {
+                            (true) => shared,
+                            (false) => Set.empty(),
+                        };
+                        stable := Array.all(
+                            match {
+                                (Parsed(Identity(m, owner, at, path, _), _, _)) => match (Dict.get(before, path)) {
+                                    // Resource content is observed by macro reads. Reparse
+                                    // its owner, but keep unrelated type and IR proofs.
+                                    (Some(Parsed(Identity(n, scope, pos, file, _), _, _))) =>
+                                        m == n && owner == scope && at == pos && path == file,
+                                    (None) => false,
+                                },
+                            },
+                            parsed
+                        ) && size(units) == size(before);
+                        users := Array.flatMap(match { (Parsed(_, _, items)) => items }, parsed);
+                        headers := map(header, users);
+                        resolving := BuildTime.report(parsing, "check parse");
+                        (isolated, library, index, rawItems, frozen) := resolve(current, unchanged, prior, headers, users)?;
+                        (resolved, readyUsers) := Array.partition(d => Library.origin(d) != Library.User, rawItems);
+                        aliases := BuildTime.report(resolving, "check resolve");
+                        program := Aliases.expand(index, rawItems)?;
+                        previous := match {
+                            (true) => stage,
+                            (false) => None,
+                        }(valid);
+                        expanding := BuildTime.report(aliases, "check aliases");
+                        (expanded, next) := match (program) {
+                            (Resolve.Program(_, items, _)) if (resident && Schedule.required(program)) => {
+                                last := match (prior, image) {
+                                    (Some(_), Some(priorImage)) => priorImage.macros,
+                                    (_, _) => MacroCache.disabled(),
+                                };
+                                macros := MacroCache.resume(Project.files(project), last, items);
+                                Schedule.resume(macros, isolated, library, program, previous)
+                            },
+                            (_) => Schedule.stored(
+                                store, contains("--explain-cache", flags), isolated, library, program, previous
+                            ),
+                        }?;
+                        (decls, syntax) := match {
+                            (Resolve.Program(_, items, pass)) => (items, Expand.cache(pass)),
+                        }(expanded);
+                        planning := BuildTime.report(expanding, "check expand");
+                        keys := map(interface, decls);
+                        compatible := stable && shapes == keys;
+                        local := filter(d => Library.executable(d, false), decls);
+                        plan := CheckStore.plan(store, local, decls);
+                        subset := match (base) {
+                            (None) => CheckSlice.verify(contains("--explain-cache", flags), store, plan, local, expanded),
+                            (Some(_)) => None,
+                        };
+                        match (contains("--explain-cache", flags), subset, base) {
+                            (true, None, None) => CheckStore.explain(match (store) {
+                                (CheckStore.Off) => ["check storage disabled"],
+                                (_) => ["no compatible dependency record"],
+                            }),
+                            (true, _, Some(_)) => CheckStore.explain(["rechecking the in-memory project"]),
+                            (_, _, _) => (),
+                        };
+                        (checked, saved, hits, (proof, code, dirty), expansions) := match (subset, frozen) {
+                            (Some((fresh, reused, _, _)), _) => Ok((fresh, Dict.empty(), reused, (None, None, None), syntax)),
+                            // A one-shot process cannot reuse an in-memory IR snapshot.
+                            (None, _) if (!contains("--incremental", flags)) => {
+                                (after, result) := Groups.staged(expanded, true)?;
+                                _ := Lower.build(result)?;
+                                Ok((result, Dict.empty(), 0, (None, None, None), Expand.cache(after)))
+                            },
+                            (None, Some(snapshot)) if (compatible && Recheck.eligible(local)) =>
+                                Recheck.verify(planning, snapshot, expanded, original, entries),
+                            (_, _) => {
+                                old := match (compatible) {
+                                    (true) => candidates(original, decls, entries),
+                                    (false) => Dict.empty(),
+                                };
+                                solving := BuildTime.report(planning, "check dependencies");
+                                (after, checked, reused) := Groups.cached(expanded, true, Lower.saved(old))?;
+                                lowering := BuildTime.report(solving, "check solve");
+                                (m, saved, hits) := Lower.cached(checked, Recheck.retained(old, reused))?;
+                                optimizing := BuildTime.report(lowering, "check lower");
+                                (proof, verified) := Recheck.first(checked, m, saved)?;
+                                _ := BuildTime.report(optimizing, "check optimizeAll");
+                                Ok((checked, saved, hits, (proof, Some(verified), None), Expand.cache(after)))
+                            },
+                        }?;
+                        reports := BuildTime.start(timed);
+                        issues := Warnings.changed(checked, dirty, isEmpty(warnings));
+                        messages := match (contains("--json", flags)) {
+                            (true) => map(CheckReport.issue("warning"), issues),
+                            (false) => map(Driver.describe, issues),
+                        };
+                        count := size(filter(
+                            d => Library.executable(d, true) && Tree.form(Library.node(d)) == Tree.Function, decls
+                        ));
+                        proofs := Option.map(match { ((_, _, items, _)) => items }, subset);
+                        _ := match (subset, contains("--cache-stats", flags)) {
+                            (Some((_, _, _, reused)), true) => Console.errorText(Text.concat([
+                                "check cache reusedDependencyModules=", show(reused), "\n"
+                            ])),
+                            (_, _) => true,
+                        };
+                        MacroCache.publish(store, contains("--cache-stats", flags), expansions);
+                        CheckStore.publish(store, fingerprint, messages, plan, count, checked, local, proofs);
+                        verified := Base(isolated, library, resolved, headers, proof, units, readyUsers);
+                        raw := fold(
+                            fn(m, d) { Dict.insert(m, Library.key(d), Library.node(d)) },
+                            Dict.empty(),
+                            filter(d => Tree.form(Library.node(d)) == Tree.Function, decls)
+                        );
+                        full := match (subset) {
+                            (Some(_)) => None,
+                            (None) => Some(verified),
+                        };
+                        ready := match (code, expanded) {
+                            (Some(m), Resolve.Program(index, _, _)) if (resident) => {
+                                priorProofs := match (dirty, image) {
+                                    (Some(changes), Some(info)) => BuildTypes.invalidate(changes, info.evidence),
+                                    (_, _) => BuildTypes.empty(),
+                                };
+                                priorCalls := match (dirty, image) {
+                                    (Some(changes), Some(info)) => StaticCalls.invalidate(changes, info.calls),
+                                    (_, _) => StaticCalls.empty(),
+                                };
+                                Some(Image(index, decls, checked, m, MacroCache.retain(expansions), priorProofs, messages, priorCalls))
+                            },
+                            (_, _) => None,
+                        };
+                        cache := Cache(fingerprint, inputs, current, next, keys, raw, saved, messages, count, full, ready);
+                        mode := match {
+                            (true) => "partial",
+                            (false) => "miss",
+                        }(hits != 0);
+                        _ := BuildTime.report(reports, "check reports");
+                        Ok((cache, messages, mode, hits))
                     },
-                }?;
-                messages := map(Driver.describe, Warnings.collect(checked));
-                verified := Base(isolated, library, resolved, headers, proof, units, readyUsers);
-                raw := fold(
-                    fn(m, d) { Dict.insert(m, Library.key(d), Library.node(d)) },
-                    Dict.empty(),
-                    filter(d => Tree.form(Library.node(d)) == Tree.Function, decls)
-                );
-                cache := Cache(fingerprint, inputs, current, next, keys, raw, saved, messages, Some(verified));
-                mode := match {
-                    (true) => "partial",
-                    (false) => "miss",
-                }(hits != 0);
-                Ok((cache, messages, mode, hits))
+                }
             },
-        }(valid && inputs == paths && fingerprint == digest)
+        }(valid && inputs == paths && fingerprint == digest && (!resident || Option.isSome(image)))
     },
 }
 
-request :: Text -> Array(Text) -> Cache ->{IO} Result(
-    Driver.Failure,
-    (Cache, Array(Text), Text, usize)
+load :: Text -> Array(Text) ->{IO} Result(Text, Project.Loaded) {
+    (path, flags) => Project.load(path, contains("--locked", flags), false, contains("--offline", flags)),
+}
+
+repair :: Text -> Array(Text) -> Result(Text, Project.Loaded) ->{IO} (Array(Text), Result(Text, Project.Loaded)) {
+    (path, flags, Ok(project)) if (contains("--fix", flags)) => match (
+        FormatProject.rewrite(Repair.rewrite, Project.files(project))
+    ) {
+        (Err(reason)) => ([], Err(reason)),
+        (Ok(files)) if (isEmpty(files)) => ([], Ok(project)),
+        (Ok(files)) => (files, load(path, flags)),
+    },
+    (_, _, other) => ([], other),
+}
+
+pub prepare :: Text -> Array(Text) ->{IO} (Array(Text), Result(Text, Project.Loaded)) {
+    (path, flags) => repair(path, flags, load(path, flags)),
+}
+
+request :: Option(Text) -> Text -> Array(Text) -> Cache ->{IO} (
+    Array(Text), Result((Array(Project.Unit), Array(Driver.Failure)), (Cache, Array(Text), Text, usize))
 ) {
-    (path, flags, cache) => {
-        loaded := Project.load(
-            path,
-            contains("--locked", flags),
-            false,
-            contains("--offline", flags)
-        );
-        check(Result.mapError(Driver.Failure(1), loaded)?, cache)
+    (dir, path, flags, cache) => {
+        (fixed, loaded) := prepare(path, flags);
+        result := match (loaded) {
+            (Err(msg)) => Err(([], [Driver.Failure(1, msg)])),
+            (Ok(project)) => match (check(None, dir, flags, project, cache)) {
+                (Ok(answer)) => Ok(answer),
+                (Err(reason)) => Err((Project.files(project), Diagnostics.collect(project, reason))),
+            },
+        };
+        (fixed, result)
     },
 }
 
 // Each LF requests a new snapshot. A failure keeps the last verified one.
 // The caller can close stdin at any time, including after a failed edit.
 @tailrec
-loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
-    (path, flags, cache) => {
+loop :: Option(Text) -> Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
+    (dir, path, flags, cache) => {
         data := Option.toResult(
             Driver.Failure(1, "cannot read check request"),
             Console.readBytes(1)
         )?;
         match {
             (None) => Ok(()),
-            (Some(13)) => loop(path, flags, cache),
+            (Some(13)) => loop(dir, path, flags, cache),
             (Some(10)) => {
                 start := Clock.monotonicNanos();
+                (fixed, result) := request(dir, path, flags, cache);
                 (next, messages, mode, hits, status) := match {
                     (Ok((verified, warnings, kind, count))) => (
                         verified,
@@ -283,8 +456,9 @@ loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
                         count,
                         "0"
                     ),
-                    (Err(e)) => (cache, [Driver.describe(e)], "error", 0, "1"),
-                }(request(path, flags, cache));
+                    (Err((_, errors))) => (cache, map(Driver.describe, errors), "error", 0, "1"),
+                }(result);
+                stats(flags, mode, hits);
                 fields := [
                     ("status", status),
                     ("cache", Text.jsonString(mode)),
@@ -295,14 +469,109 @@ loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
                     (true, Some(a), Some(b)) => fields.append(("elapsedNanos", show(b - a))),
                     (_, _, _) => fields,
                 }(contains("--timings", flags), start, Clock.monotonicNanos());
-                Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
-                loop(path, flags, next)
+                Driver.output(Text.concat([Rpc.object(CheckReport.fixed(fixed, report)), "\n"]))?;
+                loop(dir, path, flags, next)
             },
             (_) => Err(Driver.Failure(2, "incremental check expects an empty line per request")),
         }(data.at(0))
     },
 }
 
-pub serve :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
-    (path, flags) => loop(path, flags, empty()),
+stats :: Array(Text) -> Text -> usize ->{IO} () {
+    (flags, mode, hits) => {
+        match (mode == "unchanged" && contains("--explain-cache", flags)) {
+            (true) => CheckStore.explain(["all check inputs verified"]),
+            (false) => (),
+        };
+        reportHits(flags, mode, hits)
+    },
+}
+
+reportHits :: Array(Text) -> Text -> usize ->{IO} () {
+    (flags, mode, hits) if (contains("--cache-stats", flags)) => {
+        _ := Console.errorText(Text.concat(["check cache ", mode, " reusedFunctions=", show(hits), "\n"]));
+        ()
+    },
+    (_, _, _) => (),
+}
+
+print :: () -> Text ->{IO} () {
+    ((), text) => {
+        _ := Console.errorText(Text.concat([text, "\n"]));
+        ()
+    },
+}
+
+pub reportFixed :: Array(Text) ->{IO} () {
+    (fixed) => Array.foldLeft(print, (), map(file => Text.concat(["fixed ", file]), fixed)),
+}
+
+single :: Option(Text) -> Text -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (dir, path, flags) => {
+        start := Clock.monotonicNanos();
+        (fixed, result) := request(dir, path, flags, empty());
+        match (contains("--timings", flags), start, Clock.monotonicNanos()) {
+            (true, Some(a), Some(b)) if (b >= a) => {
+                _ := Console.errorText(Text.concat(["check total ", show(b - a), " ns\n"]));
+                ()
+            },
+            (_, _, _) => (),
+        };
+        match (contains("--json", flags)) {
+            (false) => reportFixed(fixed),
+            (true) => (),
+        };
+        match (result, contains("--json", flags)) {
+            (Err((_, errors)), false) => Err(Driver.Batch(errors)),
+            (Err((units, errors)), true) => CheckReport.reply(fixed, false, map(CheckReport.diagnostic(units), errors)),
+            (Ok((_, messages, mode, hits)), json) => {
+                stats(flags, mode, hits);
+                match (json) {
+                    (true) => CheckReport.reply(fixed, true, messages),
+                    (false) => {
+                        Array.foldLeft(print, (), messages);
+                        Ok(0)
+                    },
+                }
+            },
+        }
+    },
+}
+
+@tailrec
+pub options :: Option(Text) -> Array(Text) -> Array(Text) -> Result(Driver.Failure, (Option(Text), Array(Text))) {
+    (dir, args, out) => match (args.at(0), args.at(1)) {
+        (None, _) => Ok((dir, out)),
+        (Some("--cache-dir"), Some(folder)) if (
+            folder != "" && !startsWith("-", folder) && dir == None
+        ) => options(Some(folder), Array.drop(2, args), out),
+        (Some("--cache-dir"), _) => Err(Driver.Failure(2, "expected one directory after --cache-dir")),
+        (Some(arg), _) => options(dir, Array.drop(1, args), out.append(arg)),
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        (dir, rest) := options(None, args, [])?;
+        (flags, supplied) := Array.partition(startsWith("-"), rest);
+        paths := match (isEmpty(supplied), File.metadata("Eidos.toml")) {
+            (true, Ok(File.Metadata(_, _, true, _, _))) => ["."],
+            (_, _) => supplied,
+        };
+        match (paths.at(0), size(paths)) {
+            (_, _) if (Array.any(s => !contains(s, Guide.projectFlags("check")), flags)) => Err(
+                Driver.Failure(2, "unknown check option")
+            ),
+            (_, _) if (contains("--json", flags) && Items.overlap(flags, ["--timings", "--incremental"])) =>
+                Err(Driver.Failure(2, "--json cannot be combined with --timings or --incremental")),
+            (_, _) if (dir != None && contains("--no-cache", flags)) =>
+                Err(Driver.Failure(2, "--cache-dir cannot be combined with --no-cache")),
+            (Some(path), 1) if (contains("--incremental", flags)) => {
+                loop(dir, path, flags, empty())?;
+                Ok(0)
+            },
+            (Some(path), 1) => single(dir, path, flags),
+            (_, _) => Err(Driver.Failure(2, "expected a project path")),
+        }
+    },
 }

@@ -1,0 +1,236 @@
+// Keep ordinary library calls in shared IR. The interpreter and other
+// backends always have the same definitions, including their effects.
+// Only the native backend replaces direct calls to these exact definitions.
+use Ir.reg;
+
+pub producer :: Text -> bool {
+    (key) => key == "Text.lines" || key == "Text.split" || key == "Unicode.graphemes",
+}
+
+pub count :: Text -> bool {
+    (key) => key == "Text.lineCount" || key == "Text.splitCount" || key == "Unicode.graphemeCount",
+}
+
+pub sized :: Text -> Option(Text) {
+    ("Text.foldLines") => Some("Text.foldLinesBySize"),
+    ("Text.foldSplit") => Some("Text.foldSplitBySize"),
+    ("Unicode.foldGraphemes") => Some("Unicode.foldGraphemesBySize"),
+    (_) => None,
+}
+
+pub lengths :: Text -> bool {
+    (k) => k == "Text.foldLinesBySize" || k == "Text.foldSplitBySize" || k == "Unicode.foldGraphemesBySize",
+}
+
+pub nativeLengths :: Text -> bool {
+    (k) => k == "#Text.foldLinesBySize" || k == "#Text.foldSplitBySize" || k == "#Unicode.foldGraphemesBySize",
+}
+
+pub builtinLength :: Ir.Module -> bool {
+    (m) => supplied(m, "Text.byteLength", Library.Builtin),
+}
+
+pub operation :: Text -> bool {
+    (key) => count(key) || sized(key) != None || lengths(key) || key == "Unicode.validPrefix",
+}
+
+pub reduces :: Text -> bool {
+    (key) => key == "#Text.foldLines" || key == "#Text.foldSplit" || key == "#Unicode.foldGraphemes" || nativeLengths(key),
+}
+
+pub counts :: Text -> bool {
+    (key) => key == "#Text.lineCount" || key == "#Text.splitCount" || key == "#Unicode.graphemeCount",
+}
+
+// The portable definition and the replacement must have the same
+// behavior. Check both sides of fusion against the resolved syntax.
+// This also handles a sysroot whose methods kept their old signatures.
+params :: Tree.Node -> Option((Array(Text), Tree.Node)) {
+    (n) => match (Catalog.branches(n)) {
+        ([Tree.Node(Tree.Branch, _, _, _, [Tree.Node(Tree.ArgumentList, _, _, _, ps), body])])
+            if (Array.all(p => Tree.form(p) == Tree.Bind && isEmpty(Tree.parts(p)), ps)) =>
+            Some((map(Tree.value, ps), body)),
+        (_) => None,
+    },
+}
+
+called :: Text -> Tree.Node -> Option(Array(Tree.Node)) {
+    (key, Tree.Node(Tree.Call, _, _, _, args)) => match (args[0]) {
+        (Some(Tree.Node(Tree.Variable, _, _, name, []))) if (name == key) => Some(Array.drop(1, args)),
+        (_) => None,
+    },
+    (_, _) => None,
+}
+
+argument :: Text -> Tree.Node -> bool {
+    (param, Tree.Node(Tree.Variable, _, _, name, [])) => name == param,
+    (_, _) => false,
+}
+
+source :: Text -> Array(Text) -> Tree.Node -> bool {
+    (key, ps, expression) => match (called(key, expression)) {
+        (Some(xs)) => size(xs) == size(ps) &&
+            Array.all(x => Tree.form(x) == Tree.Variable && isEmpty(Tree.parts(x)), xs) &&
+            map(Tree.value, xs) == ps,
+        (_) => false,
+    },
+}
+
+bySize :: Text -> Tree.Node -> bool {
+    (step, n) if (Tree.form(n) == Tree.Lambda) => match (params(n)) {
+        (Some(([acc, part], Tree.Node(Tree.Block, _, _, _, [body])))) if (
+            acc != step && part != step
+        ) => match (called(step, body)) {
+            (Some([s, len])) => argument(acc, s) && source("Text.byteLength", [part], len),
+            (_) => false,
+        },
+        (_) => false,
+    },
+    (_, _) => false,
+}
+
+matches :: Text -> Array(Text) -> Tree.Node -> bool {
+    ("Unicode.validPrefix", [xs], body) => match (called("Unicode.prefixFrom", body)) {
+        (Some([bytes, Tree.Node(Tree.Literal, _, _, "0", [])])) => argument(xs, bytes),
+        (_) => false,
+    },
+    (key, ps, body) => {
+        op := match (key) {
+            ("Text.lineCount" | "Text.foldLines" | "Text.foldLinesBySize") => "Text.lines",
+            ("Text.splitCount" | "Text.foldSplit" | "Text.foldSplitBySize") => "Text.split",
+            (_) => "Unicode.graphemes",
+        };
+        match (count(key)) {
+            (true) => match (called("Array.size", body)) {
+                (Some([parts])) => source(op, ps, parts),
+                (_) => false,
+            },
+            (false) => match (ps[0], ps[1], called("fold", body)) {
+                (Some(step), Some(init), Some([f, z, parts])) =>
+                    !contains("fold", ps) && argument(init, z) && source(op, Array.drop(2, ps), parts) &&
+                    match (lengths(key)) {
+                        (true) => bySize(step, f),
+                        (false) => argument(step, f),
+                    },
+                (_, _, _) => false,
+            },
+        }
+    },
+}
+
+pub bundled :: Catalog.World -> Text -> bool {
+    (w, key) if (operation(key)) => match (Catalog.get(w, key)) {
+        (Some(Catalog.Symbol(d, n, _))) if (Library.origin(d) == Library.Standard) => match (params(n)) {
+            (Some((ps, body))) => matches(key, ps, body),
+            (_) => false,
+        },
+        (_) => false,
+    },
+    (_, _) => false,
+}
+
+supplied :: Ir.Module -> Text -> Library.Origin -> bool {
+    (m, key, origin) => match (Catalog.get(Ir.world(m), key)) {
+        (Some(sym)) => Library.origin(Catalog.decl(sym)) == origin,
+        (_) => false,
+    },
+}
+
+name :: Text -> bool -> Option(Text) {
+    ("Text.lines", true) => Some("Text.lineCount"),
+    ("Text.lines", false) => Some("Text.foldLines"),
+    ("Text.split", true) => Some("Text.splitCount"),
+    ("Text.split", false) => Some("Text.foldSplit"),
+    ("Unicode.graphemes", true) => Some("Unicode.graphemeCount"),
+    ("Unicode.graphemes", false) => Some("Unicode.foldGraphemes"),
+    (_, _) => None,
+}
+
+// The evaluator may start from a dependency slice before lowering.
+pub dependencies :: Text -> Array(Text) {
+    (source) if (producer(source)) => Array.filterMap(name(source), [true, false]),
+    (source) => match (sized(source)) {
+        (Some(target)) => [target],
+        (None) => [],
+    },
+}
+
+consumer :: Ir.Module -> Ir.Callee -> Array(Ir.Operand) -> Option((bool, Ir.Operand)) {
+    (m, Ir.Callee("Array.size", _, Ir.Ordinary), [xs]) if (supplied(m, "Array.size", Library.Builtin)) =>
+        Some((true, xs)),
+    (_, Ir.Callee("Collections.size", _, Ir.Static("#impl.Collections.Sized(Array(a)).size")), [xs]) =>
+        Some((true, xs)),
+    (m, Ir.Callee("fold", _, Ir.Ordinary), [_, _, xs]) if (supplied(m, "fold", Library.Builtin)) =>
+        Some((false, xs)),
+    (m, Ir.Callee("Array.foldLeft", _, Ir.Ordinary), [_, _, xs]) if (supplied(m, "Array.foldLeft", Library.Standard)) =>
+        Some((false, xs)),
+    (_, Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft")), [_, _, xs]) =>
+        Some((false, xs)),
+    (_, _, _) => None,
+}
+
+// The effect on the last arrow belongs to the reducer. Inserting a
+// separator adds one pure application before that final arrow.
+signature :: bool -> Text -> Ty.Type -> Option(Ty.Type) {
+    (true, "Text.split", _) => Some(Ty.function([Ty.Name("Text"), Ty.Name("Text")], Ty.Name("usize"))),
+    (true, _, _) => Some(Ty.function([Ty.Name("Text")], Ty.Name("usize"))),
+    (false, key, Ty.Arrow(cb, a, Ty.Arrow(s, b, Ty.Arrow(_, e, out)))) => {
+        end := Ty.Arrow(Ty.Name("Text"), e, out);
+        tail := match (key) {
+            ("Text.split") => Ty.Arrow(Ty.Name("Text"), Ty.pure(), end),
+            (_) => end,
+        };
+        Some(Ty.Arrow(cb, a, Ty.Arrow(s, b, tail)))
+    },
+    (_, _, _) => None,
+}
+
+pub fusion :: Ir.Module -> Fusion.Counts -> Dict.Map(usize, Ir.Instruction) ->
+    Ir.Instruction -> Option((usize, Ir.Instruction)) {
+    (m, uses, ops, Ir.Instruction(at, dst, Ir.Direct(Ir.Callee(key, sig, mode)), args, u)) => {
+        callee := Ir.Callee(key, sig, mode);
+        (onlyCount, xs) := consumer(m, callee, args)?;
+        _ := ArrayForward.check(Ir.world(m), callee)?;
+        match (Fusion.reads(uses, reg(xs)), Dict.get(ops, reg(xs))) {
+            (Some(1), Some(Ir.Instruction(_, r, Ir.Direct(Ir.Callee(source, _, Ir.Ordinary)), values, _))) => {
+                method := name(source, onlyCount)?;
+                match (supplied(m, source, Library.Builtin) && bundled(Ir.world(m), method)) {
+                    (true) => {
+                        t := signature(onlyCount, source, sig)?;
+                        actual := match (onlyCount) {
+                            (true) => values,
+                            (false) => Items.concat(Array.take(2, args), values),
+                        };
+                        op := Ir.Direct(Ir.Callee(method, t, Ir.Ordinary));
+                        Some((r, Ir.Instruction(at, dst, op, actual, u)))
+                    },
+                    (false) => None,
+                }
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), _, _)) => operation(k),
+    (_) => false,
+}
+
+native :: Ir.Module -> Ir.Instruction -> Ir.Instruction {
+    (m, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, Ir.Ordinary)), xs, unused)) if (
+        bundled(Ir.world(m), k)
+    ) => {
+        op := Ir.Direct(Ir.Callee(Text.concat(["#", k]), sig, Ir.Ordinary));
+        Ir.Instruction(at, d, op, xs, unused)
+    },
+    (_, i) => i,
+}
+
+pub lower :: Ir.Module -> Ir.Body -> Ir.Body {
+    (m, b) if (Ir.anyInstruction(candidate, b)) => Ir.replace(b, map(match {
+        (Ir.Block(ps, ds, code, end)) => Ir.Block(ps, ds, map(native(m), code), end),
+    }, Ir.blocks(b))),
+    (_, b) => b,
+}

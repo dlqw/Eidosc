@@ -91,7 +91,7 @@ export function recordTanks() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const bin = join(root, 'target/release', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
+  const bin = process.env.EIDOSC || join(root, 'target/release', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
   for (const name of demos) {
     const result = execFileSync(bin, ['run', 'website/demos/' + name + '.eidos'], {
       cwd: root,

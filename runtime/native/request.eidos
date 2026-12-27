@@ -33,24 +33,24 @@ fileAction :: FileOperation -> PathPair ->{FFI, IO} Result(u32, i64) {
 }
 
 dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
-    (op, _, _, _, _) if (op > 15) => Err(9),
+    (op, _, _, _, _) if (op > 17) => Err(9),
     (_, p, n, _, _) if ((p == 0 && n != 0) || n > Int.maxValue() - p) => Err(2),
     (op, p, n, sink, put) => match {
         (false) => Err(6),
         (true) => match {
-            (11) => {
+            (11 | 17) => {
                 sep := find(p, p + n, 0);
                 match {
                     (true) => Err(11),
-                    (false) => redirected(p, sep - p, sep + 1, p + n - sep - 1),
+                    (false) => redirected(p, sep - p, sep + 1, p + n - sep - 1, op == 17),
                 }(p == sep || p + n - sep < 2 || Ram.byte(sep + 1) == 0)
             },
             (10) => fileAction(Replace, paths(p, p + n)?),
             (12) => fileAction(PrepareEdit, paths(p, p + n)?),
             (13) => fileAction(Publish, paths(p, p + n)?),
-            (6) => match {
+            (6 | 16) => match {
                 (true) => Err(11),
-                (false) => Os.run(p, n, None),
+                (false) => Os.run(p, n, None, op == 16),
             }(n == 0 || Ram.byte(p) == 0),
             (0) => match {
                 (true) => Err(1),
@@ -122,15 +122,15 @@ pub metadata :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI} Resul
 }
 
 // A redirect uses a new file. Only the process service owns the handle.
-redirected :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
-    (name, len, p, n) => match {
+redirected :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
+    (name, len, p, n, isolated) => match {
         (Err(1)) => Err(2),
         (Err(2)) => Err(3),
         (Err(3)) => Err(4),
         (Err(4)) => Err(5),
         (Err(_)) => Err(10),
         (Ok(fd)) => {
-            result := Os.run(p, n, Some(fd));
+            result := Os.run(p, n, Some(fd), isolated);
             closed := Os.close(fd);
             match {
                 (Ok(_), false) => Err(10),

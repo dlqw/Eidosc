@@ -1,0 +1,130 @@
+// Reuse an archive across an addition or removal of private native
+// instances. The planner has verified the new discovery order and ABI.
+// Keep common definitions in discovery order. Recover helper order from
+// the current requests and the remaining references in cached bodies.
+use EmitLog.Step;
+use NativeMemo.Image;
+use LlvmParts.Group;
+
+label :: EmitLog.Step -> Text {
+    (Step(_, name, _, _, _)) => name,
+}
+
+detached :: Array((Text, Text)) -> Set.Set(Text) -> EmitLog.Step -> bool {
+    (index, names, Step(i, name, source, [], events)) if (name == source) => {
+        match (Set.contains(names, name), index.at(i)) {
+            (true, _) => true,
+            (false, Some((_, stub))) => isEmpty(Array.filterMap(NativeHelpers.external, events)) && NativeMemo.privateBody(name, stub),
+            (_, _) => false,
+        }
+    },
+    (_, _, _) => false,
+}
+
+positions :: Array(Text) -> Array(EmitLog.Step) -> Array((Text, Text)) ->
+    Option((Array(usize), Array(EmitLog.Step))) {
+    (names, steps, index) => {
+        known := Items.set(names);
+        before := map(label, steps);
+        original := fold(match {
+            (out, Step(i, name, _, _, _)) => Dict.insert(out, name, i),
+        }, Dict.empty(), steps);
+        match (size(original) == size(steps) && size(known) == size(names) &&
+            filter(Set.contains(known), before) == filter(Dict.contains(original), names) &&
+            Array.all(detached(index, known), steps)) {
+            (true) => {
+                // No prior chunk can have this index.
+                missing := size(index);
+                slots := map(name => Dict.get(original, name) orelse missing, names);
+                prefix := Array.mapIndexed(fn(i, name) {
+                    match (steps.at(slots.at(i) orelse missing)) {
+                        (Some(Step(_, _, _, _, events))) => Step(i, name, name, [], events),
+                        (_) => Step(i, name, name, [], []),
+                    }
+                }, names);
+                Some((slots, prefix))
+            },
+            (false) => None,
+        }
+    },
+}
+
+relocate :: Array(usize) -> a -> Array(a) -> Array(a) {
+    (slots, absent, values) => map(i => values.at(i) orelse absent, slots),
+}
+
+stamps :: Dict.Map(usize, Text) -> Array((Text, Text)) -> Array((Text, Text)) {
+    (edits, index) => Array.mapIndexed(fn(i, row) {
+        match (Dict.get(edits, i)) {
+            (Some(text)) => LlvmParts.index(text),
+            (None) => row,
+        }
+    }, index),
+}
+
+fill :: Dict.Map(usize, Text) -> Array(Text) -> Array(Text) {
+    (edits, chunks) => Array.mapIndexed(fn(i, text) { Dict.get(edits, i) orelse text }, chunks),
+}
+
+// LlvmParts.header prefixes the chunk with a newline to find definitions
+// at offset zero. Remove only that extra newline for partitioning.
+header :: (Text, Text) -> Text {
+    ((_, stub)) if (Text.startsWith("\n", stub) && Text.contains("define ", stub)) =>
+        Text.slice(stub, 1, Text.byteLength(stub)) orelse stub,
+    ((_, stub)) => stub,
+}
+
+pub restore :: NativeMemo.Plan -> (Text, Set.Set(Text)) -> Option(NativeMemo.Snapshot) -> NativePlan.Order -> Llvm.Code ->
+    NativeHelpers.Emitter -> NativeHelpers.Renderer ->
+    (Llvm.Code -> Array(EmitLog.Step) -> Array(LlvmParts.Group)) -> NativeFragments.Refresh ->{IO}
+    Option((Llvm.Code, Array(LlvmParts.Group), NativeMemo.Update)) {
+    (NativeMemo.Plan(path, key, rows), (old, changedCalls), snapshot, order, Llvm.Code(unit, _), emit, render, partition, refresh)
+        if (path.plan != "" && old != "") => {
+        (signature, image) := NativeMemo.stored(path.image, old, snapshot)?;
+        match (image) {
+            (Image(base, groups, initial, chunks, index)) if (
+                size(base) < size(initial)
+            ) => {
+                (prior, steps, edits) := NativeMemo.overlay(path, signature, image) orelse
+                    (base, initial, Dict.empty());
+                n := size(prior);
+                names := map(match { ((name, _)) => name }, order);
+                (slots, prefix) := positions(names, Array.take(n, steps), index)?;
+                table := fold(match { (out, (name, hash)) => Dict.insert(out, name, hash) }, Dict.empty(), prior);
+                dirty := Items.set(Array.filterMap(match {
+                    ((name, hash)) if (Dict.get(table, name) != Some(hash) || Set.contains(changedCalls, name)) => Some(name),
+                    (_) => None,
+                }, rows));
+                before := stamps(edits, index);
+                next := NativeHelpers.replay(unit, before, steps, n, slots, prefix, dirty, emit, render)?;
+                match (next) {
+                    (NativeHelpers.Restored(last, updated, positions, changes)) => {
+                        current := stamps(changes, relocate(positions, ("", ""), before));
+                        code := fill(changes, relocate(positions, "", fill(edits, chunks)));
+                        units := partition(Llvm.Code(last, map(header, current)), updated);
+                        proofs := refresh(old, base, slots, edits, dirty);
+                        hits := size(rows) - size(dirty);
+                        save := fn(full) {
+                            NativeMemo.saved(key, "", [], hits, Dict.empty(),
+                                Image(rows, units, updated, full, current))
+                        };
+                        match (LlvmArchive.separate(groups, chunks)) {
+                            (false) => Some((Llvm.Code(last, code), units, NativeMemo.Fragments(proofs, save(code)))),
+                            (true) => {
+                                (archive, full) := LlvmArchive.transfer(path.image, groups, index, before, units, current, code)?;
+                                match (save(full)) {
+                                    (NativeMemo.Archived(_, update)) =>
+                                        Some((Llvm.Code(last, full), units, NativeMemo.Fragments(proofs,
+                                            NativeMemo.Archived(archive, update)))),
+                                    (_) => None,
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _, _, _, _, _, _) => None,
+}

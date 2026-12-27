@@ -176,7 +176,17 @@ instantiate :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Tree.Node -> Libr
     },
 }
 
+// An alias is selected only by a type name outside a quote. Keep
+// the original tree for declarations that cannot require substitution.
+mentions :: Dict.Map(Text, Library.Decl) -> Tree.Node -> bool {
+    (_, Tree.Node(Tree.Quote, _, _, _, _)) => false,
+    (defs, Tree.Node(kind, _, _, name, children)) =>
+        (kind == Tree.TypeName && defs.contains(name)) ||
+        (!isEmpty(children) && Array.any(mentions(defs), children)),
+}
+
 rewrite :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
+    (defs, d) if (!mentions(defs, node(d))) => Ok(d),
     (defs, Library.Decl(origin, unit, home, n)) => {
         d := Library.Decl(origin, unit, home, n);
         result := expandNode(defs, d, n)?;

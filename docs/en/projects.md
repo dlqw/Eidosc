@@ -64,9 +64,11 @@ Name each test with the prefix `test_`, accept `()` and return `bool`. The runne
 
 Omit the path for the current directory. Use `--filter` to match part of a qualified name or `--list` to inspect names without running tests. The runner continues after failures unless you pass `--fail-fast`. A failure or an empty selection returns status 1.
 
-### Rerun a single test
+After editing a project, use `eidosc test hello --changed --offline` to reuse passing results for pure tests whose code and dependencies are unchanged. Add `--list` to [preview which tests will run](compiler.md#rerun-affected-tests). If all selected results can be reused, the command succeeds with status 0.
 
-These options are available in Eidos 1.6.0.
+Run `eidosc test hello --timings --json` to measure discovery, each executed test and the whole command in nanoseconds. Timings go to standard error. Standard output retains the same JSON report. Listing tests produces no individual test timings. Tests skipped by `--fail-fast` also have no timing line.
+
+### Rerun a single test
 
 ```powershell
 eidosc test hello --list --json
@@ -165,7 +167,7 @@ The result is `(2, Some("a"), "ab", 2)`. The explicit import binds `size` to `Ar
 
 Imports apply to the enclosing scope and nested modules in the same file. They do not re-export names or grant access to private representations. A local binding takes priority, and an inner declaration or import can shadow an outer name. Conflicting imports in the same namespace and scope produce `E302`. A type mismatch never triggers a second lookup.
 
-If ordinary lookup fails at a call, the compiler can select a public function from the known nominal type's companion module or the module declaring that type. A plain call considers supplied arguments. A chained call considers only its receiver. Type arguments do not contribute modules. An unresolved call produces `E200`, and an ambiguous call lists candidates in `E303`. Use a qualified name or an explicit import when passing the function itself. The [runnable fixture](../../tests/fixtures/short_names.eidos) combines all three mechanisms.
+If ordinary lookup fails at a call, the compiler can select a public function from the known nominal type's companion module or the module declaring that type. A plain call considers supplied arguments. A chained call considers only its receiver. Type arguments do not contribute modules. An unresolved call produces `E200`, and an ambiguous call lists candidates in `E303`. Use a qualified name or an explicit import when passing the function itself. The [runnable example](../../tests/fixtures/short_names.eidos) combines all three mechanisms.
 
 Explicitly importing frequent names shared across modules reduces the candidate dependencies considered during inference. Keep a qualifier when it explains the contract, such as the constant-time emptiness check in `List.isEmpty(xs)`.
 
@@ -180,7 +182,7 @@ The package manager recursively checks version requirements and rejects dependen
 
 The lockfile records the module path, package name, version and content digest of each dependency. The digest covers the manifest, sources, declared resources and downstream digests. `--locked` rejects modified dependencies even if the version number stays the same. Preserve file bytes, including line endings, across platforms.
 
-To share a local registry, add `registry = "vendor"` to the root `[package]` and `Lib = { package = "lib", version = "^1" }` to `[dependencies]`. The [resolver](../../src/project/registry.rs) searches version directories such as `vendor/lib/1.2.3/Eidos.toml`. Transitive dependencies use the root registry.
+To share a local registry, add `registry = "vendor"` to the root `[package]` and `Lib = { package = "lib", version = "^1" }` to `[dependencies]`. The [resolver](../../compiler/src/registry.eidos) searches version directories such as `vendor/lib/1.2.3/Eidos.toml`. Transitive dependencies use the root registry.
 
 Ordinary builds prefer a compatible locked version. If it is missing, the diagnostic identifies the package, version and path. Run `eidosc lock` when you want the newest compatible release.
 
@@ -213,7 +215,7 @@ Units = { package = "units", version = "^1.0" }
 
 In the copy, run `eidosc lock .`. After a successful check, shut down the server and run `eidosc run . --locked --offline` to use the cached package.
 
-| Stage | [Registry behavior](../../src/project/remote.rs) |
+| Stage | [Registry behavior](../../compiler/src/registry_http.eidos) |
 | --- | --- |
 | Packaging | Check the project and write a UTF-8 JSON object mapping relative paths to the manifest, sources and resources. Write the package before atomically replacing the version index. |
 | Hosting | Serve `units/1.0.0.json` and `units/index.json` from the same HTTPS site. The index maps versions to hexadecimal BLAKE3 digests of the raw package bytes. Limits are 1 MiB per index and 32 MiB per package. HTTP is allowed only on loopback. The client rejects redirects. |
@@ -223,13 +225,11 @@ In the copy, run `eidosc lock .`. After a successful check, shut down the server
 
 ## Incremental builds
 
-| Layer | Reused work | Checks on reuse |
-| --- | --- | --- |
-| [Compiler session](../../src/project/session.rs) | `Session::analyze` returns the checked program for identical input. Unchanged source and module names permit syntax tree reuse. Crossing a 64 KiB boundary requires [position relocation](../../src/parse/relocate.rs). | [Macro and derive results](../../src/expand/cache.rs) depend on visible names, resources, package scope, types, protocols, instances and the bodies used by macros. Expression expansion and IR verification still run. Only successful checks update the cache. |
-| [Type checking](../../src/check/cache.rs) | Mutually inferred functions form a group. A change in one body invalidates the group. | The checker compares syntax, expansion origins, method and protocol dependencies and referenced signatures after relocating positions. Typed macros, constant evaluation, inlining and ownership checks run again. |
-| [LLVM](../../src/llvm/cache.rs) | `target/eidos-cache` stores objects or assembly by IR, compiler version and resolved Clang target and flags. | The compiler verifies digests and explicit SIMD contracts. The linker reads runtime and external inputs again. |
+`eidosc check .` can reuse successful checks from earlier processes. Use `--cache-stats` to see whether the project was unchanged or whether only part of it needed to be checked. The [check command](compiler.md#measuring-checks-and-memory-use) also supports a persistent session for repeated edits.
 
-Pass `--cache-dir DIR` to choose the cache location or `--no-cache` to disable the native object cache. [Project tests](../../tests/project.rs) cover cache hits, invalidation and damaged entries.
+Native builds keep a separate [object cache](../../compiler/src/artifact.eidos) in `target/eidos-cache`. The compiler checks the LLVM input, tools, flags and object digest. It still links the selected runtime and external inputs. Both commands accept `--cache-dir DIR` and `--no-cache`.
+
+After editing a module, run `eidosc build . --incremental --cache-stats` to see how many objects were reused. See [module builds](compiler.md#reuse-modules-after-an-edit) for tool requirements and limitations.
 
 ## Editor integration
 
@@ -241,7 +241,7 @@ Preview formatting for the station module and check the entire project. The last
 & $compiler fmt examples/weather
 ```
 
-The [formatter](../../src/parse/format.rs) checks tokens and comments and reparses its output. `--stdout` prints one file or the project entry. `--check` lists differing paths and exits with a nonzero status on differences. Formatting a project affects the entry and local modules only.
+The [formatter](../../compiler/src/format.eidos) checks tokens and comments and reparses its output. `--stdout` prints one file or the project entry. `--check` lists differing paths and exits with a nonzero status on differences. Formatting a project affects the entry and local modules only.
 
 Start `eidosc lsp` over standard input and output. Use `eidos` for the language ID and `.eidos` for the extension.
 
@@ -254,7 +254,7 @@ Start `eidosc lsp` over standard input and output. Use `eidos` for the language 
 | Rename | Check edits in memory before returning a workspace edit. |
 | Format and close | Return text edits for formatting. On close, remove the in-memory copy and recheck open projects. |
 
-[Signature help](../../src/project/lsp/symbols/signature.rs) highlights the second parameter before `2` in both `add(1, 2)` and `add(1)(2)`.
+[Signature help](../../compiler/src/lsp_signature.eidos) highlights the second parameter before `2` in both `add(1, 2)` and `add(1)(2)`.
 
 For incomplete calls the server tries checking the declarations that parsed successfully. A binding such as `step := add(3);` can still supply a signature while editing `step(1,`.
 
@@ -262,9 +262,9 @@ If checking fails, explicit signatures remain available. Temporary results do no
 
 A worker handles checks in document version order. The input thread continues accepting messages and `$/cancelRequest`. The server skips cancelled work or discards its result.
 
-The [editor index](../../src/parse/index/recovery.rs) recovers from missing closing delimiters at the end of a file and expands complete declarations without suppressing the original diagnostics.
+The [editor index](../../compiler/src/recovery.eidos) recovers from missing closing delimiters at the end of a file and expands complete declarations without suppressing the original diagnostics.
 
-For macro bindings, the [server](../../src/project/lsp/bindings.rs) traces the expanded function introduced by `Syntax.lambda` back to the source name, including bindings in `@collect`.
+For macro bindings, the [server](../../compiler/src/lsp_bindings.eidos) traces the expanded function introduced by `Syntax.lambda` back to the source name, including bindings in `@collect`.
 
 ## Package boundaries
 
@@ -272,7 +272,7 @@ A dependency searches its own module and parent modules. It cannot use declarati
 
 ## Native debugging
 
-Build with `-g` to include function names, source coordinates, local variables and field layouts. The [debug metadata generator](../../src/llvm/debug.rs) records them in LLVM IR.
+Build with `-g` to include function names, source coordinates, local variables and field layouts. The [debug metadata generator](../../compiler/src/debug_meta.eidos) records them in LLVM IR.
 
 ```powershell
 & $compiler build examples/weather --locked -g -o target/weather.exe
@@ -282,7 +282,7 @@ llvm-pdbutil dump -symbols -l -modi=0 target/weather.pdb
 
 For Windows MSVC targets, open the executable and its matching PDB in a compatible debugger. Try setting a breakpoint in the [conversion function](../../examples/weather/units/temperatures.eidos).
 
-On Linux targets, inspect the DWARF information. The [debug tests](../../tests/debug.rs) check functions, filenames and variable locations on x86_64 and AArch64.
+On Linux targets, inspect the DWARF information to find functions, filenames and variable locations.
 
 ```powershell
 & $compiler build examples/weather -g --emit obj --target aarch64-unknown-linux-gnu -o target/weather.o
@@ -292,10 +292,10 @@ llvm-dwarfdump --debug-info --debug-line target/weather.o
 
 ## Protocol ownership
 
-An [instance](../../src/world/instances.rs) must live in the package defining the protocol or the outermost nominal type. Importing both from a dependency does not confer ownership.
+An [instance](../../compiler/src/instances.eidos) must live in the package defining the protocol or the outermost nominal type. Importing both from a dependency does not confer ownership.
 
 Recursive instance prerequisites must decrease structurally. A type variable cannot appear more often in a prerequisite than in the instance head. Otherwise substitution could make a recursive requirement grow.
 
-The [rename checker](../../src/project/lsp/symbols/rename.rs) rechecks the project in memory and compares declaration and reference identities in source order. It rejects changes that silently redirect a reference, even if the project still type-checks. Built-ins, dependencies, foreign functions and explicit exports are excluded.
+The [rename checker](../../compiler/src/lsp_rename.eidos) rechecks the project in memory and compares declaration and reference identities in source order. It rejects changes that silently redirect a reference, even if the project still type-checks. Built-ins, dependencies, foreign functions and explicit exports are excluded.
 
-Clients supporting versioned workspace edits receive `documentChanges`. Others receive `changes` grouped by URI. When multiple modules share a file, their edits must agree. [LSP tests](../../tests/lsp.rs) cover Unicode paths, emoji, generated bindings, constructors and protocol methods.
+Clients supporting versioned workspace edits receive `documentChanges`. Others receive `changes` grouped by URI. When multiple modules share a file, their edits must agree.

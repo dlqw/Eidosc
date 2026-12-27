@@ -1,0 +1,134 @@
+// Stage zero uses only the byte operations known to older seeds.
+// Volatile access prevents LLVM from making these loops call themselves.
+@platform
+extern "C" eidos_volatile_read: usize ->{FFI} u8;
+
+@platform
+extern "C" eidos_volatile_write: usize -> u8 ->{FFI} ();
+
+@tailrec
+transfer :: usize -> usize -> usize -> bool ->{FFI} () {
+    (_, _, 0, _) => (),
+    (dst, src, n, true) => unsafe {
+        eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
+        transfer(dst, src, n - 1, true)
+    },
+    (dst, src, n, false) => unsafe {
+        eidos_volatile_write(dst, eidos_volatile_read(src));
+        transfer(dst + 1, src + 1, n - 1, false)
+    },
+}
+
+@export
+@noalloc
+pub memcpy :: usize -> usize -> usize ->{FFI} usize {
+    (dst, src, n) => {
+        transfer(dst, src, n, false);
+        dst
+    },
+}
+
+@export
+@noalloc
+pub memmove :: usize -> usize -> usize ->{FFI} usize {
+    (dst, src, n) => {
+        transfer(dst, src, n, dst > src);
+        dst
+    },
+}
+
+@tailrec
+fill :: usize -> u8 -> usize ->{FFI} () {
+    (_, _, 0) => (),
+    (dst, b, n) => unsafe {
+        eidos_volatile_write(dst, b);
+        fill(dst + 1, b, n - 1)
+    },
+}
+
+@export
+@noalloc
+pub memset :: usize -> i32 -> usize ->{FFI} usize {
+    (dst, b, n) => {
+        fill(dst, Int.wrapCast(b), n);
+        dst
+    },
+}
+
+diff :: u8 -> u8 -> i32 {
+    (a, b) => Int.wrapCast(a) - Int.wrapCast(b),
+}
+
+@export
+@noalloc
+@tailrec
+pub memcmp :: usize -> usize -> usize ->{FFI} i32 {
+    (_, _, 0) => 0,
+    (a, b, n) => match {
+        (0) => memcmp(a + 1, b + 1, n - 1),
+        (d) => d,
+    }(unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }),
+}
+
+@export
+@noalloc
+pub bcmp :: usize -> usize -> usize ->{FFI} i32 {
+    (a, b, n) => memcmp(a, b, n),
+}
+
+// Stage zero uses the same text algorithms, with scalar byte access
+// to implement the operations needed by their search windows.
+pub equal :: usize -> usize -> usize ->{FFI} bool {
+    (a, b, n) => memcmp(a, b, n) == 0,
+}
+
+pub prefix :: usize -> usize -> usize ->{FFI} bool {
+    (a, b, n) => equal(a, b, n),
+}
+
+@tailrec
+pub findByte :: usize -> usize -> u8 ->{FFI} usize {
+    (p, end, _) if (p >= end) => end,
+    (p, end, c) => match (unsafe { eidos_volatile_read(p) } == c) {
+        (true) => p,
+        (false) => findByte(p + 1, end, c),
+    },
+}
+
+@tailrec
+pub probe :: usize -> usize -> u64 ->{FFI} usize {
+    (_, 0, _) => 0,
+    (pat, i, key) => match (unsafe { eidos_volatile_read(pat + i) } == Int.wrapCast(key)) {
+        (true) => probe(pat, i - 1, key),
+        (false) => i,
+    },
+}
+
+@tailrec
+window :: usize -> usize -> u8 -> u8 -> usize ->{FFI} usize {
+    (_, _, _, _, 8) => 8,
+    (p, q, a, b, i) => unsafe {
+        match (eidos_volatile_read(p + i) == a && eidos_volatile_read(q + i) == b) {
+            (true) => i,
+            (false) => window(p, q, a, b, i + 1),
+        }
+    },
+}
+
+pub candidate :: usize -> usize -> u64 -> u64 ->{FFI} usize {
+    (p, q, a, b) => window(p, q, Int.wrapCast(a), Int.wrapCast(b), 0),
+}
+
+@tailrec
+length :: usize -> usize ->{FFI} usize {
+    (p, n) => match {
+        (0) => n,
+        (_) => length(p, n + 1),
+    }(unsafe { eidos_volatile_read(p + n) }),
+}
+
+@export
+@noalloc
+pub strlen :: usize ->{FFI} usize {
+    (p) => length(p, 0),
+}

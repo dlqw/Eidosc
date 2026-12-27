@@ -50,41 +50,62 @@ chain :: Layout.Context -> Ir.Body -> Dict.Map(usize, usize) -> Dict.Map(usize, 
     },
 }
 
-reuse :: Layout.Context -> Ir.Body -> Candidates -> Ir.Instruction -> Candidates {
-    (layout, b, Candidates(pool, xs), Ir.Instruction(at, d, op, args, unused)) => {
-        (fresh, action) := match {
+// The module pass forwards a dead parent to a helper. The final pass
+// assigns local constructors after all physical types are known.
+reuse :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Candidates -> Ir.Instruction -> Candidates {
+    (helpers, layout, b, Candidates(pool, xs), Ir.Instruction(at, d, op, args, unused)) => {
+        (fresh, action, operands) := match {
             (Ir.Project(Some(_), _), Some(Ir.Take(parent))) if (
                 Layout.recursive(layout, Ir.ty(b, parent))
-            ) => (add(b, pool, parent), op),
+            ) => (add(b, pool, parent), op, args),
             (Ir.Construct(name, None), _) if (
                 isEmpty(args) == false && Layout.recursive(layout, Ir.ty(b, d))
             ) => {
                 id := key(b, d);
                 rs := Dict.get(pool, id) orelse [];
-                (
-                    insert(pool, id, Array.drop(1, rs)),
-                    Ir.Construct(name, Option.map(Ir.Take, Array.get(rs, 0)))
-                )
+                local := match (Dict.isEmpty(helpers)) {
+                    (true) => Ir.Construct(name, Option.map(Ir.Take, Array.get(rs, 0))),
+                    (false) => op,
+                };
+                (insert(pool, id, Array.drop(1, rs)), local, args)
             },
-            (Ir.Direct(_), _) => (empty(), op),
-            (Ir.Invoke(_, _), _) => (empty(), op),
-            (Ir.Apply, _) => (empty(), op),
-            (_, _) => (pool, op),
+            (Ir.Direct(_), _) if (!Dict.isEmpty(pool) && Transfers.preserves(op)) =>
+                (pool, op, args),
+            (Ir.Direct(_), _) if (
+                !Dict.isEmpty(helpers) && !Dict.isEmpty(pool) && !unused &&
+                !Ir.tails(b).contains(d) && Layout.recursive(layout, Ir.ty(b, d))
+            ) => {
+                rs := Dict.get(pool, key(b, d)) orelse [];
+                match (Array.get(rs, 0)) {
+                    (Some(r)) => match (Rebuilders.rewrite(helpers, r, op, args)) {
+                        (Some((changed, vs))) => (empty(), changed, vs),
+                        (_) => (empty(), op, args),
+                    },
+                    (_) => (empty(), op, args),
+                }
+            },
+            (Ir.Direct(_), _) => (empty(), op, args),
+            (Ir.Invoke(_, _), _) => (empty(), op, args),
+            (Ir.Apply, _) => (empty(), op, args),
+            (_, _) => (pool, op, args),
         }(op, Array.get(args, 0));
-        Candidates(fresh, xs.append(Ir.Instruction(at, d, action, args, unused)))
+        Candidates(fresh, xs.append(Ir.Instruction(at, d, action, operands, unused)))
     },
 }
 use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (seen, Ir.Instruction(_, _, Ir.Construct(_, Some(v)), args, _)) =>
+        fold(Set.insert, Set.insert(seen, Ir.reg(v)), map(Ir.reg, args)),
     (seen, Ir.Instruction(_, _, _, args, _)) => fold(Set.insert, seen, map(Ir.reg, args)),
 }
 
-allocates :: Ir.Instruction -> bool {
-    (Ir.Instruction(_, _, Ir.Construct(_, None), args, _)) => isEmpty(args) == false,
-    (_) => false,
+allocates :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
+    (layout, b, Ir.Instruction(_, d, Ir.Construct(_, None), args, _)) =>
+        !isEmpty(args) && Layout.recursive(layout, Ir.ty(b, d)),
+    (_, _, _) => false,
 }
 
-block :: Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set.Set(usize)) -> usize -> Ir.Block -> Ir.Block {
-    (layout, b, roots, live, id, Ir.Block(ps, drops, ops, end)) => {
+block :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set.Set(usize)) -> usize -> Ir.Block -> Ir.Block {
+    (helpers, layout, b, roots, live, id, Ir.Block(ps, drops, ops, end)) => {
         used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
         ready := fold(
             match {
@@ -100,27 +121,113 @@ block :: Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set
         (_, pool) := ready;
         match {
             (Candidates(_, code)) => Ir.Block(ps, drops, code, end),
-        }(fold(reuse(layout, b), Candidates(pool, []), ops))
+        }(fold(reuse(helpers, layout, b), Candidates(pool, []), ops))
     },
 }
 
-pub schedule :: Layout.Context -> Ir.Body -> Result(Ir.Error, Ir.Body) {
-    (_, b) if (Array.any(allocates, TailCalls.code(b)) == false) => Ok(b),
-    (layout, b) => {
-        order := Flow.order(b)?;
+pub schedule :: Layout.Context -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (layout, name, b) => ordered(layout, name, b, Flow.order(b)?),
+}
+
+select :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Array(usize) -> Array(Ir.Block) {
+    (helpers, layout, b, order) => {
         links := Array.flatMap(part => Ir.successors(Ir.end(part)), blocks(b));
         counts := fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, empty(), links);
         roots := fold(chain(layout, b, counts), empty(), order);
         live := Ownership.liveOut(b, order);
-        bs := Array.mapIndexed(block(layout, b, roots, live), blocks(b));
+        Array.mapIndexed(block(helpers, layout, b, roots, live), blocks(b))
+    },
+}
+
+// Updating transfers cannot change block successors. Only a constructor
+// of a recursive representation can consume one of the available nodes.
+pub ordered :: Layout.Context -> Text -> Ir.Body -> Array(usize) -> Result(Ir.Error, Ir.Body) {
+    (layout, _, b, _) if (!Ir.anyInstruction(allocates(layout, b), b)) => Ok(b),
+    (layout, name, b, order) => {
+        owner := match (Rebuilders.supplied(name)) {
+            (true) => Ir.params(Ir.block(b, 0)).at(0),
+            (false) => None,
+        };
+        input := match (owner) {
+            (Some(r)) => Ir.replace(b, map(Rebuilders.supply(r), blocks(b))),
+            (None) => b,
+        };
+        bs := select(empty(), layout, input, order);
         match {
             (true) => Ok(b),
             (false) => {
-                scheduled := Ownership.schedule(Ir.replace(b, bs))?;
-                Transfers.verify(scheduled)?;
+                scheduled := Ownership.ordered(Ir.replace(b, bs), order)?;
+                Transfers.supplied(scheduled, order, owner)?;
                 Ok(scheduled)
             },
         }(bs == blocks(b))
+    },
+}
+
+needs :: Dict.Map(Text, Ir.Body) -> Ir.Instruction -> bool {
+    (helpers, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), _, false)) =>
+        helpers.contains(name),
+    (_, _) => false,
+}
+
+possible :: Layout.Context -> Ir.Body -> Ir.Block -> bool {
+    (layout, b, Ir.Block(_, _, _, Ir.Branch(Ir.Tag(_), v, _, _))) =>
+        Layout.recursive(layout, Ir.ty(b, Ir.reg(v))),
+    (_, _, _) => false,
+}
+
+install :: Catalog.World -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) ->
+    Ir.Instruction -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (world, helpers, bs, Ir.Instruction(at, _, Ir.Invoke(key, _), _, _)) if (
+        Rebuilders.supplied(key) && !bs.contains(key)
+    ) => {
+        name := Array.get(Text.split("$lambdaReuse", key), 0) orelse "";
+        original := Option.toResult(Ir.Invalid(at, "unknown rebuilding worker"), Dict.get(helpers, name))?;
+        worker := Verify.schedule(Ir.Module(world, bs), Rebuilders.capture(original))?;
+        Ok(insert(bs, key, worker))
+    },
+    (_, _, bs, _) => Ok(bs),
+}
+
+forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) ->
+    (Text, Ir.Body) -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (layout, helpers, bs, (key, b)) if (
+        Array.any(possible(layout, b), blocks(b)) && Ir.anyInstruction(needs(helpers), b)
+    ) => {
+        parts := select(helpers, layout, b, Flow.order(b)?);
+        match (parts == blocks(b)) {
+            (true) => Ok(bs),
+            (false) => {
+                world := Layout.world(layout);
+                updated := Ir.replace(b, parts);
+                next := Array.tryFold(install(world, helpers), bs, TailCalls.code(updated))?;
+                checked := Verify.schedule(Ir.Module(world, next), updated)?;
+                Ok(insert(next, key, checked))
+            },
+        }
+    },
+    (_, _, bs, _) => Ok(bs),
+}
+
+pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (false, false, m) => Ok(m),
+    (reuse, narrow, original) => {
+        layout := Layout.prepare(Ir.world(original));
+        m := match (narrow) {
+            (true) => RecordDemand.optimize(layout, original),
+            (false) => Ok(original),
+        }?;
+        reuseNodes(reuse, layout, m)
+    },
+}
+
+reuseNodes :: bool -> Layout.Context -> Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (false, _, m) => Ok(m),
+    (true, layout, m) => {
+        helpers := Rebuilders.helpers(layout, m);
+        bs := Ir.bodies(m);
+        next := Array.tryFold(forward(layout, helpers), bs, Dict.entries(bs))?;
+        Ok(Ir.Module(Ir.world(m), next))
     },
 }
 
@@ -182,6 +289,15 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
         }(v);
         project(f, Scan(plan, start), p, d, tag, i, u)
     },
+    (_, borrowed, Scan(plan, pool), Ir.Instruction(_, _, Ir.Invoke(name, _), args, _))
+        if (Rebuilders.supplied(name)) => {
+        fresh := fold(remove, pool, map(Ir.reg, args));
+        match (args.at(0)) {
+            (Some(Ir.Take(r))) if (!borrowed.contains(r)) =>
+                Scan(plan, insert(fresh, r, Group(None, None, Set.empty()))),
+            (_) => Scan(plan, fresh),
+        }
+    },
     (_, _, Scan(plan, pool), Ir.Instruction(_, _, op, args, _)) => {
         fresh := match {
             (Ir.Construct(_, Some(Ir.Take(r)))) => insert(pool, r, Group(None, None, Set.empty())),
@@ -210,7 +326,8 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
     Llvm.Code
 ) {
     (ctx, code, key, parent, child, slot, i) => {
-        payload := Llvm.ty(ctx, 0, Storage.payload(Llvm.storage(ctx), 0, parent)?)?;
+        Shape.ensure(0, "missing heap transfer tag", slot > 0)?;
+        payload := Llvm.ty(ctx, 0, Storage.heapPayload(Llvm.storage(ctx), 0, parent, slot - 1)?)?;
         repr := Llvm.ty(ctx, 0, child)?;
         start := Llvm.emit(
             code,
@@ -223,9 +340,7 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
                 "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %share\n",
                 "move:\n  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
                 payload,
-                ", ptr %base, i32 0, i32 ",
-                show(slot),
-                ", i32 ",
+                ", ptr %base, i32 0, i32 1, i32 ",
                 show(i),
                 "\n",
                 "  store ",
@@ -303,17 +418,29 @@ pub after :: Llvm.Frame -> Plan -> Llvm.Code -> usize -> usize -> Ir.Operand -> 
         }(moves(plan, d))?;
         match {
             (Ir.Dup(_)) => Ok(start),
+            (Ir.Take(_)) if (!Text.contains("ptr", repr)) => Ok(start),
             (Ir.Take(_)) => {
-                path := match {
-                    (0) => "",
-                    (_) => Text.concat([show(slot), ", "]),
-                }(slot);
-                (next, remaining) := fold(
-                    mask(f, repr, path, d),
-                    (start, Llvm.reg(r)),
-                    clear(plan, d)
-                );
-                NativeRefs.reference(ctx, at, false, owner, remaining, next)
+                fields := clear(plan, d);
+                moved := map(match { ((field, _)) => field }, fields);
+                addressed := Llvm.values(f).addresses.contains(r);
+                // A fully transferred value has no remaining reference
+                // to release, even if a helper is in a different object.
+                transferred := match (addressed || isEmpty(moved)) {
+                    (true) => Ok(false),
+                    (false) => Ok(isEmpty(NativeRefs.remaining(Llvm.storage(ctx), at, owner, slot, moved)?)),
+                }?;
+                match {
+                    (true) => NativeRefs.slot(f, at, start, r, false, slot, moved),
+                    (false) if (transferred) => Ok(start),
+                    (false) => {
+                        path := match {
+                            (0) => "",
+                            (_) => Text.concat([show(slot), ", "]),
+                        }(slot);
+                        (next, remaining) := fold(mask(f, repr, path, d), (start, Llvm.reg(r)), fields);
+                        NativeRefs.reference(ctx, at, false, owner, remaining, next)
+                    },
+                }(addressed)
             },
         }(v)
     },

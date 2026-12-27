@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.7.0",
+  "version": "1.10.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {
@@ -107,6 +107,13 @@
         "command": "eidos.test",
         "category": "Eidos",
         "title": "Run Project Tests",
+        "icon": "$(beaker)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.testChanged",
+        "category": "Eidos",
+        "title": "Run Changed Tests",
         "icon": "$(beaker)",
         "enablement": "editorLangId == eidos && resourceScheme == file"
       },
@@ -250,6 +257,10 @@
           "group": "1@6"
         },
         {
+          "command": "eidos.testChanged",
+          "group": "1@7"
+        },
+        {
           "command": "eidos.repl",
           "group": "1@7"
         },
@@ -313,6 +324,10 @@
       "commandPalette": [
         {
           "command": "eidos.test",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.testChanged",
           "when": "editorLangId == eidos && resourceScheme == file"
         },
         {

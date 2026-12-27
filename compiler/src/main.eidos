@@ -124,23 +124,41 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
     },
 }
 
+verify :: Project.Loaded ->{IO} Result(Driver.Failure, ()) {
+    (loaded) => {
+        _ := Warnings.lower(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
+        Ok(())
+    },
+}
+
+fullCheck :: Text -> Array(Text) -> u64 ->{IO} Result(Driver.Failure, ()) {
+    (path, flags, start) => {
+        (fixed, result) := Incremental.prepare(path, flags);
+        Incremental.reportFixed(fixed);
+        loaded := Result.mapError(Driver.Failure(1), result)?;
+        checked := match (contains("--timings", flags)) {
+            (true) => profile(loaded, start),
+            (false) => verify(loaded),
+        };
+        Result.mapError(reason => Driver.Batch(Diagnostics.collect(loaded, reason)), checked)
+    },
+}
+
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
         (flags, paths) := Array.partition(startsWith("-"), args);
         unsupported := find(s => contains(s, Guide.projectFlags(cmd)) == false, flags);
         valid := unsupported == None;
         match {
-            (true, 1) if (contains("--incremental", flags)) => Incremental.serve(
-                Array.get(paths, 0) orelse "",
-                flags
-            ),
-            (true, 1) => {
-                locked := contains("--locked", flags);
-                timed := contains("--timings", flags);
-                start := match {
+            (true, 1) if (cmd == "check") => {
+                start := match (contains("--timings", flags)) {
                     (true) => clock(),
                     (false) => Ok(0),
-                }(timed)?;
+                }?;
+                fullCheck(paths.at(0) orelse "", flags, start)
+            },
+            (true, 1) => {
+                locked := contains("--locked", flags);
                 loaded := Result.mapError(
                     Driver.Failure(1),
                     Project.load(
@@ -160,16 +178,12 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                         path := Result.mapError(Driver.Failure(1), Project.writeLock(loaded))?;
                         Driver.output(concat([path, "\n"]))
                     },
-                    ("check") if (timed) => profile(loaded, start),
-                    ("check") => {
-                        _ := Warnings.lower(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
-                        Ok(())
-                    },
                     ("ir") => Driver.output(
                         Dump.ir(
                             Resolve.project(loaded)?,
                             contains("--no-node-reuse", flags) == false,
-                            contains("--explain-ownership", flags)
+                            contains("--explain-ownership", flags),
+                            contains("--optimized", flags)
                         )?
                     ),
                     (_) => Driver.output(Project.dependencies(loaded)),
@@ -278,6 +292,19 @@ help :: Terminal.Style -> Text -> Result(Driver.Failure, Text) {
 dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Failure, u8) {
     (style, cmd, rest) => {
         (before, _) := Array.span(arg => arg != "--", rest);
+        timed := contains(cmd, ["test", "interpret", "type", "expand"]) && contains("--timings", before);
+        start := BuildTime.start(timed);
+        result := route(style, cmd, rest, before);
+        _ := match (timed) {
+            (true) => BuildTime.report(start, concat([cmd, " total"])),
+            (false) => None,
+        };
+        result
+    },
+}
+
+route :: Terminal.Style -> Text -> Array(Text) -> Array(Text) ->{IO, FFI} Result(Driver.Failure, u8) {
+    (style, cmd, rest, before) => {
         match (cmd, size(rest)) {
             ("" | "-h" | "--help" | "help", 0) => Result.map(
                 _ => 0,
@@ -303,7 +330,11 @@ dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Fail
             },
             ("test", _) => TestRunner.command(style, rest),
             ("expand", _) => ExpansionReport.command(rest),
-            ("check", _) if (contains("--json", rest)) => CheckReport.command(rest),
+            ("check", _) if (
+                Items.overlap(rest, ["--incremental", "--json", "--cache-dir", "--cache-stats", "--explain-cache"]) ||
+                !Items.overlap(rest, ["--timings", "--no-cache"])
+            ) =>
+                Incremental.command(rest),
             ("emit", _) => Build.command(false, Items.concat(["--emit", "llvm"], rest)),
             ("build" | "run", _) => Build.command(cmd == "run", rest),
             ("fmt", _) => FormatProject.command(rest),
@@ -317,9 +348,13 @@ dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Fail
 }
 
 // A bare read or execution command may use the current project. Commands
-// that edit files, write builds or update locks always need an explicit path.
+// that write builds or update locks always need an explicit path.
 defaults :: Text -> Array(Text) ->{IO} Array(Text) {
-    ("check", args) if (contains("--json", args) && Array.all(startsWith("-"), args)) => match (
+    ("type" | "interpret", ["--timings"]) => match (inProject()) {
+        (true) => ["--timings", "."],
+        (false) => ["--timings"],
+    },
+    ("check", args) if (Array.all(startsWith("-"), args)) => match (
         inProject()
     ) {
         (true) => args.append("."),
@@ -349,6 +384,7 @@ checked :: Terminal.Style -> Option(u64) ->{IO} () {
 }
 
 cli :: Text -> Array(Text) ->{IO, FFI} Process.Status {
+    (_, arguments) if (arguments == ["serve"]) => CompilerService.serve(),
     (_, arguments) if (arguments == ["lsp"]) => Lsp.serve(Lsp.Service(LspQuery.request)),
     (mode, arguments) => {
         cmd := arguments.at(0) orelse "";

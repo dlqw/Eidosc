@@ -1,0 +1,288 @@
+// Failure-only analysis. No partial tree, inferred scheme or macro expansion
+// from this pass is ever returned to the compiler or its persistent caches.
+use Library.{key, node};
+use Tree.{form, value, parts};
+
+Book :: alias Dict.Map(Text, Dict.Map(usize, Driver.Failure));
+Errors :: union { Errors(book: Book, failed: Set.Set(Text)) }
+
+add :: Book -> Driver.Failure -> Book {
+    (book, Driver.Issue(path, i, j, code, msg, rendered, notes, trace)) => {
+        rows := Dict.get(book, path) orelse Dict.empty();
+        match (rows.contains(i)) {
+            (true) => book,
+            (false) => {
+                issue := Driver.Issue(path, i, j, code, msg, rendered, notes, trace);
+                Dict.insert(book, path, Dict.insert(rows, i, issue))
+            },
+        }
+    },
+    (book, Driver.Batch(errors)) => fold(add, book, errors),
+    (book, _) => book,
+}
+
+record :: Errors -> Driver.Failure -> Errors {
+    (Errors(book, failed), e) => Errors(add(book, e), failed),
+}
+
+block :: Errors -> Array(Text) -> Errors {
+    (Errors(book, failed), keys) => Errors(book, fold(Set.insert, failed, keys)),
+}
+
+syntax :: Source.Buffer -> Book -> Tree.Fault -> Book {
+    (src, book, Tree.Fault(i, code, msg)) => add(book, Source.issue(src, i, code, msg)),
+}
+
+clean :: Tree.Node -> Tree.Node {
+    (n) if (form(n) == Tree.Module || form(n) == Tree.FileUnit) =>
+        Quotes.children(n, map(clean, filter(c => form(c) != Tree.SyntaxError, parts(n)))),
+    (n) => n,
+}
+
+// A malformed declaration may be absent from the recovered tree. Remember
+// its name so that a reference to it cannot become a new unknown-name error.
+header :: Text -> (Text, Set.Set(Text)) -> Tree.Word -> (Text, Set.Set(Text)) {
+    (prefix, (name, found), Tree.Word(_, "::", _, _)) if (name != "") =>
+        ("", Set.insert(found, Project.qualify(prefix, name))),
+    (_, (_, found), word) => (LspParse.value(word), found),
+}
+
+parse :: (Errors, Array(Library.Decl)) -> Project.Unit -> (Errors, Array(Library.Decl)) {
+    ((errors, items), unit) => match (Library.parse(Library.User, items, unit)) {
+        (Ok(result)) => (errors, result),
+        (Err(e)) => {
+            src := Editor.source(unit);
+            recovered := LspParse.recover(src);
+            seen := record(errors, e);
+            found := fold(syntax(src), seen.book, LspParse.errors(recovered));
+            prefix := match (unit) { (Project.Unit(name, _, _, _, _)) => name };
+            (_, names) := fold(header(prefix), ("", seen.failed), LspParse.words(recovered));
+            next := Library.fromTree(Library.User, items, unit, clean(LspParse.root(recovered)));
+            (Errors(found, names), next)
+        },
+    },
+}
+
+blocked :: Set.Set(Text) -> Library.Decl -> bool {
+    (failed, d) => !Set.isEmpty(failed) && (
+        Array.any(x => failed.contains(x), Groups.references([], [], node(d))) ||
+        Array.any(x => failed.contains(x), Expand.calls([], node(d)))
+    ),
+}
+
+missing :: Library.Decl -> Errors -> Driver.Failure -> Errors {
+    (d, Errors(book, failed), Driver.Issue(path, i, j, code, msg, rendered, notes, trace)) => {
+        absent := fn(x) {
+            Tree.start(x) == i && (failed.contains(value(x)) ||
+                failed.contains(Project.qualify(Library.moduleName(d), value(x))))
+        };
+        match (!Set.isEmpty(failed) && Tree.anyWhere(Tree.unquoted, absent, node(d))) {
+            (true) => Errors(book, failed),
+            (false) => record(Errors(book, failed), Driver.Issue(path, i, j, code, msg, rendered, notes, trace)),
+        }
+    },
+    (_, errors, _) => errors,
+}
+
+resolve :: Names.Index -> Names.Index -> (Errors, Array(Library.Decl)) -> Library.Decl ->
+    (Errors, Array(Library.Decl)) {
+    (isolated, index, (errors, items), d) => {
+        home := match (Library.origin(d)) {
+            (Library.Meta) => isolated,
+            (_) => index,
+        };
+        match (Resolve.resolve(home, d)) {
+            (Ok(item)) => (errors, items.append(item)),
+            (Err(e)) => {
+                found := fold(missing(d), missing(d, errors, e), Resolve.missing(home, d));
+                (block(found, [key(d)]), items)
+            },
+        }
+    },
+}
+
+expand :: Expand.Engine -> (Errors, Expand.Budget, Array(Library.Decl)) -> Library.Decl ->
+    (Errors, Expand.Budget, Array(Library.Decl)) {
+    (engine, (Errors(book, failed), budget, items), d) => {
+        errors := Errors(book, failed);
+        match (blocked(failed, d)) {
+            (true) => (block(errors, [key(d)]), budget, items),
+            (false) => match (Schedule.runtime(engine, (budget, items), d)) {
+                (Ok((after, out))) => (errors, after, out),
+                (Err(e)) => (block(record(errors, e), [key(d)]), budget, items),
+            },
+        }
+    },
+}
+
+staged :: Errors -> Option(Expand.Engine) -> Resolve.Program -> (Errors, Resolve.Program) {
+    (errors, None, input) => (errors, input),
+    (errors, Some(machine), Resolve.Program(index, decls, _)) => {
+        (next, budget, items) := fold(expand(machine), (errors, Expand.empty(), []), decls);
+        (next, Resolve.Program(index, items, Expand.Active(machine, budget, 0)))
+    },
+}
+
+Survey :: union { Survey(Errors, Expand.Pass, Groups.Checked) }
+
+depends :: Catalog.World -> Set.Set(Text) -> Text -> bool {
+    (world, failed, name) => failed.contains(name) || match (Catalog.get(world, name)) {
+        (Some(s)) => blocked(failed, Catalog.decl(s)),
+        (None) => true,
+    },
+}
+
+// Generalize a recursive component as a unit. On failure discard the entire
+// tentative solver and propagate its keys, never a speculative result type.
+component :: Array(Library.Decl) -> Survey -> Array(Text) -> Survey {
+    (functions, Survey(Errors(book, failed), pass, Groups.Checked(world, defs)), keys) => {
+        errors := Errors(book, failed);
+        before := Groups.Checked(world, defs);
+        match (!Set.isEmpty(failed) && Array.any(depends(world, failed), keys)) {
+            (true) => Survey(block(errors, keys), pass, before),
+            (false) => match (Groups.component(functions, (pass, before), keys)) {
+                (Ok((after, checked))) => Survey(errors, after, checked),
+                (Err(e)) => Survey(block(record(errors, Expand.annotate(pass, e)), keys), pass, before),
+            },
+        }
+    },
+}
+
+implementation :: Catalog.World -> (Errors, Expand.Pass) -> Catalog.Instance -> (Errors, Expand.Pass) {
+    (world, (Errors(book, failed), pass), instance) => {
+        errors := Errors(book, failed);
+        d := Instances.decl(instance);
+        match (Library.executable(d, false) && !blocked(failed, d)) {
+            (false) => (errors, pass),
+            (true) => match (Methods.implementation(world, _ => true, (pass, []), instance)) {
+                (Ok((after, _))) => (errors, after),
+                (Err(e)) => (record(errors, Expand.annotate(pass, e)), pass),
+            },
+        }
+    },
+}
+
+interface :: Errors -> Library.Decl -> Errors {
+    (errors, d) => match (Methods.interfaces(d)) {
+        (Ok(_)) => errors,
+        (Err(e)) => record(errors, e),
+    },
+}
+
+methods :: Survey -> Errors {
+    (Survey(found, after, Groups.Checked(resolved, _))) => {
+        protos := match (Catalog.kinds(resolved)) {
+            (Kinds.Environment(_, classes, _)) => Dict.values(classes),
+        };
+        checked := fold(interface, found, protos);
+        (out, _) := fold(implementation(resolved), (checked, after), Catalog.instances(resolved));
+        out
+    },
+}
+
+// The successful prefix of a type-checking run is a valid starting point
+// for reporting independent failures. Never publish the recovered suffix.
+pub resume :: Array(Library.Decl) -> Array(Array(Text)) -> usize -> Expand.Pass -> Groups.Checked ->
+    Driver.Failure -> Driver.Failure {
+    (functions, groups, i, pass, checked, e) => {
+        errors := record(Errors(Dict.empty(), Set.empty()), e);
+        first := Survey(block(errors, groups.at(i) orelse []), pass, checked);
+        rest := fold(component(functions), first, Array.drop(i + 1, groups));
+        found := methods(rest);
+        match (Dict.isEmpty(found.book)) {
+            (true) => e,
+            (false) => Driver.Batch(Array.flatMap(Dict.values, Dict.values(found.book))),
+        }
+    },
+}
+
+analyze :: Errors -> Resolve.Program -> Result(Driver.Failure, Errors) {
+    (errors, Resolve.Program(index, decls, pass)) => {
+        initial := Catalog.build(Resolve.Program(index, decls, pass))?;
+        world := Groups.validate(initial, decls)?;
+        plan := Execution.roots(world, decls, "");
+        functions := filter(d => form(node(d)) == Tree.Function && (
+            Library.executable(d, false) || (Library.executable(d, true) && Execution.includes(plan, d))
+        ), decls);
+        first := Survey(errors, pass, Groups.Checked(world, Dict.empty()));
+        Ok(methods(fold(component(functions), first, Groups.order(functions))))
+    },
+}
+
+attempt :: Names.Index -> Array(Library.Decl) -> Array(Library.Decl) -> Errors ->
+    Result(Driver.Failure, Errors) {
+    (isolated, library, user, errors) => {
+        (index, declarations) := Names.extend(isolated, library, user)?;
+        (found, items) := fold(resolve(isolated, index), (errors, []), declarations);
+        program := Aliases.expand(index, items)?;
+        (expanded, input) := staged(found, Schedule.engine(isolated, library, program)?, program);
+        analyze(expanded, input)
+    },
+}
+
+inside :: Text -> usize -> Library.Decl -> bool {
+    (path, i, Library.Decl(_, unit, _, n)) => form(n) != Tree.Module &&
+        Editor.file(unit) == path && Tree.start(n) <= i && i < Tree.end(n),
+}
+
+// A global header or an inconsistent instance can prevent construction of
+// the catalog itself. Retry only if a concrete bad declaration was removed.
+@tailrec
+recover :: Names.Index -> Array(Library.Decl) -> Array(Library.Decl) -> Errors -> Errors {
+    (isolated, library, user, errors) => match (attempt(isolated, library, user, errors)) {
+        (Ok(result)) => result,
+        (Err(Driver.Issue(path, i, j, code, msg, rendered, notes, trace))) => {
+            next := record(errors, Driver.Issue(path, i, j, code, msg, rendered, notes, trace));
+            (bad, remaining) := Array.partition(inside(path, i), user);
+            match (isEmpty(bad)) {
+                (true) => next,
+                (false) => {
+                    names := Items.set(map(key, remaining));
+                    removed := filter(k => !names.contains(k), map(key, bad));
+                    recover(isolated, library, remaining, block(next, removed))
+                },
+            }
+        },
+        (Err(_)) => errors,
+    },
+}
+
+survey :: Array(Project.Unit) -> Driver.Failure -> Array(Library.Decl) -> Errors {
+    (files, reason, library) => {
+        initial := record(Errors(Dict.empty(), Set.empty()), reason);
+        (parsed, user) := fold(parse, (initial, []), files);
+        failed := Set.difference(parsed.failed, Items.set(map(key, user)));
+        errors := Errors(parsed.book, failed);
+        match (Names.build(library, [])) {
+            (Ok((isolated, _))) => recover(isolated, library, user, errors),
+            (Err(_)) => errors,
+        }
+    },
+}
+
+pub collect :: Project.Loaded -> Driver.Failure ->{IO} Array(Driver.Failure) {
+    (project, reason) => snapshot(None, project, reason),
+}
+
+pub snapshot :: Option(Array((Text, Text))) -> Project.Loaded -> Driver.Failure ->{IO} Array(Driver.Failure) {
+    (_, _, Driver.Batch(errors)) => errors,
+    (sources, project, reason) => match (reason) {
+        (Driver.Issue(path, _, _, _, _, _, _, _)) => {
+            files := Project.files(project);
+            match (Array.any(u => Editor.file(u) == path, files)) {
+                (false) => [reason],
+                (true) => match (match (sources) {
+                    (None) => Library.load(),
+                    (Some(sdk)) => Library.loadWith(Library.snapshot(sdk)),
+                }) {
+                    (Err(_)) => [reason],
+                    (Ok(library)) => {
+                        reported := survey(files, reason, library);
+                        Array.flatMap(u => Dict.values(Dict.get(reported.book, Editor.file(u)) orelse Dict.empty()), files)
+                    },
+                },
+            }
+        },
+        (_) => [reason],
+    },
+}

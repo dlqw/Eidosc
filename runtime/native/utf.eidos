@@ -44,11 +44,19 @@ pub scalar :: usize -> usize ->{IO} Option((u32, usize)) {
 @tailrec
 prefix :: usize -> usize -> usize -> bool ->{IO} usize {
     (_, n, i, _) if (i >= n) => i,
-    (p, n, i, plain) => match {
-        (None) => i,
-        (Some((0, _))) if (plain) => i,
-        (Some((_, width))) => prefix(p, n, i + width, plain),
-    }(scalar(p + i, n - i)),
+    // A whole ASCII word cannot contain a continuation or start a
+    // multibyte scalar. Plain C strings still have to stop at NUL.
+    (p, n, i, plain) => match (
+        !plain && n - i >= 8 && (p + i) % 8 == 0 &&
+        Int.bitAnd(Ram.word(p + i), 9259542123273814144) == 0
+    ) {
+        (true) => prefix(p, n, i + 8, plain),
+        (false) => match (scalar(p + i, n - i)) {
+            (None) => i,
+            (Some((0, _))) if (plain) => i,
+            (Some((_, width))) => prefix(p, n, i + width, plain),
+        },
+    },
 }
 
 pub plain :: usize -> usize ->{IO} bool {

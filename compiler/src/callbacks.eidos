@@ -1,0 +1,186 @@
+use Ir.{block, code, params, reg, ty};
+
+// A static callback can borrow its enclosing registers until the consumer.
+// Keep the original call when only its dispatch, and not its body, is known.
+pub Site :: union {
+    Site(Ir.Module, Ir.Body, Fusion.Counts, Dict.Map(usize, Ir.Instruction))
+}
+
+pub Call :: union { Call(Ir.Op, Array(usize), Ty.Type, Option(Ir.Body)) }
+
+pub index :: Array(Ir.Instruction) -> Dict.Map(usize, Ir.Instruction) {
+    (ops) => fold(match {
+        (out, Ir.Instruction(at, r, op, vs, u)) => Dict.insert(out, r, Ir.Instruction(at, r, op, vs, u)),
+    }, Dict.empty(), ops),
+}
+
+pub definition :: Site -> Ir.Operand -> Option(Ir.Instruction) {
+    (Site(_, _, counts, ops), v) if (Fusion.reads(counts, reg(v)) == Some(1)) => Dict.get(ops, reg(v)),
+    (_, _) => None,
+}
+
+pub captures :: Call -> Array(usize) {
+    (Call(_, xs, _, _)) => xs,
+}
+
+number :: Ty.Type -> bool {
+    (t) => Constraints.integer(t) || Constraints.floating(t),
+}
+
+// The order between two complete traversals can only change for work
+// proven total and free of effects. Division by a variable or by -1
+// remains in the original traversal. A source-level pure arrow alone
+// gives no termination or error guarantee.
+pub total :: Ir.Module -> Ir.Body -> Array(Ir.Instruction) -> Ir.Instruction -> bool {
+    (_, _, _, Ir.Instruction(_, _, Ir.Literal(_), [], _)) => true,
+    (_, b, _, Ir.Instruction(_, d, Ir.Negate, _, _)) => number(ty(b, d)),
+    (_, _, _, Ir.Instruction(_, _, Ir.Project(None, _), [_], _)) => true,
+    (_, _, _, Ir.Instruction(_, _, Ir.Tuple, _, _)) => true,
+    (m, _, _, Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Text.byteLength", _, Ir.Ordinary)), [_], _)) =>
+        TextParts.builtinLength(m),
+    (_, b, ops, Ir.Instruction(_, _, Ir.Binary(op), [x, y], _)) => {
+        t := ty(b, reg(x));
+        match (op) {
+            ("+" | "-" | "*") => number(t),
+            ("==" | "!=" | "<" | "<=" | ">" | ">=") => number(t) || t == Ty.Name("bool"),
+            ("%" | "/") => Constraints.integer(t) && Array.any(match {
+                (Ir.Instruction(_, d, Ir.Literal(s), [], _)) if (d == reg(y)) => (parseInt(s) orelse 0) > 0,
+                (_) => false,
+            }, ops),
+            (_) => false,
+        }
+    },
+    (_, _, _, _) => false,
+}
+
+linear :: Ir.Module -> Ir.Body -> bool {
+    (m, b) => match (block(b, 0)) {
+        (Ir.Block(_, _, ops, Ir.Return(_))) => Array.all(total(m, b, ops), ops),
+        (_) => false,
+    },
+}
+
+pub resolve :: Site -> Ir.Operand -> bool -> Option(Call) {
+    (Site(m, b, counts, ops), v, required) => {
+        inst := definition(Site(m, b, counts, ops), v)?;
+        (key, call, env, sig) := match (inst) {
+            (Ir.Instruction(_, r, Ir.Closure(k), xs, false)) =>
+                Some((k, Ir.Invoke(k, ty(b, r)), xs, ty(b, r))),
+            (Ir.Instruction(_, _, Ir.Partial(Ir.Callee(k, t, Ir.Ordinary)), xs, false)) =>
+                Some((k, Ir.Direct(Ir.Callee(k, t, Ir.Ordinary)), xs, t)),
+            (_) => None,
+        }?;
+        match (Dict.get(Ir.bodies(m), key)) {
+            (Some(child)) if (Ir.signature(child) == sig) => {
+                safe := linear(m, child);
+                match (safe, required) {
+                    (true, _) => Some(Call(call, map(reg, env), Ir.result(child), Some(child))),
+                    (false, false) => Some(Call(call, map(reg, env), Ir.result(child), None)),
+                    (_, _) => None,
+                }
+            },
+            (None) if (key == "Text.byteLength" && TextParts.builtinLength(m)) =>
+                Some(Call(call, [], Ty.Name("usize"), None)),
+            (_) => None,
+        }
+    },
+}
+
+pub bindings :: Array(usize) -> Array(usize) -> Dict.Map(usize, usize) {
+    (keys, values) => fold(match {
+        (out, (k, v)) => Dict.insert(out, k, v),
+    }, Dict.empty(), Array.zip(keys, values)),
+}
+
+lookup :: Dict.Map(usize, usize) -> Array(usize) -> Option(Array(usize)) {
+    (m, keys) => {
+        xs := Array.filterMap(Dict.get(m), keys);
+        match (size(xs) == size(keys)) {
+            (true) => Some(xs),
+            (false) => None,
+        }
+    },
+}
+
+pub emit :: usize -> Ir.Body -> (Emit.State, Dict.Map(usize, usize)) -> Ir.Instruction ->
+    Option((Emit.State, Dict.Map(usize, usize))) {
+    (pos, b, (state, ids), Ir.Instruction(_, d, op, args, _)) => {
+        xs := lookup(ids, map(reg, args))?;
+        (next, r) := Emit.op(state, pos, ty(b, d), op, xs);
+        Some((next, Dict.insert(ids, d, r)))
+    },
+}
+
+pub apply :: Emit.State -> usize -> Dict.Map(usize, usize) -> Call -> Array(usize) ->
+    Option((Emit.State, usize)) {
+    (state, pos, env, Call(op, fields, out, child), inputs) => {
+        xs := Items.concat(lookup(env, fields)?, inputs);
+        match (child) {
+            (Some(b)) => match (block(b, 0)) {
+                (Ir.Block(ps, _, ops, Ir.Return(v))) if (size(ps) == size(xs)) => {
+                    (next, ids) := fold(fn(acc, inst) {
+                        emit(pos, b, acc?, inst)
+                    }, Some((state, bindings(ps, xs))), ops)?;
+                    Some((next, Dict.get(ids, reg(v))?))
+                },
+                (_) => None,
+            },
+            (None) => Some(Emit.op(state, pos, out, op, xs)),
+        }
+    },
+}
+
+// Recognize a returned closure whose body consists solely of nested
+// unary applications. Follow the actual SSA operands, so the spelling,
+// order of parameters and capture order do not encode the composition.
+link :: Dict.Map(usize, usize) -> Option((usize, Array(usize))) -> Ir.Instruction ->
+    Option((usize, Array(usize))) {
+    (ids, Some((x, chain)), Ir.Instruction(_, d, Ir.Apply, [f, arg], false)) if (reg(arg) == x) =>
+        Some((d, chain.append(Dict.get(ids, reg(f))?))),
+    (_, _, _) => None,
+}
+
+composition :: Site -> Ir.Operand -> Option(Array(usize)) {
+    (Site(m, b, counts, ops), v) => match (definition(Site(m, b, counts, ops), v)?) {
+        (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, sig, Ir.Ordinary)), xs, _)) => {
+            maker := Dict.get(Ir.bodies(m), k)?;
+            match (block(maker, 0)) {
+                (Ir.Block(ps, _, [Ir.Instruction(_, r, Ir.Closure(child), fields, false)], Ir.Return(out))) if (
+                    reg(out) == r && Ir.signature(maker) == sig && size(ps) == size(xs)
+                ) => {
+                    env := lookup(bindings(ps, map(reg, xs)), map(reg, fields))?;
+                    worker := Dict.get(Ir.bodies(m), child)?;
+                    match (block(worker, 0)) {
+                        (Ir.Block(args, _, steps, Ir.Return(last))) if (
+                            size(args) == size(env) + 1 && !isEmpty(steps)
+                        ) => {
+                            item := Array.get(args, size(env))?;
+                            (end, chain) := fold(link(bindings(args, env)), Some((item, [])), steps)?;
+                            match (end == reg(last) && size(Items.set(chain)) == size(chain)) {
+                                (true) => Some(chain),
+                                (false) => None,
+                            }
+                        },
+                        (_) => None,
+                    }
+                },
+                (_) => None,
+            }
+        },
+        (_) => None,
+    },
+}
+
+pub chain :: Site -> Ir.Operand -> Option((Array(usize), Array(Call))) {
+    (site, v) => match (resolve(site, v, true)) {
+        (Some(call)) => Some(([reg(v)], [call])),
+        (None) => {
+            order := composition(site, v)?;
+            fold(fn(state, r) {
+                (ids, steps) := state?;
+                (more, calls) := chain(site, Ir.Take(r))?;
+                Some((Items.concat(ids, more), Items.concat(steps, calls)))
+            }, Some(([reg(v)], [])), order)
+        },
+    },
+}

@@ -225,6 +225,8 @@ pub startup :: Targets.Target -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     },
 }
 
+// Bulk memory operations accept arbitrary byte addresses and must
+// never become calls back into memcpy or memset. They are not atomic.
 // The Eidos synchronization protocol uses aligned words. LLVM atomics
 // supply the ordering. Wait and wake are kept in each operating system.
 pub memory :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
@@ -243,6 +245,10 @@ pub memory :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llv
             ("eidos_bits_u64") => Ok(
                 ret(f, Llvm.line(code, ["%v = bitcast i64 %x to double"]), "%v")
             ),
+            ("eidos_bits_cttz64") => {
+                decl := Llvm.declare(code, "llvm.cttz.i64", "i64", "i64, i1 immarg");
+                Ok(ret(f, Llvm.line(decl, ["%v = call i64 @llvm.cttz.i64(i64 %x, i1 false)"]), "%v"))
+            },
             ("eidos_volatile_read") => Ok(
                 ret(f, Llvm.line(addr, ["%v = load volatile i8, ptr %word, align 1"]), "%v")
             ),
@@ -250,6 +256,40 @@ pub memory :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llv
                 ret(
                     f,
                     Llvm.line(addr, ["store volatile i8 %y, ptr %word, align 1"]),
+                    "zeroinitializer"
+                )
+            ),
+            ("eidos_volatile_read16") => Ok(
+                ret(f, Llvm.line(addr, ["%v = load volatile i16, ptr %word, align 1"]), "%v")
+            ),
+            ("eidos_volatile_read32") => Ok(
+                ret(f, Llvm.line(addr, ["%v = load volatile i32, ptr %word, align 1"]), "%v")
+            ),
+            ("eidos_volatile_read64") => Ok(
+                ret(f, Llvm.line(addr, ["%v = load volatile i64, ptr %word, align 1"]), "%v")
+            ),
+            ("eidos_volatile_write64") => Ok(
+                ret(f, Llvm.line(addr, ["store volatile i64 %y, ptr %word, align 1"]), "zeroinitializer")
+            ),
+            ("eidos_volatile_copy16") => Ok(
+                ret(
+                    f,
+                    Llvm.line(addr, [
+                        "%source = inttoptr i64 %y to ptr\n  ",
+                        "%data = load volatile <16 x i8>, ptr %source, align 1\n  ",
+                        "store volatile <16 x i8> %data, ptr %word, align 1"
+                    ]),
+                    "zeroinitializer"
+                )
+            ),
+            ("eidos_volatile_fill16") => Ok(
+                ret(
+                    f,
+                    Llvm.line(addr, [
+                        "%first = insertelement <16 x i8> poison, i8 %y, i64 0\n  ",
+                        "%data = shufflevector <16 x i8> %first, <16 x i8> poison, <16 x i32> zeroinitializer\n  ",
+                        "store volatile <16 x i8> %data, ptr %word, align 1"
+                    ]),
                     "zeroinitializer"
                 )
             ),

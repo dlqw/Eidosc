@@ -2,11 +2,11 @@ pub report :: Dict.Map(Text, Typed.Definition) -> Eval.Error -> Driver.Failure {
     (defs, Eval.Error(key, at, code, msg)) => TailCalls.fail(defs, key, at, code, msg),
 }
 
-eval :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Array(Text) ->{IO} Result(
+eval :: bool -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Array(Text) ->{IO} Result(
     Driver.Failure,
     (Text, u8)
 ) {
-    (m, defs, key, args) => {
+    (live, m, defs, key, args) => {
         ctx := Eval.Context(m, Eval.Runtime, args);
         body := Option.toResult(
             Driver.Failure(1, Text.concat(["[E200] unknown function ", key])),
@@ -18,7 +18,10 @@ eval :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Array(Text) ->{
                 TailCalls.fail(defs, key, Ir.start(body), "E201", "entry must accept ()")
             ),
             (true) => {
-                run := Runtime.mainEntry(ctx, key);
+                run := match (live) {
+                    (true) => Runtime.commandEntry(ctx, key),
+                    (false) => Runtime.mainEntry(ctx, key),
+                };
                 (state, v) := Result.mapError(report(defs), run)?;
                 text := Eval.output(state);
                 match {
@@ -40,21 +43,28 @@ eval :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Array(Text) ->{
 }
 
 pub program :: Resolve.Program -> Text -> Array(Text) ->{IO} Result(Driver.Failure, (Text, u8)) {
-    (input, key, args) => {
-        checked := Groups.checkProgram(input, true)?;
-        m := Warnings.lower(checked)?;
-        match {
-            (Groups.Checked(_, defs)) => eval(m, defs, key, args),
-        }(checked)
+    (input, key, args) => measured(false, None, input, key, args),
+}
+
+measured :: bool -> Option(u64) -> Resolve.Program -> Text -> Array(Text) ->{IO} Result(Driver.Failure, (Text, u8)) {
+    (live, start, input, key, args) => {
+        (checked, m) := Execution.tools(input, key)?;
+        at := BuildTime.report(start, "interpret prepare");
+        result := match (checked) {
+            (Groups.Checked(_, defs)) => eval(live, m, defs, key, args),
+        };
+        _ := BuildTime.report(at, "interpret execute");
+        result
     },
 }
 
 pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (args) => {
         (options, rest) := Array.span(s => s != "--", args);
+        start := BuildTime.start(contains("--timings", options));
         match {
             (Inspect.Input(project, key)) => {
-                (text, status) := program(Resolve.project(project)?, key, Array.drop(1, rest))?;
+                (text, status) := measured(true, start, Resolve.project(project)?, key, Array.drop(1, rest))?;
                 Driver.output(text)?;
                 Ok(status)
             },

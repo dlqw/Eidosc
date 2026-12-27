@@ -27,9 +27,9 @@ pub suffix :: Plan -> Text {
     (On(id, _, _, _, _, _)) => concat([" !dbg !", show(id)]),
 }
 
-pub entry :: Plan -> Text -> Llvm.Code -> Llvm.Code {
-    (On(_, _, _, _, _, slots), "0", code) => Llvm.emit(code, slots),
-    (_, _, code) => code,
+pub slots :: Plan -> Array(Text) {
+    (On(_, _, _, _, _, items)) => items,
+    (Off) => [],
 }
 
 pub start :: Plan -> Text -> Llvm.Code -> Llvm.Code {
@@ -101,6 +101,13 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                     ]
                 );
                 (storage, mark) := match {
+                    (true) if (Llvm.values(f).addresses.contains(r)) => (
+                        slots,
+                        concat([
+                            "  #dbg_value(ptr ", ValueAbi.address(Llvm.values(f), r), ", !",
+                            show(var), ", !DIExpression(DW_OP_deref), !", show(site), ")\n"
+                        ])
+                    ),
                     (true) => {
                         slot := concat(
                             ["  ", local, " = alloca ", repr, ", !dbg !", show(site), "\n"]
@@ -159,7 +166,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
 
 // Instance methods have synthetic IR names, but their source belongs
 // to the defining instance. Use the same key construction as lowering.
-declaration :: Catalog.World -> Text -> Option(Library.Decl) {
+pub declaration :: Catalog.World -> Text -> Option(Library.Decl) {
     (world, name) if (Text.startsWith("#impl.", name)) => {
         method := Names.leaf(name);
         item := Array.find(
@@ -192,7 +199,7 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
         }(source);
         (initial, file) := DebugMeta.node(debug(code), DebugMeta.file(path));
         (line, col) := Source.position(source, Ir.start(b));
-        (begin, scope) := DebugMeta.scope(initial, key, Llvm.name(f), file, line);
+        (begin, scope) := DebugMeta.scope(initial, key, ValueAbi.symbol(f), file, line);
         (first, loc) := DebugMeta.location(begin, scope, line, col);
         (next, points, live) := fold(
             match {

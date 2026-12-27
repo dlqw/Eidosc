@@ -58,14 +58,49 @@ pub unsafe extern "C" fn eidos_rt_split(
     sink: *mut c_void,
     put: Part,
 ) {
+    unsafe { eidos_rt_split_until(pattern, size, data, len, sink, put, usize::MAX) };
+}
+
+/// # Safety
+/// The same borrowing rules as eidos_rt_split apply. The last index is inclusive.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eidos_rt_split_until(
+    pattern: *const u8,
+    size: usize,
+    data: *const u8,
+    len: usize,
+    sink: *mut c_void,
+    put: Part,
+    last: usize,
+) {
     let s = unsafe { view(data, len) };
+    let count = last.saturating_add(1);
     let emit = |part: &str| put(sink, part.as_ptr(), part.len());
     if pattern.is_null() && size == 1 {
-        crate::unicode_core::graphemes(s).for_each(emit);
+        crate::unicode_core::graphemes(s).take(count).for_each(emit);
     } else if pattern.is_null() {
-        s.lines().for_each(emit);
+        s.lines().take(count).for_each(emit);
     } else {
-        s.split(unsafe { view(pattern, size) }).for_each(emit);
+        s.split(unsafe { view(pattern, size) }).take(count).for_each(emit);
+    }
+}
+
+/// # Safety
+/// The source and any non-null delimiter are borrowed Eidos Text values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eidos_rt_part_count(
+    pattern: *const u8,
+    size: usize,
+    data: *const u8,
+    len: usize,
+) -> usize {
+    let s = unsafe { view(data, len) };
+    if pattern.is_null() && size == 1 {
+        crate::unicode_core::graphemes(s).count()
+    } else if pattern.is_null() {
+        s.lines().count()
+    } else {
+        s.split(unsafe { view(pattern, size) }).count()
     }
 }
 

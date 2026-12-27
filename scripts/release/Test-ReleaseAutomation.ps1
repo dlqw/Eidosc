@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$')
 $rids = @("linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64")
 $nativeRunnerLabels = @("windows-latest", "windows-11-arm", "ubuntu-latest", "ubuntu-24.04-arm", "macos-15-intel", "macos-15")
 
-foreach ($workflowPath in @(".github/workflows/release-eidosc.yml", ".github/workflows/release-eidosup.yml"))
+foreach ($workflowPath in @(".github/workflows/release-eidosup.yml"))
 {
     $workflow = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot $workflowPath)
     if (-not $workflow.Contains("published-install:", [StringComparison]::Ordinal) -or

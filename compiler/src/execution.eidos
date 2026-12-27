@@ -1,9 +1,10 @@
 // Keep the complete name, type and instance environment. Only executable
 // bodies need to follow the dependencies of the current evaluator roots.
-pub Plan :: union { All, Selected(Set.Set(Text), Set.Set(Text)) }
+pub Plan :: union { All, Selected(Set.Set(Text), Set.Set(Text)), Staged(Plan) }
 
 pub includes :: Plan -> Library.Decl -> bool {
     (All, _) => true,
+    (Staged(plan), d) => includes(plan, d),
     (Selected(_, protocols), d) if (Tree.form(Library.node(d)) == Tree.Instance) => Set.contains(
         protocols,
         Tree.value(Kind.child(Library.node(d), 0))
@@ -48,12 +49,29 @@ visit :: Catalog.World -> Set.Set(Text) -> Set.Set(Text) -> Work -> Plan {
     ),
     (world, names, protocols, Need(key, rest)) => {
         seen := Set.insert(names, key);
+        // A later fusion pass can introduce the library fold or counter
+        // even when the source mentioned only the split operation.
+        base := Items.concat(TextParts.dependencies(key), KeyUpdates.dependencies(key));
+        targets := match (key) {
+            ("Binary.writeArray") => base.append("Binary.putBytes"),
+            ("Binary.readArray") => base.append("Binary.readBytes"),
+            ("Binary.readList") => base.append("Binary.readFixedList"),
+            ("Int.toBytesLE") => base.append("Encoding.appendLE"),
+            ("Int.toBytesBE") => base.append("Encoding.appendBE"),
+            ("Array.append" | "Collections.append") => base.append("Array.concat"),
+            (_) => base,
+        };
+        extra := match {
+            (Some(k)) => Need(k, rest),
+            (None) => rest,
+        }(Fusion.interval(key));
+        more := fold(fn(work, k) { Need(k, work) }, extra, targets);
         match {
             (Some(Catalog.Symbol(_, node, _))) if (Tree.form(node) == Tree.Function) => visit(
                 world,
                 seen,
                 protocols,
-                pending(rest, node)
+                pending(more, node)
             ),
             (Some(Catalog.Symbol(d, node, _))) if (
                 Tree.form(node) == Tree.Method && protocols.contains(Library.key(d)) == false
@@ -61,9 +79,9 @@ visit :: Catalog.World -> Set.Set(Text) -> Set.Set(Text) -> Work -> Plan {
                 world,
                 seen,
                 Set.insert(protocols, Library.key(d)),
-                methods(world, Library.key(d), rest)
+                methods(world, Library.key(d), more)
             ),
-            (_) => visit(world, seen, protocols, rest),
+            (_) => visit(world, seen, protocols, more),
         }(Catalog.get(world, key))
     },
 }
@@ -72,17 +90,88 @@ pub select :: Catalog.World -> Array(Tree.Node) -> Plan {
     (world, roots) => visit(world, Set.empty(), Set.empty(), fold(pending, Done, roots)),
 }
 
+// An implementation at run time need not be callable at compile time.
+// The catalog still holds every head for protocol and overlap checking.
 pub stage :: Catalog.World -> Array(Library.Decl) -> Plan {
-    (world, decls) => select(
-        world,
-        map(
-            Library.node,
-            filter(
-                d => Library.origin(d) == Library.Prepared || (
-                    Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Instance
-                ),
-                decls
-            )
-        )
-    ),
+    (world, decls) => Staged(select(
+        world, map(Library.node, filter(d => Library.origin(d) == Library.Prepared, decls))
+    )),
+}
+
+pub active :: Plan -> bool -> Library.Decl -> bool {
+    (Staged(plan), _, d) if (Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Instance) =>
+        includes(plan, d),
+    (plan, library, d) => Library.executable(d, false) ||
+        (Library.executable(d, library) && includes(plan, d)),
+}
+
+// Interactive commands still check every function supplied by the
+// project and its dependencies. Select only the SDK implementations
+// that those functions or the requested entry can actually evaluate.
+pub roots :: Catalog.World -> Array(Library.Decl) -> Text -> Plan {
+    (world, decls, entry) => {
+        nodes := Array.flatMap(fn(d) {
+            n := Library.node(d);
+            match (Library.executable(d, false), Tree.form(n)) {
+                (true, Tree.Function) => [n],
+                (true, Tree.Instance) => Tree.childrenOf(Tree.Function, n),
+                (_, _) => [],
+            }
+        }, decls);
+        start := match (entry) { ("") => Done, (_) => Need(entry, Done) };
+        visit(world, Set.empty(), Set.empty(), fold(pending, start, nodes))
+    },
+}
+
+// Lowering can introduce a call or a dictionary that was absent from
+// the source tree. Check the actual callees before the first user effect.
+available :: Plan -> Ir.Module -> Ir.Callee -> bool {
+    (Selected(_, protocols), m, Ir.Callee(name, _, mode)) => match (Catalog.get(Ir.world(m), name)) {
+        (Some(Catalog.Symbol(d, n, _))) if (Tree.form(n) == Tree.Method) =>
+            Set.contains(protocols, Library.key(d)),
+        (Some(Catalog.Symbol(d, n, _))) if (
+            Tree.form(n) == Tree.Function && Library.executable(d, true)
+        ) => Dict.contains(Ir.bodies(m), name),
+        (_) => true,
+    },
+    (_, _, _) => true,
+}
+
+absent :: Plan -> Ir.Module -> Ir.Instruction -> bool {
+    (plan, m, Ir.Instruction(_, _, Ir.Direct(c), _, _)) => !available(plan, m, c),
+    (plan, m, Ir.Instruction(_, _, Ir.Partial(c), _, _)) => !available(plan, m, c),
+    (plan, m, Ir.Instruction(_, _, Ir.Pack(Ir.Dictionary(_, _, slots)), _, _)) =>
+        Array.any(match { ((_, c)) => !available(plan, m, c) }, slots),
+    (_, _, _) => false,
+}
+
+prepared :: Resolve.Program -> Text -> Result(Driver.Failure, (Groups.Checked, Ir.Module, bool)) {
+    (Resolve.Program(index, decls, pass), entry) => {
+        program := Resolve.Program(index, decls, pass);
+        world := Groups.validate(Catalog.build(program)?, decls)?;
+        plan := roots(world, decls, entry);
+        (_, checked) := Result.mapError(
+            Expand.annotate(pass), Groups.analyzeBodies(world, decls, pass, true, Dict.empty(), plan)
+        )?;
+        m := Lower.build(checked)?;
+        complete := match (plan) {
+            (All) => true,
+            (_) => !Array.any(Ir.anyInstruction(absent(plan, m)), Dict.values(Ir.bodies(m))),
+        };
+        Ok((checked, m, complete))
+    },
+}
+
+pub tools :: Resolve.Program -> Text ->{IO} Result(Driver.Failure, (Groups.Checked, Ir.Module)) {
+    (program, entry) => match (prepared(program, entry)) {
+        (Ok((checked, m, true))) => {
+            _ := Warnings.emit(checked);
+            Ok((checked, m))
+        },
+        // Reproduce the normal diagnostics, including declaration order.
+        (_) => {
+            all := Groups.checkProgram(program, true)?;
+            Ok((all, Warnings.lower(all)?))
+        },
+    },
 }

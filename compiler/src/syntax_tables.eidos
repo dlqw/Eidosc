@@ -1,0 +1,209 @@
+// Parse table syntax through the normal expression parser. In particular,
+// quoted arguments keep their splice metadata and caller bindings.
+use SyntaxValues.{branch, call, node};
+
+Context :: union { Context(Eval.Invocation, Eval.State, Eval.Site, Tree.Node, Text) }
+
+Labels :: alias List((Text, usize));
+
+Rows :: alias Dict.Map(i32, Labels);
+
+Cases :: alias Array(Tree.Node);
+
+error :: Tree.Node -> Text -> Eval.Error {
+    (tokens, message) => Eval.Error("", Tree.start(tokens), "E502", message),
+}
+
+parse :: Context -> Tree.Node -> Result(Eval.Error, Tree.Node) {
+    (Context(inv, state, site, _, _), group) => TokenTrees.parse(inv, state, site, group, false),
+}
+
+empty :: Tree.Node -> bool { (tokens) => isEmpty(Tree.parts(tokens)) }
+
+// A single trailing delimiter is optional. Retain any other empty entry
+// so that the parser can report its original position.
+lines :: Tree.Node -> Text -> Cases {
+    (tokens, sep) => {
+        groups := TokenTrees.sections(tokens, sep);
+        last := saturatingSub(size(groups), 1);
+        match (Array.get(groups, last)) {
+            (Some(group)) if (empty(group)) => Array.take(last, groups),
+            (_) => groups,
+        }
+    },
+}
+
+label :: Context -> usize -> Labels -> Tree.Node -> Result(Eval.Error, Labels) {
+    (ctx, code, out, tokens) => match (parse(ctx, tokens)?) {
+        (Tree.Node(Tree.Literal, _, _, s, _)) if (Text.startsWith("\"", s)) => Ok(
+            Cons((Value.unquote(s), code), out)
+        ),
+        (_) => Err(error(tokens, "expected a text literal as table key")),
+    },
+}
+
+labels :: Context -> usize -> Labels -> Tree.Node -> Result(Eval.Error, Labels) {
+    (ctx, code, out, tokens) => Array.tryFold(
+        label(ctx, code),
+        out,
+        TokenTrees.sections(tokens, "|")
+    ),
+}
+
+codes :: Context -> Tree.Node -> Labels -> Result(Eval.Error, Tree.Node) {
+    (Context(_, _, site, at, fresh), key, entries) => SyntaxIndex.fromPairs(
+        site,
+        at,
+        fresh,
+        key,
+        List.toArray(entries)
+    ),
+}
+
+levels :: Context -> Tree.Node -> Tree.Node -> bool -> Result(Eval.Error, Tree.Node) {
+    (ctx, arg, tokens, indexed) => {
+        parts := lines(
+            tokens,
+            match (indexed) {
+                (true) => ",",
+                (false) => ";",
+            }
+        );
+        (_, entries) := Array.tryFold(
+            fn(pair, line) {
+                (n, out) := pair;
+                more := match (indexed) {
+                    (true) => label(ctx, n, out, line),
+                    (false) => labels(ctx, n, out, line),
+                }?;
+                Ok((n + 1, more))
+            },
+            (1, Nil),
+            parts
+        )?;
+        match (entries) {
+            (Nil) => Err(error(tokens, "expected at least one text key")),
+            (_) => codes(ctx, parse(ctx, arg)?, entries),
+        }
+    },
+}
+
+bind :: Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (at, name, value) => node(at, Tree.Let, "", [node(at, Tree.Bind, name, []), value]),
+}
+
+arm :: Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (at, "_", body) => branch(at, [node(at, Tree.Bind, "_", [])], body),
+    (at, s, body) => branch(at, [node(at, Tree.PatternLiteral, s, [])], body),
+}
+
+apply :: Tree.Node -> Cases -> Tree.Node -> Tree.Node {
+    (at, cases, input) => call(at, node(at, Tree.Lambda, "", cases), [input]),
+}
+
+// Even an unknown state must evaluate the token expression once, after
+// the state. Only the selected right-hand side may be evaluated.
+dispatch :: Context -> Option(Tree.Node) -> Tree.Node -> Rows -> Result(Eval.Error, Tree.Node) {
+    (ctx, None, key, rows) => codes(ctx, key, Dict.get(rows, 0) orelse Nil),
+    (Context(_, _, site, at, fresh), Some(s), key, rows) => {
+        sn := Text.concat([fresh, "state"]);
+        kn := Text.concat([fresh, "token"]);
+        token := node(at, Tree.Variable, kn, []);
+        entries := Array.tryMap(
+            fn(pair) {
+                (i, group) := pair;
+                code := SyntaxIndex.fromPairs(site, at, fresh, token, List.toArray(group))?;
+                Ok(arm(at, show(i), code))
+            },
+            Dict.entries(rows)
+        )?;
+        cases := entries.append(arm(at, "_", node(at, Tree.Literal, "0", [])));
+        select := apply(at, cases, node(at, Tree.Variable, sn, []));
+        Ok(node(at, Tree.Block, "", [bind(at, sn, s), bind(at, kn, key), select]))
+    },
+}
+
+row :: Context -> Tree.Node -> bool -> Result(Eval.Error, (i32, Tree.Node)) {
+    (_, line, false) => Ok((0, line)),
+    (ctx, line, true) => match (TokenTrees.divide(line, ",")) {
+        (None) => Err(error(line, "expected state number and text key")),
+        (Some((first, rest))) => {
+            number := match (parse(ctx, first)?) {
+                (Tree.Node(Tree.Literal, _, _, s, _)) => parseInt(s),
+                (_) => None,
+            };
+            match (number) {
+                (Some(i)) if (i >= 0) => Ok((i, rest)),
+                (_) => Err(error(first, "expected a nonnegative integer state")),
+            }
+        },
+    },
+}
+
+wildcard :: Tree.Node -> bool {
+    (Tree.Node(_, _, _, _, [Tree.Node(_, _, _, "_", _)])) => true,
+    (_) => false,
+}
+
+action :: Context -> Tree.Node -> bool -> (Rows, Cases) -> Tree.Node -> Result(
+    Eval.Error,
+    (Rows, Cases)
+) {
+    (ctx, at, parsing, (rows, cases), line) => match (TokenTrees.divide(line, "=>")) {
+        (None) => Err(error(line, "expected key => value or a final _ => default")),
+        (Some((lhs, _))) if (wildcard(lhs)) => Err(
+            error(lhs, "default must be the last table entry")
+        ),
+        (Some((lhs, rhs))) => {
+            (i, names) := row(ctx, lhs, parsing)?;
+            n := size(cases) + 1;
+            more := labels(ctx, n, Dict.get(rows, i) orelse Nil, names)?;
+            body := parse(ctx, rhs)?;
+            Ok((Dict.insert(rows, i, more), cases.append(arm(at, show(n), body))))
+        },
+    },
+}
+
+arguments :: Context -> Tree.Node -> bool -> Result(Eval.Error, (Option(Tree.Node), Tree.Node)) {
+    (ctx, arg, false) => Ok((None, parse(ctx, arg)?)),
+    (ctx, arg, true) => match (TokenTrees.divide(arg, ",")) {
+        (None) => Err(error(arg, "expected state, token")),
+        (Some((state, token))) => Ok((Some(parse(ctx, state)?), parse(ctx, token)?)),
+    },
+}
+
+actions :: Context -> Tree.Node -> Tree.Node -> Tree.Node -> bool -> Result(Eval.Error, Tree.Node) {
+    (ctx, at, args, tokens, parsing) => {
+        (state, key) := arguments(ctx, args, parsing)?;
+        items := lines(tokens, ";");
+        last := saturatingSub(size(items), 1);
+        (rows, cases) := Array.tryFold(
+            action(ctx, at, parsing),
+            (Dict.empty(), []),
+            Array.take(last, items)
+        )?;
+        final := Array.get(items, last) orelse tokens;
+        match (TokenTrees.divide(final, "=>")) {
+            (Some((lhs, rhs))) if (wildcard(lhs)) => {
+                arms := cases.append(arm(at, "_", parse(ctx, rhs)?));
+                Ok(apply(at, arms, dispatch(ctx, state, key, rows)?))
+            },
+            (_) => Err(error(final, "expected a final _ => default")),
+        }
+    },
+}
+
+pub build :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Text -> Tree.Node -> Value.Data -> Result(
+    Eval.Error,
+    Tree.Node
+) {
+    (inv, state, site, at, name, tokens, Value.Truth(flag)) => {
+        ctx := Context(inv, state, site, at, Quotes.fresh(inv, state));
+        match (TokenTrees.divide(tokens, ";")) {
+            (None) => Err(error(tokens, "expected table arguments followed by ';'")),
+            (Some((arg, rest))) if (name == "Syntax.textLevels") => levels(ctx, arg, rest, flag),
+            (Some((arg, rest))) => actions(ctx, at, arg, rest, flag),
+        }
+    },
+    (_, _, site, _, _, _, _) => Err(Eval.fail(site, "E502", "expected a table mode")),
+}

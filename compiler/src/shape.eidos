@@ -185,6 +185,9 @@ pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty
     Ir.Error,
     ()
 ) {
+    (world, at, _, Ir.Callee(key, sig, Ir.Ordinary), false, args, t) if (
+        TextFields.intrinsic(key)
+    ) => ensure(at, "invalid text field projection", TextFields.valid(world, key, sig, args, t)),
     (world, at, allowed, Ir.Callee(key, sig, Ir.Ordinary), false, args, t) if (
         Fusion.original(key) != None
     ) => {

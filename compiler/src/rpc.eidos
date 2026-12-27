@@ -10,8 +10,8 @@ pub Message :: union {
     Request(Text, Text, Json.Value)
 }
 
-pub capabilities :: () -> Text {
-    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.7.0\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true,\"eidosLibraryDefinitions\":true,\"eidosLibrarySymbols\":true,\"eidosExpansionTrace\":true,\"eidosTestReport\":true},\"documentFormattingProvider\":true}}"
+pub capabilities :: bool -> Text {
+    (enabled) => concat(["{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"", Guide.version(), "\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true,\"eidosLibraryDefinitions\":true,\"eidosLibrarySymbols\":true,\"eidosExpansionTrace\":true,\"eidosTestReport\":true,\"eidosCompilerService\":", show(enabled), "},\"documentFormattingProvider\":true}}"])
 }
 
 pub supports :: Text -> bool {
@@ -79,6 +79,9 @@ pub parse :: Array(u8) -> Message {
                 (Err(_)) => Result.unwrapOr(data, Json.parse("null")),
             }(Json.field("params", data));
             match {
+                (_, _, Some(key)) if (
+                    Json.kind(key) != Json.String && Json.kind(key) != Json.Number && Json.kind(key) != Json.Null
+                ) => Invalid("null"),
                 (Ok("2.0"), Ok(method), None) => Note(method, params),
                 (Ok("2.0"), Ok(method), Some(key)) => Request(Json.render(key), method, params),
                 (_, _, Some(key)) => Invalid(Json.render(key)),

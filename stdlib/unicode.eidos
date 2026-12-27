@@ -1,4 +1,16 @@
 Unicode :: module {
+    pub foldGraphemes :: (s -> Text ->{e} s) -> s -> Text ->{e} s {
+        (step, initial, text) => fold(step, initial, Unicode.graphemes(text)),
+    }
+
+    foldGraphemesBySize :: (s -> usize ->{e} s) -> s -> Text ->{e} s {
+        (step, initial, text) => fold(fn(a, g) { step(a, Text.byteLength(g)) }, initial, Unicode.graphemes(text)),
+    }
+
+    pub graphemeCount :: Text -> usize {
+        (text) => Array.size(Unicode.graphemes(text)),
+    }
+
     pub normalize :: Form -> Text -> Text {
         (NFD, text) => transform(0, text),
         (NFC, text) => transform(1, text),
@@ -63,6 +75,37 @@ Unicode :: module {
         (xs, i, b) if (b < 224) => ((wide(b) - 192) * 64 + tail(xs, i + 1), i + 2),
         (xs, i, b) if (b < 240) => ((wide(b) - 224) * 4096 + tail(xs, i + 1) * 64 + tail(xs, i + 2), i + 3),
         (xs, i, b) => ((wide(b) - 240) * 262144 + tail(xs, i + 1) * 4096 + tail(xs, i + 2) * 64 + tail(xs, i + 3), i + 4),
+    }
+
+    continuation :: Array(u8) -> usize -> bool {
+        (xs, i) => match (Array.get(xs, i)) {
+            (Some(b)) => b >= 128 && b < 192,
+            (None) => false,
+        },
+    }
+
+    // A truncated scalar, an overlong encoding and a surrogate all
+    // leave the leading byte outside the valid prefix.
+    @tailrec
+    prefixFrom :: Array(u8) -> usize -> usize {
+        (xs, i) => match (Array.get(xs, i)) {
+            (Some(b)) if (b < 128) => prefixFrom(xs, i + 1),
+            (Some(b)) if (b >= 194 && b < 224 && continuation(xs, i + 1)) => prefixFrom(xs, i + 2),
+            (Some(b)) if (b >= 224 && b <= 244 && continuation(xs, i + 1) && continuation(xs, i + 2) &&
+                (b < 240 || continuation(xs, i + 3))) => {
+                (code, after) := read(xs, i, b);
+                minimum := match (b < 240) { (true) => 2048, (false) => 65536 };
+                match (code >= minimum && isScalar(code)) {
+                    (true) => prefixFrom(xs, after),
+                    (false) => i,
+                }
+            },
+            (_) => i,
+        },
+    }
+
+    pub validPrefix :: Array(u8) -> usize {
+        (xs) => prefixFrom(xs, 0),
     }
 
     pub decodeAt :: Text -> usize -> Result(Error, (u32, usize)) {

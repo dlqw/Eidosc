@@ -11,6 +11,8 @@ operations :: () => [
     "Syntax.fail: Text -> Syntax(Expr)",
     "Syntax.failDeclaration: Text -> Implementation(Syntax(Expr))",
     "Syntax.failField: (Syntax(Expr), i32) -> Text -> Syntax(Expr)",
+    "Syntax.fieldRules: (Syntax(Expr), i32) -> List((Text, Option(Syntax(Expr))))",
+    "Syntax.letIn: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)",
     "Syntax.fieldName: (Syntax(Expr), i32) -> Text",
     "Syntax.jsonNames: (Syntax(Expr), i32) -> List(Text)",
     "Syntax.jsonDefault: (Syntax(Expr), i32) -> Option(Syntax(Expr))",
@@ -29,6 +31,12 @@ operations :: () => [
     "Syntax.split: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))",
     "Syntax.text: Text -> Syntax(Expr)",
     "Syntax.tuple: List(Syntax(Expr)) -> Syntax(Expr)",
+    "Syntax.literalText: Syntax(Expr) -> Option(Text)",
+    "Syntax.literalInteger: Syntax(Expr) -> Option(i32)",
+    "Syntax.textCases: Syntax(Tokens) -> bool -> Syntax(Expr)",
+    "Syntax.textLevels: Syntax(Tokens) -> bool -> Syntax(Expr)",
+    "Syntax.textTable: Syntax(Expr) -> List((Text, i32)) -> Syntax(Expr)",
+    "Syntax.variantsOf: Syntax(Expr) -> List(Variant(Syntax(Expr)))",
     "Syntax.typeOf: Syntax(Expr) -> FieldType",
     "Syntax.variants: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))"
 ];
@@ -52,6 +60,7 @@ qualify :: Tree.Node -> Tree.Node {
                 "Variant",
                 "Projections",
                 "Replacements",
+                "Modifications",
                 "ParameterKind"
             ]
         )

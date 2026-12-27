@@ -183,7 +183,6 @@ test('Ion Relay pages use the native demo, original game sources and locked TUI 
     'packages/game-tui/Eidos.toml',
     'docs/game-tui.md',
     'docs/en/game-tui.md',
-    'tests/game_tui.rs',
   ]) {
     assert.equal(new TextDecoder().decode(files['ion-relay/' + path]), read(path))
   }

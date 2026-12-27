@@ -427,7 +427,7 @@ class Effects(unittest.TestCase):
                     self.assertEqual((result["status"], fresh.returncode), (status, status))
                     self.assertEqual("\n".join(result["diagnostics"]).strip(), fresh.stderr.decode().strip())
                     if label == b"IO":
-                        self.assertIn("matching Eidos 1.4 SDK", fresh.stderr.decode())
+                        self.assertIn("matching Eidos SDK", fresh.stderr.decode())
             finally:
                 proc.stdin.close()
                 timer.cancel()

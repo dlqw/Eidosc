@@ -196,6 +196,7 @@ extern "C" DuplicateHandle: usize -> usize -> usize -> usize -> u32 -> i32 -> u3
 // The primary output is owned by Request. Make inheritable duplicates
 // of stdin and stderr when present. Limit inheritance to this exact list.
 inherit :: usize -> usize -> usize ->{FFI, IO} usize {
+    (0 | 18446744073709551615, _, next) => next,
     (source, dest, next) => unsafe {
         this := 18446744073709551615;
         match {
@@ -216,8 +217,8 @@ releaseDuplicate :: usize ->{FFI} () {
     },
 }
 
-redirect :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
-    (start, cmd, fd, info) => unsafe {
+redirect :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
+    (start, cmd, fd, input, error, info) => unsafe {
         size := start + 144;
         _ := InitializeProcThreadAttributeList(0, 1, 0, size);
         match {
@@ -229,15 +230,12 @@ redirect :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
                         handles := start + 152;
                         Ram.putInt(start, 112);
                         Ram.putInt(start + 60, 256);
-                        Ram.putWord(start + 88, fd);
                         Ram.putWord(start + 104, attrs);
-                        Ram.putWord(handles, fd);
-                        end := inherit(
-                            stdio(2),
-                            start + 96,
-                            inherit(stdio(0), start + 80, handles + 8)
-                        );
-                        listed := SetHandleInformation(fd, 1, 1) != 0 && UpdateProcThreadAttribute(
+                        // Inherit only per-launch duplicates. The parent's file
+                        // and protocol handles must never become inheritable.
+                        out := inherit(fd, start + 88, handles);
+                        end := inherit(error, start + 96, inherit(input, start + 80, out));
+                        listed := out > handles && (input == 0 || Ram.word(start + 80) != 0) && UpdateProcThreadAttribute(
                             attrs,
                             0,
                             131074,
@@ -252,6 +250,7 @@ redirect :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
                         }(listed && CreateProcessW(0, cmd, 0, 0, 1, 524288, 0, 0, start, info) != 0);
                         DeleteProcThreadAttributeList(attrs);
                         releaseDuplicate(Ram.word(start + 80));
+                        releaseDuplicate(Ram.word(start + 88));
                         releaseDuplicate(Ram.word(start + 96));
                         launched
                     },
@@ -625,8 +624,32 @@ arguments :: usize -> usize -> usize -> usize -> bool -> usize ->{IO} bool {
     }(Ram.half(p)),
 }
 
-launch :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
-    (start, cmd, output) => unsafe {
+// NUL gives noninteractive children EOF. An absent stderr should not
+// prevent a tool from running when the compiler has no console.
+isolatedChild :: usize -> usize -> Option(usize) -> usize ->{FFI, IO} Result(u32, ()) {
+    (start, cmd, output, info) => unsafe {
+        name := start + 144;
+        Ram.putHalf(name, 78);
+        Ram.putHalf(name + 2, 85);
+        Ram.putHalf(name + 4, 76);
+        Ram.putHalf(name + 6, 0);
+        match (CreateFileW(name, 3221225472, 7, 0, 3, 128, 0)) {
+            (18446744073709551615) => Err(failure(GetLastError())),
+            (empty) => {
+                dest := match (stdio(2)) {
+                    (0 | 18446744073709551615) => empty,
+                    (h) => h,
+                };
+                result := redirect(start, cmd, output orelse dest, empty, dest, info);
+                _ := close(empty);
+                result
+            },
+        }
+    },
+}
+
+launch :: usize -> usize -> Option(usize) -> bool ->{FFI, IO} Result(u32, i64) {
+    (start, cmd, output, isolated) => unsafe {
         // STARTUPINFOEXW (112), PROCESS_INFORMATION (24), DWORD and
         // scratch storage for the size and three inherited handles.
         info := start + 112;
@@ -634,7 +657,8 @@ launch :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
         _ := Bytes.memset(start, 0, 176);
         Ram.putInt(start, 104);
         match {
-            (Some(fd)) => redirect(start, cmd, fd, info),
+            (_) if (isolated) => isolatedChild(start, cmd, output, info),
+            (Some(fd)) => redirect(start, cmd, fd, stdio(0), stdio(2), info),
             (None) => match {
                 (0) => Err(failure(GetLastError())),
                 (_) => Ok(()),
@@ -652,9 +676,9 @@ launch :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
     },
 }
 
-pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
-    (_, n, _) if (n > 131068) => Err(11),
-    (p, n, output) => match {
+pub run :: usize -> usize -> Option(usize) -> bool ->{FFI, IO} Result(u32, i64) {
+    (_, n, _, _) if (n > 131068) => Err(11),
+    (p, n, output, isolated) => match {
         (0) => Err(10),
         (base) => {
             dst := base + 176;
@@ -663,7 +687,7 @@ pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
             result := match {
                 (None) => Err(6),
                 (Some(end)) => match {
-                    (true) => launch(base, dst, output),
+                    (true) => launch(base, dst, output, isolated),
                     (false) => Err(11),
                 }(arguments(src, end, dst + 2, dst + 65534, true, 0)),
             }(Utf.writeWide(src, p, n));

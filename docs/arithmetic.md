@@ -3,7 +3,7 @@
 我们接下来会运行[数值运算示例](../examples/arithmetic.eidos)。这个示例会缩放两个八位整数，随后会把四个像素的亮度分别增加二十。
 
 ```powershell
-cargo run --locked -- run examples/arithmetic.eidos
+eidosc run examples/arithmetic.eidos
 ```
 
 程序将会输出以下结果。
@@ -55,8 +55,8 @@ sample :: u24 -> (u24, Option(u24), u24) {
 因为 8,388,608 的两倍恰好超出了 24 位无符号整数的表示范围，所以 `sample(8388608)` 会返回 `(0, None, 16777215)`。同一份程序还会用 `u257` 保存 2 的 128 次方的平方。程序员可以用以下命令核对解释器和原生程序的输出。
 
 ```powershell
-cargo run --locked -- interpret examples/integer_widths.eidos
-cargo run --locked -- run examples/integer_widths.eidos
+eidosc interpret examples/integer_widths.eidos
+eidosc run examples/integer_widths.eidos
 ```
 
 如果泛型函数的签名没有限定位宽，编译器就会检查字面量能否在所有允许的位宽下表示。因为 `u1` 能够表示正一，所以接受 `UInt(n)` 的函数可以计算 `x + 1`。但是，`i1` 只能表示负一和零，所以接受 `Int(n)` 的函数不能对所有位宽使用正一这个字面量。
@@ -94,29 +94,13 @@ cargo run --locked -- run examples/integer_widths.eidos
 | `"64"` 与 `i7` | `Err(Int.Overflow(1))` | 第二个数字已经使数值超过了 63。 |
 | `"-0"` 与 `u24` | `Err(Int.NegativeUnsigned)` | 无符号整数的解析器会拒绝负号。 |
 
-`Serialize` 的整数实现会直接输出完整的十进制数字。[派生序列化测试](../tests/semantics.rs)已经检查了含有 `u257` 数组的记录。接收方如果把 JSON 数字转换成浮点数，仍然可能丢失精度。
+`Serialize` 会把整数的全部十进制数字写入 JSON。这个规则也适用于记录中的 `u257` 数组。如果接收方把 JSON 数字转换成浮点数，转换结果仍然可能丢失精度。
 
-## 原生后端怎样计算较大的定宽整数
+## 程序怎样处理较大的定宽整数
 
-[运行时](../runtime/integer.rs)会按小端顺序每次处理 32 位，并且会单独读取最高端不足四个字节的部分。因为非整字节类型的最后一个字节可能包含填充位，所以比较函数会先屏蔽这些位。程序通过字节序接口读取外部数据时仍会检查填充位是否合法。
+当程序把非整字节的整数传给外部系统时，我们需要约定字节序和有效位数。例如，`u257` 会占用 33 个字节，最高字节只有最低的一位属于整数。程序从外部数据读取这个值时，会检查其余七个填充位是否合法。
 
-两个原生后端需要软件除法时，运行时会先计算绝对值，再根据两个操作数的符号恢复商和余数的符号。除数能够用一个 32 位无符号整数表示时，运行时会从高位到低位依次计算商。至于更大的除数，运行时会将其最高有效位移到最高字的第 31 位，再用被除数的高两字估计每一位商。如果估计值偏大，运行时会减少估计值并加回除数。计算结束后，运行时会把余数移回原来的位数。这个过程会复用调用者提供的缓冲区。
-
-[最大位宽的除法测试](../tests/fixtures/wide_division.eidos)已经核对了负数的余数，以及商、除数和余数之间的等式。[布局测试](../tests/fixtures/integer_layout.eidos)还验证了不同位宽的字段在跨模块传递后能够从数组中正确读出。
-
-### 我们怎样核对每一种位宽
-
-[独立检查程序](../tests/integers/verify.py)会通过 C 接口调用[原生运行时](../runtime/format.rs)，并且会使用 Python 的整数计算预期结果。对于每个合法位宽，程序会分别检查有符号和无符号的运算，并且会把所有填充位置为一。每个类型会执行两组除余、回绕乘法、饱和乘法、回绕加法和饱和减法。检查程序还会核对除零、最小负数除以负一和溢出标志。因为 Python 的整数除法默认会向下取整，所以程序会先对绝对值做除法，再根据操作数的符号分别处理商和余数。
-
-Windows x86_64 主机已经通过了 131070 种整数类型的 786420 次原生调用检查。开发者可以在仓库根目录执行以下命令。检查程序会使用固定的随机种子。它会覆盖全部类型，但是只会为每个类型抽取少量输入。至于小位宽的全部输入组合，[整数测试](../tests/integers.rs)会穷举一至八位的整数。
-
-```powershell
-New-Item -ItemType Directory -Path target -Force | Out-Null
-rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o target/wide-verify.dll runtime/format.rs
-if ($LASTEXITCODE) { throw "Cannot build the native runtime" }
-python -B tests/integers/verify.py target/wide-verify.dll
-cargo test --locked --test integers
-```
+即使操作数超出了处理器的原生位宽，程序也会按原来的整数规则计算商和余数。例如，`i257` 类型的 `-17` 除以 `5` 时，商会是 `-3`，余数会是 `-2`。我们可以用 `(-3) * 5 + (-2)` 还原被除数。
 
 ## 程序怎样处理位宽事先未知的整数
 
@@ -147,7 +131,7 @@ cargo test --locked --test integers
 [示例程序](../examples/decimal.eidos)会计算输入值的三分之一，并将结果舍入到两位小数。程序可以按以下方式运行这个示例。
 
 ```powershell
-cargo run --locked -- run examples/decimal.eidos
+eidosc run examples/decimal.eidos
 ```
 
 `Decimal.divide` 和 `Decimal.rescale` 会接收目标小数位数。`Decimal.roundSignificant` 会按指定的有效数字位数舍入，输入已经满足精度时将保留原值。例如，采用 `HalfEven` 保留两位有效数字时，`-0.000125` 会得到 `-0.00012`，而 `12345` 会得到 `12000`。
@@ -169,7 +153,7 @@ cargo run --locked -- run examples/decimal.eidos
 
 表达式 `x * y + z` 会先对乘积舍入，再对加法结果舍入。程序显式调用 `fma(x, y, z)` 时，运算只会对最后的结果舍入一次。该函数已经支持 `f32`、`f64` 和相应的向量类型。目标处理器没有对应指令时，工具链可能会调用系统数学库。
 
-[原生后端](../src/llvm/arithmetic.rs)已经使用了 [LLVM 的数值运算指令](https://llvm.org/docs/LangRef.html#llvm-fma-intrinsic)来表达这些舍入要求。[语义测试](../tests/semantics.rs)会把解释器、编译期求值器和原生代码的结果进行对照。[独立的 C 参考程序](../tests/fixtures/arithmetic.c)会逐一检查全部八位整数输入对。
+[原生后端](../compiler/src/llvm_numeric.eidos)会保留这两种运算各自的舍入规则。
 
 ## 整数算法会怎样处理边界
 

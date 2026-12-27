@@ -78,44 +78,6 @@ diagnostic :: Array(Text) -> LspText.Doc -> usize -> usize -> Text -> Text -> Te
     },
 }
 
-insert :: Dict.Map(usize, Tree.Fault) -> Tree.Fault -> Dict.Map(usize, Tree.Fault) {
-    (seen, Tree.Fault(i, code, message)) => match {
-        (true) => seen,
-        (false) => Dict.insert(seen, i, Tree.Fault(i, code, message)),
-    }(Dict.contains(seen, i)),
-}
-
-limit :: Driver.Failure -> Text -> usize -> usize {
-    (Driver.Issue(file, start, last, _, _, _, _, _), path, i) if (file == path && start == i) => last,
-    (_, _, i) => i,
-}
-
-faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
-    (error, reports, unit) => {
-        path := Editor.file(unit);
-        doc := Editor.doc(unit);
-        initial := match {
-            (Driver.Issue(file, at, _, code, msg, _, _, _)) if (path == file) => insert(
-                Dict.empty(),
-                Tree.Fault(at, code, msg)
-            ),
-            (_) => Dict.empty(),
-        }(error);
-        recovered := LspParse.errors(LspParse.recover(Editor.source(unit)));
-        fold(
-            match {
-                (acc, Tree.Fault(i, code, msg)) => add(
-                    acc,
-                    path,
-                    diagnostic([], doc, i, limit(error, path, i), code, msg)
-                ),
-            },
-            reports,
-            Dict.values(fold(insert, initial, recovered))
-        )
-    },
-}
-
 problem :: Reports -> Text -> Text -> Reports {
     (reports, path, msg) => add(
         reports,
@@ -160,7 +122,7 @@ report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (
     Result(Text, Editor.Snapshot)
 ) ->{IO} Reports {
     (_, _, open, items, (root, Err(e))) => Array.foldLeft(loadError(root, e), items, open),
-    (docs, links, _, items, (root, Ok(Editor.Snapshot(project, result)))) => {
+    (docs, links, _, items, (root, Ok(Editor.Snapshot(project, result, _)))) => {
         files := Project.files(project);
         match {
             (Ok(Editor.Analysis(_, checked, _))) => fold(
@@ -168,14 +130,9 @@ report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (
                 items,
                 Warnings.collect(checked)
             ),
-            (Err(Driver.Issue(path, i, last, code, msg, rendered, refs, origin))) if (
-                code == "E001" || code == "E002" || code == "E003" || code == "E004"
-            ) => fold(
-                faults(Driver.Issue(path, i, last, code, msg, rendered, refs, origin)),
-                items,
-                files
+            (Err(error)) => fold(
+                issue(docs, links, root, files), items, Diagnostics.collect(project, error)
             ),
-            (Err(error)) => issue(docs, links, root, files, items, error),
         }(result)
     },
 }

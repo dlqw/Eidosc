@@ -1,0 +1,182 @@
+// Only successful builds train the per-project model. Keep cold timings
+// out of edit medians, and keep broad edits separate from local ones.
+// The profile can select a strategy. It can never authorize a cache hit.
+use Text.concat;
+
+@derive(Json)
+Track :: union { Track(Text, Array(Text), u64, Array(u64), Array(u64)) }
+
+@derive(Json)
+History :: union { History(Track, Track, bool) }
+
+pub Trial :: opaque union {
+    Ignore,
+    Trial(Location.Root, Text, Text, Array(Text), History, Text, Array(Text), bool, u64)
+}
+
+decode :: Text -> Result(Json.Error, History) {
+    (bytes) => Json.decode(bytes),
+}
+
+empty :: () -> History {
+    () => {
+        fresh := Track("", [], 0, [], []);
+        History(fresh, fresh, false)
+    },
+}
+
+previous :: Track -> Text {
+    (Track(version, _, _, _, _)) => version,
+}
+
+local :: Array(Text) -> Track -> bool {
+    (current, Track(_, files, _, _, _)) if (size(current) == size(files)) => {
+        changed := size(filter(match { ((a, b)) => a != b }, Array.zip(current, files)));
+        changed <= 1 || changed * 4 <= size(files)
+    },
+    (_, _) => false,
+}
+
+samples :: bool -> Track -> Array(u64) {
+    (true, Track(_, _, _, xs, _)) => xs,
+    (false, Track(_, _, _, _, xs)) => xs,
+}
+
+median :: Array(u64) -> u64 {
+    (xs) => Array.sort(xs).at(size(xs) / 2) orelse 0,
+}
+
+describe :: Text -> Array(u64) -> Text {
+    (name, xs) => concat([name, "=", show(median(xs)), "ns/", show(size(xs))]),
+}
+
+choose :: History -> Text -> Array(Text) -> bool -> (bool, Text) {
+    (History(whole, modules, last), version, files, large) => {
+        recent := match (last) { (true) => modules, (false) => whole };
+        small := local(files, recent);
+        a := samples(small, whole);
+        b := samples(small, modules);
+        match {
+            (_) if (previous(recent) == version) => (last, "unchanged inputs"),
+            (_) if (previous(whole) == version) => (false, "previous whole-program inputs"),
+            (_) if (previous(modules) == version) => (true, "previous module inputs"),
+            (_) if (previous(recent) == "") => (large, "no prior timings"),
+            (_) if (!small && !isEmpty(samples(true, modules)) && isEmpty(b)) =>
+                (true, "measuring broad module edit"),
+            // Avoid an expensive whole-program probe on a large project.
+            // Explicit whole builds also contribute to the history.
+            (_) if (large && isEmpty(a)) => (true, "large project with no comparable whole timing"),
+            (_) if (isEmpty(a)) => (false, "measuring whole-program edit"),
+            (_) if (isEmpty(b)) => (true, "measuring module edit"),
+            (_) => {
+                left := median(a);
+                right := median(b);
+                // Stay on the last strategy inside a small jitter band.
+                switch := match (last) {
+                    (true) => !(left < right && right - left > right / 50),
+                    (false) => right < left && left - right > left / 50,
+                };
+                reason := match (small) { (true) => "local", (false) => "broad" };
+                (switch, concat([reason, " edit medians ", describe("whole", a), " ", describe("modules", b)]))
+            },
+        }(last)
+    },
+}
+
+probe :: () ->{IO} Option(Text) {
+    () => {
+        extract := Result.toOption(Targets.setting("LLVM_EXTRACT", "llvm-extract"))?;
+        dir := Result.toOption(AtomicFile.scratch())?;
+        path := concat([dir, "/version"]);
+        result := Artifact.capture(extract, ["--version"], path);
+        _ := AtomicFile.discard(AtomicFile.Stage(dir, path, ""));
+        Result.toOption(result)
+    },
+}
+
+prepare :: Dict.Map(Text, Text) -> bool -> Text ->{IO} (Dict.Map(Text, Text), Text) {
+    (flags, true, reason) if (!flags.contains("--incremental")) => match (probe()) {
+        (Some(version)) => (Dict.insert(Dict.insert(flags, "--incremental", ""), "@extract-version", version), reason),
+        (None) => (flags, "llvm-extract unavailable"),
+    },
+    (flags, _, reason) => (flags, reason),
+}
+
+pub select :: CheckStore.Store -> Project.Loaded -> Dict.Map(Text, Text) -> Array(Text) -> bool ->
+    {IO} (Dict.Map(Text, Text), Trial) {
+    (CheckStore.Slot(root, base, context, inputs), project, flags, options, run) if (
+        size(Project.files(project)) > 1
+    ) => {
+        keys := ["OPT", "LLC", "LLVM_EXTRACT", "PATH"];
+        tools := mapEffect(k => Result.unwrapOr("", Targets.setting(k, "")), keys);
+        policy := Items.concat(options, tools);
+        id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("strategy-v1"), policy)));
+        path := concat([base, ".", id, ".history"]);
+        key := concat([context, id]);
+        version := Project.fingerprint(project);
+        files := map(match {
+            (Project.Unit(_, _, _, src, _)) => RegistryFiles.digest(src.text),
+        }, Project.files(project));
+        history := match (CheckStore.read(path, key, 1048576)) {
+            (Some(payload)) => Result.unwrapOr(empty(), decode(payload)),
+            (None) => empty(),
+        };
+        total := fold(match {
+            (n, Project.Unit(_, _, _, src, _)) => n + Text.byteLength(src.text),
+        }, 0, Project.files(project));
+        (wish, reason) := match {
+            (_) if (flags.contains("--incremental")) => (true, "explicit --incremental"),
+            (_) if (flags.contains("--no-incremental")) => (false, "explicit --no-incremental"),
+            (true) => choose(history, version, files, total >= 262144 || size(files) >= 16),
+            (false) => (false, "whole-program optimization"),
+        }(run || flags.contains("--adaptive"));
+        (actual, message) := prepare(flags, wish, reason);
+        split := actual.contains("--incremental");
+        match (flags.contains("--explain-cache")) {
+            (true) => {
+                mode := match (split) { (true) => "modules", (false) => "whole" };
+                CheckStore.explain([concat(["strategy ", mode, " (", message, ")"])])
+            },
+            (false) => (),
+        };
+        trial := match (history, Clock.monotonicNanos()) {
+            (History(a, b, _), Some(start)) if (
+                (split && previous(b) != version) || (!split && previous(a) != version)
+            ) => Trial(root, path, key, inputs, history, version, files, split, start),
+            (_, _) => Ignore,
+        };
+        (actual, trial)
+    },
+    (_, _, flags, _, _) => (flags, Ignore),
+}
+
+record :: Array(u64) -> u64 -> Array(u64) {
+    (xs, time) if (size(xs) >= 7) => Array.drop(size(xs) - 6, xs).append(time),
+    (xs, time) => xs.append(time),
+}
+
+update :: Text -> Array(Text) -> u64 -> Track -> Track {
+    (version, files, time, Track("", _, _, _, _)) => Track(version, files, time, [], []),
+    (version, files, time, Track(old, before, cold, a, b)) => match (local(files, Track(old, before, cold, a, b))) {
+        (true) => Track(version, files, cold, record(a, time), b),
+        (false) => Track(version, files, cold, a, record(b, time)),
+    },
+}
+
+// Stop the clock before executing user code. A failed or interrupted
+// write leaves the previous profile available to the next invocation.
+pub observe :: Trial -> Text ->{IO} () {
+    (Ignore, _) => (),
+    (Trial(root, path, key, inputs, History(a, b, _), version, files, split, start), output) =>
+        match (Clock.monotonicNanos()) {
+            (Some(end)) if (end > start) => {
+                history := match (split) {
+                    (true) => History(a, update(version, files, end - start, b), true),
+                    (false) => History(update(version, files, end - start, a), b, false),
+                };
+                _ := CheckStore.save(root, inputs.append(output), path, key, serialize(history));
+                ()
+            },
+            (_) => (),
+        },
+}

@@ -1,0 +1,211 @@
+use Ir.{reg, ty};
+use Llvm.{line, temp};
+use Text.concat;
+
+// A wide result may reuse a caller-owned private input. All argument
+// reads, including retains and releases, finish before the first write.
+// An earlier return, a failure, or a different base keeps its normal
+// lowering. Only an exact field projection counts as an unchanged lane.
+pub Update :: union { Update(source: usize, changes: Array((usize, usize))) }
+
+origins :: Set.Set(usize) -> Dict.Map(usize, (usize, usize)) -> Ir.Instruction ->
+    Dict.Map(usize, (usize, usize)) {
+    (inputs, xs, Ir.Instruction(_, d, Ir.Project(Some(_), i), [v], _)) if (inputs.contains(reg(v))) =>
+        Dict.insert(xs, d, (reg(v), i)),
+    (_, xs, _) => xs,
+}
+
+candidate :: Llvm.Context -> Ir.Body -> Ir.Block -> Option((usize, Array(Ir.Operand))) {
+    (ctx, b, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (!isEmpty(ops)) =>
+        match (ops.at(size(ops) - 1)?) {
+            (Ir.Instruction(_, d, Ir.Construct(_, None), vs, false)) if (
+                d == r && size(vs) > 1 && LlvmFlow.record(ctx, ty(b, r))
+            ) => Some((d, vs)),
+            (_) => None,
+        },
+    (_, _, _) => None,
+}
+
+select :: Ir.Body -> Dict.Map(usize, (usize, usize)) -> Array(usize) -> Dict.Map(usize, Update) ->
+    (usize, Array(Ir.Operand)) -> Dict.Map(usize, Update) {
+    (b, defs, inputs, out, (r, vs)) => {
+        matches := filter(p => ty(b, p) == ty(b, r), inputs);
+        best := Array.filterMap(fn(p) {
+            changes := Array.filterMap(match {
+                ((i, v)) if (Dict.get(defs, reg(v)) == Some((p, i))) => None,
+                ((i, v)) => Some((i, reg(v))),
+            }, Items.indexed(vs));
+            match (size(changes) * 2 < size(vs)) {
+                (true) => Some(Update(p, changes)),
+                (false) => None,
+            }
+        }, matches);
+        match (best.at(0)) {
+            (Some(update)) => Dict.insert(out, r, update),
+            (None) => out,
+        }
+    },
+}
+
+pub plan :: Llvm.Context -> Ir.Body -> Set.Set(usize) -> Dict.Map(usize, Update) {
+    (ctx, b, inputs) => match (Array.filterMap(candidate(ctx, b), Ir.blocks(b))) {
+        ([]) => Dict.empty(),
+        (returns) => {
+            defs := fold(origins(inputs), Dict.empty(), TailCalls.code(b));
+            fold(select(b, defs, Set.toArray(inputs)), Dict.empty(), returns)
+        },
+    },
+}
+
+// A scalar record constructed for a single self edge has no identity.
+// Evaluate all field expressions in place and defer just the stores until
+// the old value and every view have had their last read. A separate slot
+// takes the first snapshot. Later iterations update that slot in place.
+pub Pending :: union { Pending(result: usize, edit: Update, snapshot: bool) }
+
+edge :: Ir.Body -> usize -> usize -> Ir.Block -> Option((usize, Array(Ir.Operand))) {
+    (b, tail, arg, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (r == tail && !isEmpty(ops)) => {
+        match (ops.at(size(ops) - 1)?) {
+            (Ir.Instruction(_, d, Ir.Direct(_), xs, false)) if (d == r) => {
+                link := Array.find(match { ((p, _)) => p == arg }, Array.zip(Ir.params(Ir.block(b, 0)), xs))?;
+                (_, v) := link;
+                result := reg(v);
+                match (Array.find(match {
+                    (Ir.Instruction(_, id, _, _, _)) => id == result,
+                }, ops)?) {
+                    (Ir.Instruction(_, _, Ir.Construct(_, None), values, false)) if (
+                        v == Ir.Take(result) && ty(b, result) == ty(b, arg) &&
+                        size(filter(x => reg(x) == result, xs)) == 1 &&
+                        Array.all(match {
+                            (Ir.Instruction(_, i, _, vs, _)) =>
+                                i == tail || !Array.any(x => reg(x) == result, vs),
+                        }, ops)
+                    ) => Some((result, values)),
+                    (_) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+// Keep only the changing scalar fields in the loop when the complete
+// value is visible exclusively through append. The array receives its
+// own copy of the original value with the current fields overlaid.
+// A read of the whole value, even through a join, needs a private slot.
+snapshot :: Ir.Body -> usize -> ValueSlots.Plan -> Dict.Map(usize, (usize, usize)) -> Update -> bool {
+    (b, source, slots, appends, edit) if (
+        !Dict.isEmpty(appends) && !slots.whole.contains(source) && size(edit.changes) <= 4 &&
+        Array.any(match { ((_, item)) => item == source }, Dict.values(appends))
+    ) => !Array.any(fn(part) {
+        // A pointer phi can pass the original slot through a block
+        // parameter without loading it. The phi cannot carry our lanes.
+        Array.any(v => reg(v) == source, RecordDemand.transfers(Ir.end(part)))
+    }, Ir.blocks(b)) && !Ir.anyInstruction(match {
+        (Ir.Instruction(_, _, Ir.Project(Some(_), _), [_], _)) => false,
+        (Ir.Instruction(_, _, Ir.Construct(_, Some(parent)), _, _)) if (reg(parent) == source) => true,
+        (Ir.Instruction(_, d, _, xs, _)) => Array.any(x => reg(x) == source, xs) &&
+            !appends.contains(d),
+    }, b),
+    (_, _, _, _, _) => false,
+}
+
+pub overlay :: Option(Pending) -> usize -> bool {
+    (Some(Pending(_, edit, true)), r) => edit.source == r,
+    (_, _) => false,
+}
+
+pub changes :: Option(Pending) -> usize -> Array((usize, usize)) {
+    (Some(Pending(_, edit, true)), r) if (edit.source == r) => edit.changes,
+    (_, _) => [],
+}
+
+pub lane :: usize -> usize -> Text {
+    (r, i) => temp(r, concat(["lane.", show(i)])),
+}
+
+pub initial :: usize -> usize -> Text {
+    (r, i) => temp(r, concat(["seed.", show(i)])),
+}
+
+pub initialize :: Llvm.Frame -> Llvm.Code -> Pending -> Llvm.Code {
+    (f, code, Pending(_, Update(r, fields), true)) => fold(match {
+        (next, (i, x)) => {
+            ptr := temp(r, concat(["first.", show(i)]));
+            line(next, [
+                ptr, " = getelementptr ", Llvm.repr(f, r), ", ptr ",
+                ValueAbi.address(Llvm.values(f), r), ", i32 0, i32 ", show(i),
+                "\n  ", initial(r, i), " = load ", Llvm.repr(f, x), ", ptr ", ptr, ", align 1"
+            ])
+        },
+    }, code, fields),
+    (_, code, _) => code,
+}
+
+pub projected :: Option(Pending) -> usize -> usize -> bool {
+    (Some(Pending(_, Update(source, fields), true)), r, i) if (source == r) =>
+        Array.any(match { ((j, _)) => j == i }, fields),
+    (_, _, _) => false,
+}
+
+pub pending :: Llvm.Context -> Ir.Body -> Set.Set(usize) -> Set.Set(usize) -> ValueSlots.Plan ->
+    Dict.Map(usize, (usize, usize)) -> Option(Pending) {
+    (ctx, b, inputs, backs, slots, appends) if (Set.size(backs) == 1 && Set.size(inputs) == 1 &&
+        Dict.isEmpty(slots.reuse)) => {
+        arg := Set.toArray(inputs).at(0)?;
+        r := Set.toArray(backs).at(0)?;
+        match (Array.filterMap(edge(b, r, arg), Ir.blocks(b))) {
+            ([(d, vs)]) if (LlvmFlow.record(ctx, ty(b, d)) && Array.all(fn(v) {
+                t := ty(b, reg(v));
+                t == Ty.Name("bool") || Constraints.integer(t) || Constraints.floating(t)
+            }, vs)) => {
+                defs := fold(origins(inputs), Dict.empty(), TailCalls.code(b));
+                edits := select(b, defs, [arg], Dict.empty(), (d, vs));
+                edit := Dict.get(edits, d)?;
+                Some(Pending(d, edit, snapshot(b, arg, slots, appends, edit)))
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+pub deferred :: Option(Pending) -> usize -> bool {
+    (Some(Pending(result, _, _)), d) => result == d,
+    (_, _) => false,
+}
+
+field :: Llvm.Frame -> usize -> Text -> Llvm.Code -> (usize, usize) -> Llvm.Code {
+    (f, r, target, code, (i, x)) => {
+        addr := temp(r, concat(["edit.", show(i)]));
+        next := line(code, [
+            addr, " = getelementptr ", Llvm.repr(f, r), ", ptr ", target, ", i32 0, i32 ", show(i)
+        ]);
+        line(next, ["store ", Llvm.param(f, x), ", ptr ", addr, ", align 1"])
+    },
+}
+
+// A distinct destination needs a snapshot. On the in-place path no
+// unchanged field is read or written here. The operands of the stores
+// were computed in source order, so even a field swap is simultaneous.
+pub apply :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Update -> Llvm.Code {
+    (f, code, r, target, Update(base, changes)) => {
+        src := ValueAbi.address(Llvm.values(f), base);
+        id := show(r);
+        same := temp(r, "same");
+        start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        ready := line(start, [
+            same, " = icmp eq ptr ", src, ", ", target, "\n  br i1 ", same, ", label %edit", id,
+            ", label %snapshot", id, "\nsnapshot", id, ":\n",
+            "  call void @llvm.memmove.p0.p0.i64(ptr ", target, ", ptr ", src,
+            ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)\n",
+            "  br label %edit", id, "\nedit", id, ":"
+        ]);
+        fold(field(f, r, target), ready, changes)
+    },
+}
+
+pub result :: Llvm.Frame -> Llvm.Code -> usize -> Update -> Llvm.Code {
+    (f, code, r, edit) => line(apply(f, code, r, "%out.value", edit), ["ret void"]),
+}

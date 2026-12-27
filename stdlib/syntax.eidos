@@ -98,6 +98,43 @@ Syntax :: module {
     pub sequence :: Syntax(Tokens) -> Syntax(Expr) {
         (input) => collect(input, Syntax.split(input, ";"), Nil),
     }
+
+    // Text keys are parsed at expansion time. A zero code denotes an unknown
+    // key. In an action table only the selected right-hand side is evaluated.
+    Tables :: module {
+        pub index :: Syntax(Tokens) -> bool -> Syntax(Expr) {
+            (input, indexed) => {
+                code := Syntax.textLevels(input, indexed);
+                match (indexed) {
+                    (true) => quote {
+                        n: usize = $code;
+                        match (n) { (0) => None, (_) => Some(n - 1), }
+                    },
+                    (false) => quote { n: usize = $code; n },
+                }
+            },
+        }
+
+        pub table :: Syntax(Tokens) -> bool -> Syntax(Expr) {
+            (tokens, parsing) => Syntax.textCases(tokens, parsing),
+        }
+
+        variants :: List(Variant(Syntax(Expr))) -> bool -> i32 -> List((List(Syntax(Expr)), Syntax(Expr))) {
+            (Nil, _, _) => Nil,
+            (Cons(Constructor(name, ctor, fields), more), names, i) => {
+                pattern := Syntax.call(ctor, map(_ => Syntax.fresh(), fields));
+                code := match (names) {
+                    (true) => Syntax.text(name),
+                    (false) => Syntax.integer(i),
+                };
+                Cons((Cons(pattern, Nil), code), variants(more, names, i + 1))
+            },
+        }
+
+        pub variant :: Syntax(Expr) -> bool -> Syntax(Expr) {
+            (x, names) => Syntax.apply(Syntax.cases(variants(Syntax.variantsOf(x), names, 0)), x),
+        }
+    }
 }
 
 pub do :: macro Syntax(Tokens) -> Syntax(Expr) {
@@ -132,4 +169,28 @@ pub lanesOf :: macro Typed(a) -> Typed(i32) {
         }(parseInt(n)),
         (_) => Syntax.fail("expected a Simd value"),
     }(Syntax.typeOf(value)),
+}
+
+pub lookup :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.Tables.table(input, false),
+}
+
+pub parseTable :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.Tables.table(input, true),
+}
+
+pub staticIndex :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.Tables.index(input, true),
+}
+
+pub precedence :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.Tables.index(input, false),
+}
+
+pub caseName :: macro Typed(a) -> Typed(Text) {
+    (value) => Syntax.Tables.variant(value, true),
+}
+
+pub caseIndex :: macro Typed(a) -> Typed(usize) {
+    (value) => Syntax.Tables.variant(value, false),
 }

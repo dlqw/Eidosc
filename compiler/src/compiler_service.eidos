@@ -1,0 +1,284 @@
+// Both transports own their compiler state and serialize requests. The
+// client supplies a project, never an AST, a proof or an executable IR.
+use Text.{concat, jsonString};
+use Result.mapError;
+
+Options :: union {
+    Options(method: Text, path: Text, args: Array(Text), output: Text, local: bool)
+}
+
+ResultFields :: alias Array((Text, Text));
+
+pub supports :: Text -> bool {
+    ("eidos/check" | "eidos/test" | "eidos/build" | "eidos/clear") => true,
+    (_) => false,
+}
+
+name :: Text -> Result(Text, Text) {
+    (s) if (s == "" || Text.contains("\0", s)) => Err("expected a nonempty path without NUL"),
+    (s) => Ok(s),
+}
+
+// Keep switches which write their own stdout or execute a program out of
+// the protocol. Operands belong to a switch, never to a second target.
+@tailrec
+validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
+    (method, args, i) => match (args.at(i)) {
+        (None) => Ok(()),
+        (Some("--locked" | "--offline")) => validate(method, args, i + 1),
+        (Some("--changed" | "--fail-fast" | "--list")) if (method == "eidos/test") =>
+            validate(method, args, i + 1),
+        (Some("--incremental" | "--adaptive" | "--standalone" | "--debug" | "--scalar" |
+            "--no-incremental" | "--no-cache" | "--native" | "--entry-only" | "--freestanding" |
+            "--no-node-reuse")) if (method == "eidos/build") => validate(method, args, i + 1),
+        (Some("--timings")) => validate(method, args, i + 1),
+        (Some("--cache-stats" | "--explain-cache")) if (method != "eidos/check") =>
+            validate(method, args, i + 1),
+        (Some(flag)) if (
+            (method == "eidos/build" && contains(flag, [
+                "--emit", "--target", "--entry", "--specialization-budget", "--runtime-object", "--link"
+            ])) || (method == "eidos/test" && contains(flag, ["--exact", "--filter"])) ||
+            (method != "eidos/check" && flag == "--cache-dir")
+        ) => match (args.at(i + 1)) {
+            (Some(s)) if (s != "" && !Text.startsWith("-", s) && !Text.contains("\0", s)) =>
+                validate(method, args, i + 2),
+            (_) => Err(concat(["expected a value after ", flag])),
+        },
+        (Some(flag)) => Err(concat(["unsupported ", method, " argument ", flag])),
+    },
+}
+
+options :: Text -> Json.Value ->{IO} Result(Text, Options) {
+    (method, params) => {
+        here := Location.current()?;
+        path := name(Rpc.string(params, "path")?)?;
+        args := match (Json.field("args", params)) {
+            (Err(_)) => Ok([]),
+            (Ok(data)) => mapError(_ => "expected an array of strings in args", Json.decodeArray(data)),
+        }?;
+        validate(method, args, 0)?;
+        output := match (method) {
+            ("eidos/build") => Location.join(here, name(Rpc.string(params, "output")?)?),
+            (_) => Ok(""),
+        }?;
+        local := match (Json.field("cwd", params)) {
+            (Err(_)) => Ok(true),
+            (Ok(_)) => {
+                cwd := Location.join(here, name(Rpc.string(params, "cwd")?)?)?;
+                Ok(LspPath.identity(cwd) == LspPath.identity(Location.path(here)))
+            },
+        }?;
+        Ok(Options(method, Location.manifest(here, path)?, args, output, local))
+    },
+}
+
+valid :: Editor.Documents -> Project.Unit -> Result(Text, ()) {
+    (docs, unit) => match (Editor.buffer(docs, Editor.file(unit))) {
+        (Some(Editor.Buffer(_, _, doc))) if (LspText.text(doc) != Editor.source(unit).text) =>
+            Err(concat(["save the open document before running this request: ", Editor.file(unit)])),
+        (_) => Ok(()),
+    },
+}
+
+load :: Editor.Documents -> Options ->{IO} Result(Text, Project.Loaded) {
+    (docs, request) => {
+        locked := contains("--locked", request.args);
+        offline := contains("--offline", request.args);
+        match (request.method == "eidos/check" || contains("--list", request.args)) {
+            (true) => Ok(Editor.normalize(Project.open(request.path, locked, false, offline, Editor.read(docs))?)),
+            (false) => {
+                disk := Editor.normalize(Project.load(request.path, locked, false, offline)?);
+                Array.tryFold(fn(_, unit) { valid(docs, unit) }, (), Project.files(disk))?;
+                Ok(disk)
+            },
+        }
+    },
+}
+
+run :: Options -> Array(Text) -> Project.Loaded -> Incremental.Cache -> Incremental.Image -> NativeProof.Input ->{IO}
+    Result(Driver.Failure, (u8, ResultFields, Option(NativeProof.Hint))) {
+    (Options("eidos/test", _, args, _, local), _, project, cache, image, _) => match (
+        TestRunner.service(project, Incremental.sources(cache), image, local, args)?
+    ) {
+        (Some(answer)) => Ok((answer.status, [("report", answer.text)], None)),
+        (None) => Ok((0, [("requiresProcess", "true")], None)),
+    },
+    (Options("eidos/build", path, args, dest, _), open, project, cache, image, loaded) => {
+        xs := Items.concat([path, "-o", dest], args);
+        (status, hint) := Build.service(project, Incremental.sources(cache), image, open, xs, loaded)?;
+        Ok((status, [("output", jsonString(dest))], hint))
+    },
+    (_, _, _, _, _, _) => Ok((0, [], None)),
+}
+
+answer :: Option(u64) -> Text -> usize -> (usize, usize) -> u8 -> Array(Text) -> ResultFields ->{IO} Text {
+    (start, mode, reused, (hits, misses), status, diagnostics, extra) => {
+        fields := [
+            ("status", show(status)), ("cache", jsonString(mode)), ("reusedFunctions", show(reused)),
+            ("reusedExpansions", show(hits)), ("executedExpansions", show(misses)),
+            ("diagnostics", Rpc.array(diagnostics))
+        ];
+        timed := match (start, Clock.monotonicNanos()) {
+            (Some(a), Some(b)) if (b >= a) => fields.append(("elapsedNanos", show(b - a))),
+            (_, _) => fields,
+        };
+        Rpc.object(Items.concat(timed, extra))
+    },
+}
+
+respond :: Option(u64) -> Options -> Array(Text) -> Editor.Snapshot -> NativeProof.Input ->{IO} (Text, Option(NativeProof.Hint)) {
+    (start, _, _, Editor.Snapshot(project, Err(e), _), _) => {
+        errors := map(CheckReport.diagnostic(Project.files(project)), Diagnostics.collect(project, e));
+        (answer(start, "error", 0, (0, 0), 1, errors, []), None)
+    },
+    (start, request, open, Editor.Snapshot(project, Ok(Editor.Analysis(_, _, _)), rev), loaded) => {
+        match (Incremental.image(rev.cache)) {
+            (None) => (answer(start, "error", 0, (0, 0), 1, [
+                CheckReport.issue("error", Driver.Failure(1, "missing verified program"))
+            ], []), None),
+            (Some(image)) => {
+                warnings := image.warnings;
+                counts := match (rev.mode) {
+                    ("unchanged") => (0, 0),
+                    (_) => MacroCache.counts(image.macros),
+                };
+                (code, issues, extra, hint) := match (run(request, open, project, rev.cache, image, loaded)) {
+                    (Ok((code, fields, hint))) => (code, warnings, fields, hint),
+                    (Err(e)) => (1, Items.concat(warnings, map(CheckReport.issue("error"), Driver.items(e))), [], None),
+                };
+                (answer(start, rev.mode, rev.reused, counts, code, issues, extra), hint)
+            },
+        }
+    },
+}
+
+// Protect open workspaces from eviction, while bounding the number of
+// inactive projects a long-lived command client can accumulate.
+remember :: Array(Text) -> Editor.Sessions -> Text -> Editor.Snapshot -> Editor.Sessions {
+    (open, Editor.Sessions(items), path, snapshot) => {
+        stale := fn(k) {
+            match (Dict.get(items, k)) {
+                (Some(Ok(project))) => !Array.any(file => Editor.includes(file, project), open),
+                (_) => true,
+            }
+        };
+        trimmed := match (size(items) >= 4 && !items.contains(path)) {
+            (true) => match (Array.find(stale, Dict.keys(items))) {
+                (None) => items,
+                (Some(k)) => Dict.remove(items, k),
+            },
+            (false) => items,
+        };
+        Editor.Sessions(Dict.insert(trimmed, path, Ok(snapshot)))
+    },
+}
+
+// Do not read a large native snapshot for a whole-object hit. After a
+// check-only edit the new source is already current but its native pass
+// is still pending. Hints are local to one project and argument list.
+hint :: Editor.Sessions -> Options -> Project.Loaded -> Option(NativeProof.Hint) {
+    (Editor.Sessions(items), request, project) => match (Dict.get(items, request.path)) {
+        (Some(Ok(Editor.Snapshot(old, _, revision)))) => {
+            (args, key) := revision.hint?;
+            image := Incremental.image(revision.cache)?;
+            match (args == request.args && (Project.fingerprint(old) != Project.fingerprint(project) ||
+                !Option.isSome(StaticCalls.current(image.calls)))) {
+                (true) => Some(key),
+                (false) => None,
+            }
+        },
+        (_) => None,
+    },
+}
+
+pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Value ->{IO} (Editor.Sessions, Text) {
+    (_, _, id, "eidos/clear", _) => (Editor.Sessions(Dict.empty()), Rpc.reply(id, "null")),
+    (Editor.Documents(a, b, c, buffers), old, id, method, params) => {
+        docs := Editor.Documents(a, b, c, buffers);
+        start := Clock.monotonicNanos();
+        match (options(method, params)) {
+            (Err(e)) => (old, Rpc.error(id, -32602, e)),
+            (Ok(request)) => match (load(docs, request)) {
+                (Err(e)) => {
+                    error := CheckReport.issue("error", Driver.Failure(1, e));
+                    (old, Rpc.reply(id, answer(start, "error", 0, (0, 0), 1, [error], [])))
+                },
+                (Ok(project)) => {
+                    open := Dict.keys(buffers);
+                    timed := contains("--timings", request.args);
+                    incremental := method == "eidos/build" && !contains("--no-cache", request.args) &&
+                        Items.overlap(request.args, ["--incremental", "--adaptive"]);
+                    guide := match (incremental) {
+                        (true) => hint(old, request, project),
+                        (false) => None,
+                    };
+                    (snapshot, loaded) := NativeProof.prefetch(BuildTime.start(timed), guide, fn() {
+                        checked := Editor.prepare(timed, old, request.path, project);
+                        match (incremental) {
+                            (true) => Editor.native(timed, contains("--cache-stats", request.args), checked),
+                            (false) => checked,
+                        }
+                    });
+                    (result, prior) := respond(start, request, open, snapshot, loaded);
+                    stored := match (prior, snapshot) {
+                        (Some(key), Editor.Snapshot(source, checked, rev)) =>
+                            Editor.Snapshot(source, checked, rev with { hint = Some((request.args, key)) }),
+                        (_, _) => snapshot,
+                    };
+                    next := remember(open, old, request.path, stored);
+                    (next, Rpc.reply(id, result))
+                },
+            },
+        }
+    },
+}
+
+// The command-line transport uses LF records. Discard oversized records
+// through the next LF so an invalid request never consumes its successor.
+@tailrec
+read :: Array(u8) -> bool ->{IO} Result(Driver.Failure, Option(Rpc.Message)) {
+    (line, long) => {
+        input := Option.toResult(Driver.Failure(1, "cannot read compiler request"), Console.readBytes(1))?;
+        match (input.at(0)) {
+            (None) if (isEmpty(line) && !long) => Ok(None),
+            (None | Some(10)) if (long) => Ok(Some(Rpc.Invalid("null"))),
+            (None | Some(10)) => Ok(Some(Rpc.parse(line))),
+            (_) if (long || size(line) >= 1048576) => read([], true),
+            (Some(byte)) => read(line.append(byte), false),
+        }
+    },
+}
+
+handle :: Editor.Sessions -> Rpc.Message ->{IO} (Editor.Sessions, Text, bool) {
+    (old, Rpc.Malformed) => (old, Rpc.error("null", -32700, "Parse error"), false),
+    (old, Rpc.Invalid(id)) => (old, Rpc.error(id, -32600, "Invalid Request"), false),
+    (old, Rpc.Note(_, _)) => (old, "", false),
+    (old, Rpc.Request(id, "shutdown", _)) => (old, Rpc.reply(id, "null"), true),
+    (old, Rpc.Request(id, method, params)) if (supports(method)) => {
+        (next, reply) := dispatch(Editor.Documents(false, false, false, Dict.empty()), old, id, method, params);
+        (next, reply, false)
+    },
+    (old, Rpc.Request(id, _, _)) => (old, Rpc.error(id, -32601, "Method not found"), false),
+}
+
+@tailrec
+loop :: Editor.Sessions ->{IO} Result(Driver.Failure, ()) {
+    (state) => match (read([], false)?) {
+        (None) => Ok(()),
+        (Some(message)) => {
+            (next, response, stopped) := handle(state, message);
+            match (response) {
+                ("") => Ok(()),
+                (s) => Driver.output(concat([s, "\n"])),
+            }?;
+            match (stopped) {
+                (true) => Ok(()),
+                (false) => loop(next),
+            }
+        },
+    },
+}
+
+pub serve :: () ->{IO} Process.Status {
+    () => Driver.finish(loop(Editor.Sessions(Dict.empty()))),
+}

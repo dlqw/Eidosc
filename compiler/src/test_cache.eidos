@@ -1,0 +1,212 @@
+// Only successful, pure entries can be reused. A test depends on the
+// executable bodies it may reach, not on byte positions in a source file.
+use RegistryFiles.digest;
+use Text.concat;
+
+Stamps :: alias Dict.Map(Text, Text);
+Graph :: alias Dict.Map(Text, Array(Text));
+
+@derive(Binary)
+Receipt :: union { Receipt(Text, Array(Text), Graph, Stamps) }
+pub Cache :: opaque union { Off, Cache(CheckStore.Store, Text, Text, Receipt) }
+pub Plan :: opaque union { Full, Selected(Cache, Array(Text), Set.Set(Text), Graph, Stamps) }
+
+pub off :: () -> Cache { () => Off }
+
+empty :: () -> Receipt { () => Receipt("", [], Dict.empty(), Dict.empty()) }
+
+read :: Text -> Text ->{IO} Option(Receipt) {
+    (path, key) => {
+        data := CheckStore.read(path, key, 33554432)?;
+        Result.toOption(Binary.decodeWithLimits(32, 2000000, Text.bytes(data)))
+    },
+}
+
+pub open :: Option(Text) -> Array(Text) -> Project.Loaded -> Array((Text, Text)) ->{IO} Cache {
+    (dir, flags, project, sources) => {
+        options := filter(x => x == "--locked" || x == "--offline", flags);
+        protected := Result.unwrapOr([], Project.protected(project));
+        store := match (isEmpty(protected)) {
+            (true) => CheckStore.Off,
+            (false) => CheckStore.select(dir, options, project, protected, sources),
+        };
+        match (store) {
+            (CheckStore.Off) => Off,
+            (CheckStore.Slot(_, base, shape, _)) => {
+                // The exact receipt covers all inputs. Body proofs can
+                // survive the addition of an unrelated project module.
+                key := concat(["test-receipt-v2", base]);
+                stamp := digest(concat([shape, Project.fingerprint(project)]));
+                data := read(concat([base, ".tests"]), key) orelse empty();
+                Cache(store, key, stamp, data)
+            },
+        }
+    },
+}
+
+pub unchanged :: (Text -> bool) -> Cache -> Option(usize) {
+    (selected, Cache(_, _, stamp, Receipt(old, names, good, _))) if (stamp == old) => {
+        subset := filter(selected, names);
+        match (!isEmpty(subset) && Array.all(Dict.contains(good), subset)) {
+            (true) => Some(size(subset)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+callee :: Catalog.World -> Array(Text) -> Ir.Callee -> Array(Text) {
+    (world, refs, Ir.Callee(name, sig, Ir.Ordinary)) => {
+        selected := Dispatch.implementation(world, name, sig);
+        match (selected == name) {
+            (true) => refs.append(name),
+            (false) => refs.append(name).append(selected),
+        }
+    },
+    (_, refs, Ir.Callee(_, _, Ir.Static(key))) => refs.append(key),
+    // The evaluator records the actual selected body. A change to an
+    // unrelated implementation of the same protocol cannot affect it.
+    (_, refs, Ir.Callee(name, _, Ir.Parameter(_))) => refs.append(name),
+    (_, refs, Ir.Callee(name, _, Ir.Dynamic(_))) => refs.append(name),
+}
+
+reference :: Catalog.World -> Array(Text) -> Ir.Instruction -> Array(Text) {
+    (w, refs, Ir.Instruction(_, _, Ir.Direct(c), _, _)) => callee(w, refs, c),
+    (w, refs, Ir.Instruction(_, _, Ir.Partial(c), _, _)) => callee(w, refs, c),
+    (_, refs, Ir.Instruction(_, _, Ir.Invoke(name, _), _, _)) => refs.append(name),
+    (_, refs, Ir.Instruction(_, _, Ir.Closure(name), _, _)) => refs.append(name),
+    (w, refs, Ir.Instruction(_, _, Ir.Pack(Ir.Dictionary(_, _, slots)), _, _)) =>
+        fold(match { (out, (_, c)) => callee(w, out, c) }, refs, slots),
+    (_, refs, _) => refs,
+}
+
+body :: Catalog.World -> Evidence.Shapes -> Dict.Map(Text, Ir.Body) -> (Graph, Stamps) -> Text -> Ir.Body ->
+    (Graph, Stamps) {
+    (world, shapes, bodies, (graph, local), key, b) => {
+        uses := Items.sortedUnique(fold(
+            fn(refs, part) { fold(reference(world), refs, Ir.code(part)) }, [], Ir.blocks(b)
+        ));
+        (edges, external) := Array.partition(Dict.contains(bodies), uses);
+        layout := Evidence.physical(shapes, Ir.types(b).append(Ir.signature(b)));
+        signature := Evidence.symbols(world, external);
+        bytes := Binary.encode([key, layout, signature]);
+        stamp := Digest.hex(Digest.hash(IrCodec.behavior(bytes, b)));
+        (Dict.insert(graph, key, edges), Dict.insert(local, key, stamp))
+    },
+}
+
+pub pure :: Dict.Map(Text, Ir.Body) -> Text -> bool {
+    (bodies, name) => match (Dict.get(bodies, name)) {
+        (Some(b)) => {
+            (args, result, effect) := Ty.split(Ir.signature(b), Ir.arity(b));
+            args == [Ty.unit()] && result == Ty.Name("bool") && effect == Ty.pure()
+        },
+        (None) => false,
+    },
+}
+
+@tailrec
+changed :: Graph -> Stamps -> Stamps -> Set.Set(Text) -> List(Text) -> Text {
+    (_, _, _, _, Nil) => "dependency selection changed",
+    (graph, local, prior, visited, Cons(k, rest)) if (visited.contains(k)) =>
+        changed(graph, local, prior, visited, rest),
+    (graph, local, prior, visited, Cons(k, rest)) => match (Dict.get(local, k) == Dict.get(prior, k)) {
+        (false) => concat([k, " changed"]),
+        (true) => {
+            more := fold(fn(todo, dep) { Cons(dep, todo) }, rest, Dict.get(graph, k) orelse []);
+            changed(graph, local, prior, Set.insert(visited, k), more)
+        },
+    },
+}
+
+why :: Graph -> Stamps -> Stamps -> Set.Set(Text) -> Graph -> Text -> Text {
+    (graph, local, prior, actual, good, name) => {
+        reason := match (actual.contains(name), good.contains(name)) {
+            (false, _) => "effects or an incompatible test signature",
+            (_, false) => "no previous passing result",
+            (_, _) => {
+                calls := Dict.get(good, name) orelse [];
+                roots := fold(fn(todo, k) { Cons(k, todo) }, Nil, calls);
+                changed(graph, local, prior, Set.empty(), Cons(name, roots))
+            },
+        };
+        concat(["test ", name, " runs because ", reason])
+    },
+}
+
+pub stats :: Array(Text) -> bool -> usize -> usize ->{IO} () {
+    (flags, exact, total, reused) if (contains("--cache-stats", flags)) => {
+        _ := Console.errorText(concat([
+            "test cache matched=", show(total), " unchanged=", show(reused),
+            " selected=", show(total - reused), " exact=", show(exact), "\n"
+        ]));
+        ()
+    },
+    (_, _, _, _) => (),
+}
+
+layouts :: Catalog.World -> Evidence.Shapes {
+    (Catalog.World(_, types, _, Kinds.Environment(_, classes, _))) =>
+        Evidence.prepare(Items.concat(Dict.values(types), Dict.values(classes))),
+}
+
+pub plan :: Cache -> Ir.Module -> Array(Text) -> Array(Text) -> Array(Text) ->{IO} (Plan, Array(Text)) {
+    (Off, _, _, names, flags) => {
+        match (contains("--explain-cache", flags)) {
+            (true) => CheckStore.explain(["test storage disabled or unavailable"]),
+            (false) => (),
+        };
+        (Full, names)
+    },
+    (Cache(store, key, stamp, Receipt(old, known, good, prior)), Ir.Module(world, bodies), all, names, flags) => {
+        (graph, local) := Dict.foldLeft(
+            body(world, layouts(world), bodies), (Dict.empty(), Dict.empty()), bodies
+        );
+        actual := Items.set(filter(pure(bodies), all));
+        changedBodies := filter(k => Dict.get(prior, k) != Dict.get(local, k), Dict.keys(local));
+        affected := Components.dependents(graph, changedBodies);
+        valid := fn(k) { local.contains(k) && !affected.contains(k) };
+        reusable := Dict.filter(
+            fn(name, calls) { actual.contains(name) && valid(name) && Array.all(valid, calls) }, good
+        );
+        selected := filter(name => !reusable.contains(name), names);
+        match (contains("--explain-cache", flags)) {
+            (true) => CheckStore.explain(
+                map(why(graph, local, prior, actual, good), Array.take(32, selected))
+            ),
+            (false) => (),
+        };
+        cache := Cache(store, key, stamp, Receipt(old, known, good, prior));
+        (Selected(cache, all, actual, reusable, local), selected)
+    },
+}
+
+// Each test has its own evaluator. Attach a trace only when a pass
+// could be reused, and keep just concrete body names in the receipt.
+pub trace :: Plan -> Text -> Eval.Trace {
+    (Selected(_, _, pureTests, _, _), name) if (pureTests.contains(name)) => Eval.Calls(Set.empty()),
+    (_, _) => Eval.Off,
+}
+
+pub passed :: Plan -> Text -> Array(Text) -> Plan {
+    (Selected(cache, all, actual, good, local), name, calls) if (actual.contains(name)) =>
+        Selected(cache, all, actual, Dict.insert(good, name, calls), local),
+    (plan, _, _) => plan,
+}
+
+pub publish :: Plan ->{IO} () {
+    (Selected(Cache(CheckStore.Slot(root, base, _, paths), key, stamp, _), names, _, good, local)) => {
+        bytes := Binary.encode(Receipt(stamp, names, good, local));
+        match (size(bytes) < 33554368) {
+            (true) => match (Text.fromBytes(bytes)) {
+                (Some(data)) => {
+                    _ := CheckStore.save(root, paths, concat([base, ".tests"]), key, data);
+                    ()
+                },
+                (None) => (),
+            },
+            (false) => (),
+        }
+    },
+    (_) => (),
+}

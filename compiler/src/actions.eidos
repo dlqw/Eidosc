@@ -6,6 +6,7 @@ pub apply :: Eval.Site -> Value.Data -> Value.Data -> Result(Eval.Error, Action)
 }
 
 pub specialize :: Frame.Code -> Ir.Callee -> Ir.Callee {
+    (code, c) if (Dict.isEmpty(Frame.bindings(code))) => c,
     (code, Ir.Callee(key, sig, mode)) => Ir.Callee(key, Ty.rename(Frame.bindings(code), sig), mode),
 }
 
@@ -23,16 +24,17 @@ pub lifted :: Eval.Context -> Eval.Site -> Frame.Code -> Text -> Array(Value.Dat
     },
 }
 
+sourceType :: Frame.Code -> Array(Ir.Operand) -> Ty.Type {
+    (code, operands) => Frame.ty(code, Ir.reg(operands.at(0) orelse Ir.Take(0))),
+}
+
 pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instruction -> Array(
     Value.Data
 ) -> Result(Eval.Error, (Eval.State, Action)) {
     (ctx, site, state, code, Ir.Instruction(pos, dst, op, operands, _), args) => {
-        first := Value.at(args, 0);
-        second := Value.at(args, 1);
-        t := Frame.ty(code, dst);
-        source := Frame.ty(code, Ir.reg(operands.at(0) orelse Ir.Take(0)));
         match {
             (Ir.Literal(text)) => {
+                t := Frame.ty(code, dst);
                 amount := match {
                     (true) => Text.byteLength(text) - 2,
                     (false) => 0,
@@ -48,18 +50,18 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
             (Ir.Project(_, i)) => {
                 value := Option.toResult(
                     Eval.fault(site, "invalid field projection"),
-                    Value.fields(first).at(i)
+                    Value.fields(Value.at(args, 0)).at(i)
                 )?;
                 Ok((state, Done(value)))
             },
             (Ir.Binary(name)) => {
-                (next, v) := Eval.binary(ctx, site, state, name, source, first, second)?;
+                (next, v) := Eval.binary(ctx, site, state, name, sourceType(code, operands), Value.at(args, 0), Value.at(args, 1))?;
                 Ok((next, Done(v)))
             },
             (Ir.Negate) => Ok(
-                (state, Done(Result.mapError(Eval.fault(site), Arithmetic.negate(t, first))?))
+                (state, Done(Result.mapError(Eval.fault(site), Arithmetic.negate(Frame.ty(code, dst), Value.at(args, 0)))?))
             ),
-            (Ir.Apply) => Ok((state, apply(site, first, second)?)),
+            (Ir.Apply) => Ok((state, apply(site, Value.at(args, 0), Value.at(args, 1))?)),
             (Ir.Direct(c)) => Ok(
                 (state, Call(site, Value.Global(specialize(code, c), size(args)), args))
             ),
@@ -89,15 +91,15 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
                 target := lifted(ctx, site, code, key, Array.take(n, args), types)?;
                 Ok((state, Call(site, target, Array.drop(n, args))))
             },
-            (Ir.Pack(Ir.Dictionary(name, _, _))) if (source == t) => Ok((state, Done(first))),
+            (Ir.Pack(Ir.Dictionary(name, _, _))) if (sourceType(code, operands) == Frame.ty(code, dst)) => Ok((state, Done(Value.at(args, 0)))),
             (Ir.Pack(Ir.Dictionary(name, _, _))) => {
                 dict := Result.mapError(
                     _ => Eval.fault(site, "invalid dictionary"),
-                    Dispatch.dictionary(Eval.world(ctx), pos, name, source)
+                    Dispatch.dictionary(Eval.world(ctx), pos, name, sourceType(code, operands))
                 )?;
-                Ok((state, Done(Value.Packed(first, dict))))
+                Ok((state, Done(Value.Packed(Value.at(args, 0), dict))))
             },
-            (Ir.TypeName) => Ok((state, Done(Value.String(Ty.render(source))))),
+            (Ir.TypeName) => Ok((state, Done(Value.String(Ty.render(sourceType(code, operands)))))),
             (Ir.Quoted(prefix, template, names)) => {
                 call := Eval.invocation(ctx, site)?;
                 (next, node) := Hygiene.instantiate(
@@ -112,11 +114,11 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
                 Ok((next, Done(Value.Syntax(node))))
             },
             (Ir.Instantiate) => {
-                v := Result.mapError(Eval.fault(site), Instantiate.value(Eval.world(ctx), first, t))?;
+                v := Result.mapError(Eval.fault(site), Instantiate.value(Eval.world(ctx), Value.at(args, 0), Frame.ty(code, dst)))?;
                 Ok((state, Done(v)))
             },
-            (Ir.Widen) => Ok((state, Done(first))),
-            (Ir.Quantify) => Ok((state, Done(first))),
+            (Ir.Widen) => Ok((state, Done(Value.at(args, 0)))),
+            (Ir.Quantify) => Ok((state, Done(Value.at(args, 0)))),
         }(op)
     },
 }

@@ -144,13 +144,17 @@ pub borrowed :: Llvm.Code -> Text -> Array(usize) -> (Llvm.Code, Text) {
     (code, symbol, mask) => require(code, Llvm.Loaned(symbol, mask)),
 }
 
-invoke :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llvm.Code {
-    (f, code, d, target, args, tail) => {
+invoke :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> bool -> Llvm.Code {
+    (f, code, d, target, xs, tail) => {
+        args := map(Llvm.operand(f), xs);
         match {
             (Some(slot)) => SharedCode.call(f, code, d, args, slot),
             (None) => {
                 (next, name) := borrowed(code, target, NativeLoans.call(info(f), d));
-                call(f, next, d, name, args, tail)
+                match (Llvm.values(f).calls.contains(d)) {
+                    (true) => ValueAbi.call(f, next, d, name, xs),
+                    (false) => call(f, next, d, name, args, tail),
+                }
             },
         }(SharedCode.target(f, d))
     },
@@ -179,6 +183,20 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
         held := map(v => Llvm.physical(f, Ir.reg(v)), xs);
         result := Ir.ty(body, d);
         match {
+            (_) if (tail && Llvm.values(f).backs.contains(d)) => Ok(code),
+            (Ir.Direct(_)) if (Llvm.values(f).appends.contains(d)) => {
+                (array, value) := Dict.get(Llvm.values(f).appends, d) orelse (0, 0);
+                updates := RecordPatch.changes(Llvm.values(f).pending, value);
+                fields := map(match { ((i, _)) => i }, updates);
+                values := map(match {
+                    ((i, x)) => Text.concat([", ", Llvm.repr(f, x), " ", RecordPatch.lane(value, i)]),
+                }, updates);
+                (ready, append) := require(code, Llvm.AppendSlot(Llvm.physical(f, value), fields));
+                Ok(Llvm.assign(ready, d, [
+                    "call fastcc ptr @", append, "(", Llvm.param(f, array),
+                    ", ptr ", ValueAbi.address(Llvm.values(f), value), Text.concat(values), ")"
+                ]))
+            },
             (Ir.Direct(c)) if (LlvmFlow.borrow(op)) => {
                 mode := readMode(f, d, xs, c);
                 (next, name) := require(code, Llvm.Reader(c, size(xs), mode));
@@ -186,7 +204,7 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
             },
             (Ir.Direct(c)) => {
                 (next, name) := key(ctx, at, code, c, size(xs))?;
-                Ok(invoke(f, next, d, name, args, tail))
+                Ok(invoke(f, next, d, name, xs, tail))
             },
             (Ir.Invoke(local, sig)) => {
                 inner := Option.toResult(
@@ -197,7 +215,7 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                 types := map(v => Ir.ty(body, Ir.reg(v)), xs);
                 instance := NativePlan.Instance(local, sig, Array.take(n, types));
                 name := NativePlan.symbol(plan(ctx), at, instance)?;
-                Ok(invoke(f, code, d, name, args, tail))
+                Ok(invoke(f, code, d, name, xs, tail))
             },
             (Ir.Apply) => Ok(
                 apply(

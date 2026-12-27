@@ -89,13 +89,10 @@ def call_counts(paths, compiler):
 
 
 def report(root, compiler=None):
-    rust = measure((root / "src").rglob("*.rs"))
     result = {
         "compiler": measure(compiler_sources(root)),
         "stdlib": measure((root / "stdlib").rglob("*.eidos")),
     }
-    if rust:
-        result["rust_seed"] = {key: rust[key] for key in ("files", "lines", "code_lines", "nonwhite")}
     if compiler:
         result["compiler"].update(call_counts(compiler_sources(root), compiler))
     return result

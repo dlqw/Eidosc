@@ -1,74 +1,76 @@
-// Events are deliberately kept out of the LLVM text and helper tables.
-// Reporting must not change symbol numbering or object cache keys.
-pub State :: union {
-    Off,
-    Ready(Array(Text)),
-    Active(Array(Text), Source.Buffer, Text, usize, bool)
+// Events never enter the LLVM text or helper tables. Collect the
+// detailed memory trace and the source report independently.
+pub Mode :: union { Mode(bool, Performance.Style) }
+pub enabled :: Mode -> bool {
+    (Mode(false, Performance.Silent)) => false,
+    (_) => true,
 }
 
-pub start :: bool -> State {
-    (false) => Off,
-    (true) => Ready(["memory report (static SSA sites before LLVM optimization)\n"]),
+pub Output :: union { Output(Option(Array(Text)), Performance.Trace) }
+pub State :: union {
+    Off,
+    Ready(Output),
+    Active(Output, Source.Buffer, Text, usize, bool)
+}
+
+pub start :: Mode -> Ir.Module -> State {
+    (Mode(false, Performance.Silent), _) => Off,
+    (Mode(memory, style), m) => {
+        lines := match (memory) {
+            (true) => Some(["memory report (static SSA sites before LLVM optimization)\n"]),
+            (false) => None,
+        };
+        Ready(Output(lines, Performance.start(style, m)))
+    },
 }
 
 pub finish :: State -> Text {
-    (Ready(lines)) => Text.concat(lines),
+    (Ready(Output(lines, report))) => Text.concat([Text.concat(lines orelse []), Performance.finish(report)]),
     (_) => "",
 }
 
-pub enter :: State -> Source.Buffer -> Text -> Text -> State {
-    (Ready(lines), file, key, name) => Active(
-        lines.append(Text.concat(["  ", key, " @", name, "\n"])),
-        file,
-        "0",
-        0,
-        false
-    ),
-    (state, _, _, _) => state,
+pub enter :: State -> Source.Buffer -> Text -> Text -> Catalog.World -> Ir.Body -> State {
+    (Ready(Output(lines, report)), file, key, name, world, body) => {
+        header := Option.map(xs => xs.append(Text.concat(["  ", key, " @", name, "\n"])), lines);
+        next := Performance.enter(report, world, file, key, body);
+        Active(Output(header, next), file, "0", 0, false)
+    },
+    (state, _, _, _, _, _) => state,
 }
 
 pub leave :: State -> State {
-    (Active(lines, _, _, _, true)) => Ready(lines),
-    (Active(lines, _, _, _, false)) => Ready(lines.append("    no recorded sites\n")),
+    (Active(out, _, _, _, true)) => Ready(out),
+    (Active(Output(lines, report), _, _, _, false)) =>
+        Ready(Output(Option.map(xs => xs.append("    no recorded sites\n"), lines), report)),
     (state) => state,
 }
 
 pub block :: State -> Text -> usize -> State {
-    (Active(lines, file, _, _, used), bb, at) => Active(lines, file, bb, at, used),
+    (Active(out, file, _, _, used), bb, at) => Active(out, file, bb, at, used),
     (state, _, _) => state,
 }
 
 pub location :: State -> usize -> State {
-    (Active(lines, file, bb, _, used), at) => Active(lines, file, bb, at, used),
+    (Active(out, file, bb, _, used), at) => Active(out, file, bb, at, used),
     (state, _) => state,
 }
 
 pub record :: State -> usize -> Text -> Text -> State {
-    (Active(lines, file, bb, at, _), r, action, detail) => {
-        (line, col) := Source.position(file, at);
-        path := match {
-            (Source.Buffer(s, _, _, _)) => s,
-        }(file);
-        item := Text.concat(
-            [
-                "    ",
-                path,
-                ":",
-                show(line),
-                ":",
-                show(col),
-                " bb",
-                bb,
-                " %r",
-                show(r),
-                " ",
-                action,
-                " ",
-                detail,
-                "\n"
-            ]
-        );
-        Active(lines.append(item), file, bb, at, true)
+    (Active(Output(lines, report), file, bb, at, _), r, action, detail) => {
+        next := match (lines) {
+            (None) => None,
+            (Some(xs)) => {
+                (line, col) := Source.position(file, at);
+                path := match (file) { (Source.Buffer(s, _, _, _)) => s };
+                item := Text.concat([
+                    "    ", path, ":", show(line), ":", show(col), " bb", bb, " %r", show(r),
+                    " ", action, " ", detail, "\n"
+                ]);
+                Some(xs.append(item))
+            },
+        };
+        out := Output(next, Performance.record(report, file, at, action, detail));
+        Active(out, file, bb, at, true)
     },
     (state, _, _, _) => state,
 }

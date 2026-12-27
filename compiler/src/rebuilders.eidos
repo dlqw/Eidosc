@@ -1,0 +1,92 @@
+// A worker receives the caller's dead owner as a private capture. This
+// leaves the public function type and all other call sites unchanged.
+pub worker :: Text -> Text {
+    (name) => Text.concat([name, "$lambdaReuse"]),
+}
+
+pub supplied :: Text -> bool {
+    (name) => Text.endsWith("$lambdaReuse", name),
+}
+
+pub returns :: Ir.Block -> bool {
+    (Ir.Block(_, _, ops, Ir.Return(v))) => match (ops.at(size(ops) - 1)) {
+        (Some(Ir.Instruction(_, d, Ir.Construct(_, None), args, false))) =>
+            Ir.reg(v) == d && !isEmpty(args),
+        (_) => false,
+    },
+    (_) => false,
+}
+
+eligible :: Layout.Context -> Text -> Ir.Body -> bool {
+    (layout, _, b) => Layout.recursive(layout, Ir.result(b)) &&
+        Ir.arity(b) == size(Ir.params(Ir.block(b, 0))) &&
+        Set.isEmpty(Ir.tails(b)) && Array.any(returns, Ir.blocks(b)),
+}
+
+// Single-constructor helpers need no worker or extra argument. Actual
+// arguments already have values. Permuting or repeating registers cannot
+// change their evaluation order, and scheduling restores last uses.
+trivial :: Ir.Block -> Array(Ir.Operand) -> Option((Ir.Op, Array(Ir.Operand))) {
+    (Ir.Block(ps, _, [Ir.Instruction(_, d, Ir.Construct(tag, None), fields, false)], Ir.Return(v)), args)
+        if (d == Ir.reg(v) && !isEmpty(fields) && size(ps) == size(args)) => {
+        forwarded := fold(match {
+            (table, (p, value)) => Dict.insert(table, p, value),
+        }, Dict.empty(), Array.zip(ps, args));
+        xs := Array.filterMap(x => Dict.get(forwarded, Ir.reg(x)), fields);
+        match (size(xs) == size(fields)) {
+            (true) => Some((Ir.Construct(tag, None), xs)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+pub rewrite :: Dict.Map(Text, Ir.Body) -> usize -> Ir.Op -> Array(Ir.Operand) ->
+    Option((Ir.Op, Array(Ir.Operand))) {
+    (helpers, owner, Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary)), args) => {
+        b := Dict.get(helpers, name)?;
+        match (trivial(Ir.block(b, 0), args)) {
+            (Some(next)) => Some(next),
+            (None) if (sig == Ir.signature(b) && size(args) == Ir.arity(b)) =>
+                Some((Ir.Invoke(worker(name), sig), fold(Array.append, [Ir.Take(owner)], args))),
+            (_) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
+pub helpers :: Layout.Context -> Ir.Module -> Dict.Map(Text, Ir.Body) {
+    (layout, m) => Dict.filter(fn(name, b) {
+        eligible(layout, name, b) &&
+        Dispatch.implementation(Ir.world(m), name, Ir.signature(b)) == name
+    }, Ir.bodies(m)),
+}
+
+pub capture :: Ir.Body -> Ir.Body {
+    (b) => {
+        r := size(Ir.types(b));
+        parts := Array.mapIndexed(match {
+            (0, Ir.Block(ps, drops, code, end)) =>
+                Ir.Block(fold(Array.append, [r], ps), drops, code, end),
+            (_, part) => part,
+        }, Ir.blocks(b));
+        Ir.withTypesAndBlocks(b, Ir.types(b).append(Ir.result(b)), parts)
+    },
+}
+
+// Install the extra use only on paths that return a freshly built cell.
+// On every other path ownership scheduling releases the unused capture.
+pub supply :: usize -> Ir.Block -> Ir.Block {
+    (r, part) if (returns(part)) => match (part) {
+        (Ir.Block(ps, drops, code, Ir.Return(v))) => {
+            next := map(match {
+                (Ir.Instruction(at, d, Ir.Construct(tag, None), args, u)) if (d == Ir.reg(v)) =>
+                    Ir.Instruction(at, d, Ir.Construct(tag, Some(Ir.Take(r))), args, u),
+                (op) => op,
+            }, code);
+            Ir.Block(ps, drops, next, Ir.Return(v))
+        },
+        (_) => part,
+    },
+    (_, part) => part,
+}

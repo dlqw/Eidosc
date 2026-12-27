@@ -134,16 +134,37 @@ children :: Array(Text) -> Ir.Instruction -> Array(Text) {
     (xs, _) => xs,
 }
 
-specialized :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
+// The native planner receives verified IR. With an empty substitution
+// and no dispatch rewrite, the input is already the final specialization.
+// Other users can request speculative specializations and still verify them.
+rewrite :: Catalog.World -> Ir.Instruction -> bool {
+    (_, Ir.Instruction(_, _, Ir.Partial(_), _, _)) => true,
+    (_, Ir.Instruction(_, _, Ir.Pack(_), _, _)) => true,
+    (_, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, _, Ir.Parameter(_))), _, _)) => true,
+    (world, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, t, Ir.Ordinary)), _, _)) =>
+        Dispatch.implementation(world, k, t) != k,
+    (_, _) => false,
+}
+
+specialized :: bool -> Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
     Ir.Error, (Ir.Body, Dict.Map(Text, Ir.Body))
 ) {
-    (m, b, sig, captures) => {
+    (verified, m, b, sig, captures) => {
         env := Result.mapError(
             match {
                 (Solve.Error(_, msg)) => Ir.bad(b, msg),
             },
             Bindings.matchBody(b, sig, captures)
         )?;
+        match (verified && Dict.isEmpty(env) && !Ir.anyInstruction(rewrite(world(m)), b)) {
+            (true) => Ok((b, Dict.empty())),
+            (false) => apply(m, b, env),
+        }
+    },
+}
+
+apply :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Result(Ir.Error, (Ir.Body, Dict.Map(Text, Ir.Body))) {
+    (m, b, env) => {
         ctx := Context(world(m), env, Ir.schemes(b));
         blocks := Array.tryMap(block(ctx), Ir.blocks(b))?;
         result := Ir.replace(substitute(env, b), blocks);
@@ -168,7 +189,7 @@ specialized :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
 
 pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error, Ir.Body) {
     (m, b, sig, captures) => {
-        (result, _) := specialized(m, b, sig, captures)?;
+        (result, _) := specialized(false, m, b, sig, captures)?;
         Ok(result)
     },
 }
@@ -177,11 +198,11 @@ pub planned :: Ir.Module -> Text -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Resu
     Ir.Error, (Ir.Module, Ir.Body)
 ) {
     (m, symbol, b, sig, captures) => {
-        (result, lifted) := specialized(m, b, sig, captures)?;
-        match (Array.any(match {
+        (result, lifted) := specialized(true, m, b, sig, captures)?;
+        match (Ir.anyInstruction(match {
             (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Collections.foldLeft", _, Ir.Parameter(_))), _, _)) => true,
             (_) => false,
-        }, TailCalls.code(b))) {
+        }, b)) {
             (true) => FoldFusion.concrete(m, symbol, result, lifted),
             (false) => Ok((m, result)),
         }

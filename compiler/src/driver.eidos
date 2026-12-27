@@ -3,10 +3,17 @@ pub Related :: union { Related(Text, usize, usize, Text, Text) }
 
 pub Failure :: union {
     Failure(u8, Text),
+    Batch(Array(Failure)),
     Issue(Text, usize, usize, Text, Text, Text, Array(Related), (usize, Expand.Log))
 }
 
+pub items :: Failure -> Array(Failure) {
+    (Batch(errors)) => errors,
+    (one) => [one],
+}
+
 pub describe :: Failure -> Text {
+    (Batch(errors)) => Text.join("\n", map(describe, errors)),
     (Failure(_, msg)) => msg,
     (Issue(_, _, _, _, _, rendered, _, _)) => rendered,
 }
@@ -41,5 +48,5 @@ pub tool :: Text -> Array(Text) ->{IO} Result(Failure, ()) {
             Failure(1, Text.concat([program, " terminated by signal ", show(signal)]))
         ),
         (Err(reason)) => Err(Failure(1, Text.concat([program, ": ", show(reason)]))),
-    }(Process.run(program, arguments)),
+    }(Process.runTool(program, arguments)),
 }

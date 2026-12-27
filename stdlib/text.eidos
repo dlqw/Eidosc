@@ -1,4 +1,31 @@
 Text :: module {
+    pub foldLines :: (s -> Text ->{e} s) -> s -> Text ->{e} s {
+        (step, initial, text) => fold(step, initial, Text.lines(text)),
+    }
+
+    pub foldSplit :: (s -> Text ->{e} s) -> s -> Text -> Text ->{e} s {
+        (step, initial, separator, text) => fold(step, initial, Text.split(separator, text)),
+    }
+
+    // The scanner already knows these lengths. This ordinary definition
+    // preserves the same evaluation order on every other backend.
+    foldLinesBySize :: (s -> usize ->{e} s) -> s -> Text ->{e} s {
+        (step, initial, text) => fold(fn(a, row) { step(a, Text.byteLength(row)) }, initial, Text.lines(text)),
+    }
+
+    foldSplitBySize :: (s -> usize ->{e} s) -> s -> Text -> Text ->{e} s {
+        (step, initial, separator, text) =>
+            fold(fn(a, field) { step(a, Text.byteLength(field)) }, initial, Text.split(separator, text)),
+    }
+
+    pub lineCount :: Text -> usize {
+        (text) => Array.size(Text.lines(text)),
+    }
+
+    pub splitCount :: Text -> Text -> usize {
+        (separator, text) => Array.size(Text.split(separator, text)),
+    }
+
     hexDigit :: u8 -> u8 {
         (n) if (n < 10) => n + 48,
         (n) => n + 87,

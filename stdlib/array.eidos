@@ -2,6 +2,9 @@ Array :: module {
     pub isEmpty :: Array(a) -> bool {
         (xs) => Array.size(xs) == 0,
     }
+    pub concat :: Array(a) -> Array(a) -> Array(a) {
+        (left, right) => fold(Array.append, left, right),
+    }
     pub reverse :: Array(a) -> Array(a) {
         (xs) => foldRight(fn(x, out) { Array.append(out, x) }, [], xs),
     }
@@ -46,6 +49,83 @@ Array :: module {
             item := Array.get(xs, index)?;
             Array.replace(xs, index, edit(item))
         },
+    }
+    // These workers consume signed half-open intervals. Stop before the
+    // first out-of-range step, including at either limit of i32.
+    @tailrec
+    tryFoldRange :: (s -> i32 ->{e} Result(err, s)) -> s -> i32 -> i32 ->{e} Result(err, s) {
+        (_, state, i, end) if (i >= end) => Ok(state),
+        (step, state, i, end) => {
+            next := step(state, i)?;
+            tryFoldRange(step, next, i + 1, end)
+        },
+    }
+    @tailrec
+    foldRightRange :: (i32 -> s ->{e} s) -> s -> i32 -> i32 ->{e} s {
+        (_, state, lo, end) if (lo >= end) => state,
+        (step, state, lo, end) => foldRightRange(step, step(end - 1, state), lo, end - 1),
+    }
+    @tailrec
+    tryForEachRange :: (i32 ->{e} Result(err, b)) -> i32 -> i32 ->{e} Result(err, ()) {
+        (_, i, end) if (i >= end) => Ok(()),
+        (visit, i, end) => {
+            _ := visit(i)?;
+            tryForEachRange(visit, i + 1, end)
+        },
+    }
+    @tailrec
+    tryMapInterval :: (i32 ->{e} Result(err, b)) -> i32 -> i32 -> Array(b) ->{e} Result(err, Array(b)) {
+        (_, i, end, out) if (i >= end) => Ok(out),
+        (visit, i, end, out) => {
+            x := visit(i)?;
+            tryMapInterval(visit, i + 1, end, Array.append(out, x))
+        },
+    }
+    tryMapRange :: (i32 ->{e} Result(err, b)) -> i32 -> i32 ->{e} Result(err, Array(b)) {
+        (visit, i, end) => tryMapInterval(visit, i, end, []),
+    }
+    @tailrec
+    mapInterval :: (usize -> i32 ->{e} b) -> i32 -> i32 -> Array(b) ->{e} Array(b) {
+        (_, i, end, out) if (i >= end) => out,
+        (visit, i, end, out) => {
+            item := visit(Array.size(out), i);
+            mapInterval(visit, i + 1, end, Array.append(out, item))
+        },
+    }
+    mapIndexedRange :: (usize -> i32 ->{e} b) -> i32 -> i32 ->{e} Array(b) {
+        (visit, i, end) => mapInterval(visit, i, end, []),
+    }
+    @tailrec
+    findRange :: (i32 ->{e} bool) -> i32 -> i32 ->{e} Option(i32) {
+        (_, i, end) if (i >= end) => None,
+        (p, i, end) => match (p(i)) {
+            (true) => Some(i),
+            (false) => findRange(p, i + 1, end),
+        },
+    }
+    @tailrec
+    anyRange :: (i32 ->{e} bool) -> i32 -> i32 ->{e} bool {
+        (_, i, end) if (i >= end) => false,
+        (p, i, end) => match (p(i)) {
+            (true) => true,
+            (false) => anyRange(p, i + 1, end),
+        },
+    }
+    @tailrec
+    allRange :: (i32 ->{e} bool) -> i32 -> i32 ->{e} bool {
+        (_, i, end) if (i >= end) => true,
+        (p, i, end) => match (p(i)) {
+            (false) => false,
+            (true) => allRange(p, i + 1, end),
+        },
+    }
+    sizeRange :: i32 -> i32 -> usize {
+        (lo, end) if (lo < end) => {
+            first: i64 = Int.wrapCast(lo);
+            last: i64 = Int.wrapCast(end);
+            Int.wrapCast(last - first)
+        },
+        (_, _) => 0,
     }
     @tailrec
     tryFoldFrom :: (s -> a ->{e} Result(err, s)) -> s -> Array(a) -> usize ->{e} Result(err, s) {
@@ -147,6 +227,16 @@ Array :: module {
     }
     copyRange :: usize -> usize -> Array(a) -> Array(a) {
         (start, end, xs) => copyInto(xs, start, end, []),
+    }
+    // Half-open bounds. Check both before copying, including for an empty slice.
+    pub slice :: Array(a) -> usize -> usize -> Option(Array(a)) {
+        (xs, first, end) if (first <= end && end <= Array.size(xs)) => match (
+            first == 0 && end == Array.size(xs)
+        ) {
+            (true) => Some(xs),
+            (false) => Some(copyRange(first, end, xs)),
+        },
+        (_, _, _) => None,
     }
     pub take :: usize -> Array(a) -> Array(a) {
         (n, xs) if (n >= Array.size(xs)) => xs,
@@ -497,6 +587,203 @@ Array :: module {
                 groups
             )
         },
+    }
+    insertGroup :: Dict.Map(k, usize) -> k -> usize -> Dict.Map(k, usize) where Ordered(k) {
+        (positions, k, slot) if (k == k) => Dict.insert(positions, k, slot),
+        (positions, _, _) => positions,
+    }
+    // Store one accumulator per distinct key, in first-seen order.
+    // An unordered key gets its own entry just as it does in groupBy.
+    @tailrec
+    foldGroups :: (a ->{e} k) -> ((s, a) ->{e} s) -> ((s, a) ->{e} s) -> s -> (usize -> Option(a)) -> usize ->
+        Dict.Map(k, usize) -> Array((k, s)) ->{e} Array((k, s)) where Ordered(k) {
+        (key, step, begin, initial, xs, i, positions, groups) => match (xs(i)) {
+            (None) => groups,
+            (Some(x)) => {
+                k := key(x);
+                slot := Dict.get(positions, k) orelse Array.size(groups);
+                match (Array.get(groups, slot)) {
+                    (Some((first, value))) => {
+                        updated := Array.replace(groups, slot, (first, step((value, x)))) orelse [];
+                        foldGroups(key, step, begin, initial, xs, i + 1, positions, updated)
+                    },
+                    (None) => {
+                        next := insertGroup(positions, k, slot);
+                        row := (k, begin((initial, x)));
+                        foldGroups(key, step, begin, initial, xs, i + 1, next, Array.append(groups, row))
+                    },
+                }
+            },
+        },
+    }
+    foldPairs :: (a ->{e} k) -> ((s, a) ->{e} s) -> s -> Array(a) ->{e} Array((k, s)) where Ordered(k) {
+        (key, step, initial, xs) => foldGroups(key, step, step, initial, Array.get(xs), 0, Dict.empty(), []),
+    }
+    pub foldBy :: (a ->{e} k) -> (s -> a ->{e} s) -> s -> Array(a) ->{e} Array((k, s)) where Ordered(k) {
+        (key, step, initial, xs) => foldPairs(key, match { ((a, x)) => step(a, x) }, initial, xs),
+    }
+    countStep :: (usize, a) ->{e} usize { ((n, _)) => n + 1 }
+    firstGroup :: (a, a) ->{e} a { ((_, x)) => x }
+    // The first element of a group is already its accumulator. Keep
+    // the two paths in the same loop, without allocating group arrays.
+    reducePairs :: (a ->{e} k) -> ((a, a) ->{e} a) -> Array(a) ->{e} Array((k, a)) where Ordered(k) {
+        (key, step, xs) => match (Array.get(xs, 0)) {
+            (None) => [],
+            (Some(head)) => foldGroups(key, step, firstGroup, head, Array.get(xs), 0, Dict.empty(), []),
+        },
+    }
+    pub reduceBy :: (a ->{e} k) -> (a -> a ->{e} a) -> Array(a) ->{e} Array((k, a)) where Ordered(k) {
+        (key, step, xs) => reducePairs(key, match { ((a, x)) => step(a, x) }, xs),
+    }
+    pub countBy :: (a ->{e} k) -> Array(a) ->{e} Array((k, usize)) where Ordered(k) {
+        (key, xs) => foldPairs(key, countStep, 0, xs),
+    }
+    // The same grouping loop accepts an array reader or a range reader.
+    // The reader is pure. Key and reducer effects stay in input order.
+    rangeAt :: i32 -> i32 -> usize -> Option(i32) {
+        (lo, end, i) if (i < sizeRange(lo, end)) => Some(lo + Int.wrapCast(i)),
+        (_, _, _) => None,
+    }
+    foldPairsRange :: (i32 ->{e} k) -> ((s, i32) ->{e} s) -> s -> i32 -> i32 ->{e} Array((k, s)) where Ordered(k) {
+        (key, step, initial, lo, end) =>
+            foldGroups(key, step, step, initial, rangeAt(lo, end), 0, Dict.empty(), []),
+    }
+    reducePairsRange :: (i32 ->{e} k) -> ((i32, i32) ->{e} i32) -> i32 -> i32 ->{e} Array((k, i32)) where Ordered(k) {
+        (key, step, lo, end) =>
+            foldGroups(key, step, firstGroup, lo, rangeAt(lo, end), 0, Dict.empty(), []),
+    }
+    foldByRange :: (i32 ->{e} k) -> (s -> i32 ->{e} s) -> s -> i32 -> i32 ->{e} Array((k, s)) where Ordered(k) {
+        (key, step, initial, lo, end) =>
+            foldPairsRange(key, match { ((a, x)) => step(a, x) }, initial, lo, end),
+    }
+    reduceByRange :: (i32 ->{e} k) -> (i32 -> i32 ->{e} i32) -> i32 -> i32 ->{e} Array((k, i32)) where Ordered(k) {
+        (key, step, lo, end) => reducePairsRange(key, match { ((a, x)) => step(a, x) }, lo, end),
+    }
+    countByRange :: (i32 ->{e} k) -> i32 -> i32 ->{e} Array((k, usize)) where Ordered(k) {
+        (key, lo, end) => foldPairsRange(key, countStep, 0, lo, end),
+    }
+    // Integer keys up to the machine width have a lossless index.
+    // Keep only one-based row numbers in the table. The original key
+    // already lives in the output row, alongside its accumulator.
+    groupHome :: usize -> usize -> usize {
+        (id, mask) => {
+            // Keep consecutive small signed keys in consecutive slots.
+            // Fold the upper words into the index for aligned keys. An
+            // odd multiplier permutes residues modulo a power of two.
+            hi := Int.shiftRight(id + 32768, 16);
+            words := Int.bitXor(hi, Int.bitXor(Int.shiftRight(hi, 16), Int.shiftRight(hi, 32)));
+            Int.bitAnd(id + words * 3, mask)
+        },
+    }
+    // Compute a secondary stride only after a collision. Every odd
+    // stride visits the entire table, whose size is a power of two.
+    groupNext :: usize -> usize -> usize -> usize {
+        (id, i, cap) => {
+            stride := 1 + 2 * Int.shiftRight(id * 11400714819323198485, 48);
+            Int.bitAnd(i + stride, cap - 1)
+        },
+    }
+    @tailrec
+    groupSlot :: Array(usize) -> Array((k, s)) -> usize -> usize -> (usize, usize)
+        where ScalarInteger(k) {
+        (slots, rows, id, i) => {
+            n := Array.get(slots, i) orelse 0;
+            match (Array.get(rows, n - 1)) {
+                (None) => (i, 0),
+                (Some((k, _))) if (keyIndex(k) == id) => (i, n),
+                (_) => groupSlot(slots, rows, id, groupNext(id, i, Array.size(slots))),
+            }
+        },
+    }
+    // A consecutive run, including a run across zero, needs no
+    // index. Unsigned subtraction also handles negative initial keys.
+    // A gap or out-of-order insertion builds the table exactly once.
+    groupPosition :: Array(usize) -> Array((k, s)) -> usize -> usize -> usize -> (usize, usize) where ScalarInteger(k) {
+        (_, _, id, base, 0) => (id - base, id - base + 1),
+        (slots, rows, id, _, cap) => groupSlot(slots, rows, id, groupHome(id, cap - 1)),
+    }
+    groupBase :: usize -> usize -> usize -> usize {
+        (0, id, _) => id,
+        (_, _, base) => base,
+    }
+    @tailrec
+    tableSize :: usize -> usize -> usize {
+        (n, cap) if (n > cap - cap / 4) => tableSize(n, cap * 2),
+        (_, cap) => cap,
+    }
+    // The rows already contain one entry per distinct key.
+    @tailrec
+    vacant :: Array(usize) -> usize -> usize -> usize {
+        (slots, i, _) if (Array.get(slots, i) == Some(0)) => i,
+        (slots, i, id) => vacant(slots, groupNext(id, i, Array.size(slots)), id),
+    }
+    @tailrec
+    groupTable :: usize -> Array(usize) -> Array(usize) {
+        (n, xs) if (n == 0) => xs,
+        (n, xs) => groupTable(n - 1, Array.append(xs, 0)),
+    }
+    @tailrec
+    reindex :: Array((k, s)) -> usize -> Array(usize) -> Array(usize) where ScalarInteger(k) {
+        (rows, i, slots) => match (Array.get(rows, i)) {
+            (None) => slots,
+            (Some((k, _))) => {
+                id := keyIndex(k);
+                at := vacant(slots, groupHome(id, Array.size(slots) - 1), id);
+                reindex(rows, i + 1, Array.replace(slots, at, i + 1) orelse [])
+            },
+        },
+    }
+    growIndex :: Array((k, s)) -> Array(usize) -> usize -> usize -> Array(usize) where ScalarInteger(k) {
+        (rows, slots, at, 0) if (at == Array.size(rows) - 1) => slots,
+        (rows, _, _, cap) if (Array.size(rows) > cap - cap / 4) => {
+            n := tableSize(Array.size(rows), 8);
+            reindex(rows, 0, groupTable(n, reserved(n)))
+        },
+        (rows, slots, at, _) => Array.replace(slots, at, Array.size(rows)) orelse [],
+    }
+    @tailrec
+    foldIndexed :: (a ->{e} k) -> ((s, a) ->{e} s) -> ((s, a) ->{e} s) -> s -> (usize -> Option(a)) -> usize -> usize ->
+        Array(usize) -> Array((k, s)) ->{e} Array((k, s)) where ScalarInteger(k) {
+        (key, step, begin, initial, xs, i, start, slots, rows) => match (xs(i)) {
+            (None) => rows,
+            (Some(x)) => {
+                k := key(x);
+                id := keyIndex(k);
+                cap := Array.size(slots);
+                base := groupBase(Array.size(rows), id, start);
+                (at, n) := groupPosition(slots, rows, id, base, cap);
+                match (Array.get(rows, n - 1)) {
+                    (Some((first, value))) => {
+                        updated := Array.replace(rows, n - 1, (first, step((value, x)))) orelse [];
+                        foldIndexed(key, step, begin, initial, xs, i + 1, base, slots, updated)
+                    },
+                    (None) => {
+                        more := Array.append(rows, (k, begin((initial, x))));
+                        next := growIndex(more, slots, at, cap);
+                        foldIndexed(key, step, begin, initial, xs, i + 1, base, next, more)
+                    },
+                }
+            },
+        },
+    }
+    foldIntegral :: (a ->{e} k) -> ((s, a) ->{e} s) -> s -> Array(a) ->{e} Array((k, s)) where ScalarInteger(k) {
+        (key, step, initial, xs) => foldIndexed(key, step, step, initial, Array.get(xs), 0, 0, [], []),
+    }
+    reduceIntegral :: (a ->{e} k) -> ((a, a) ->{e} a) -> Array(a) ->{e} Array((k, a)) where ScalarInteger(k) {
+        (key, step, xs) => match (Array.get(xs, 0)) {
+            (None) => [],
+            (Some(head)) => foldIndexed(
+                key, step, firstGroup, head, Array.get(xs), 0, 0, [], []
+            ),
+        },
+    }
+    foldIntegralRange :: (i32 ->{e} k) -> ((s, i32) ->{e} s) -> s -> i32 -> i32 ->{e} Array((k, s)) where ScalarInteger(k) {
+        (key, step, initial, lo, end) =>
+            foldIndexed(key, step, step, initial, rangeAt(lo, end), 0, 0, [], []),
+    }
+    reduceIntegralRange :: (i32 ->{e} k) -> ((i32, i32) ->{e} i32) -> i32 -> i32 ->{e} Array((k, i32)) where ScalarInteger(k) {
+        (key, step, lo, end) =>
+            foldIndexed(key, step, firstGroup, lo, rangeAt(lo, end), 0, 0, [], []),
     }
     // Merge adjacent runs into the other buffer. On ties the left
     // item wins, including when both floating point keys are unordered.

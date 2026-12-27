@@ -104,8 +104,8 @@ queued :: Llvm.Code -> Text -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     },
 }
 
-containerField :: Text -> Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
-    (repr, payload, code, (index, t)) => {
+containerField :: Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
+    (repr, code, (index, t)) => {
         i := show(index);
         (next, step) := require(code, Llvm.Compare(t));
         emit(
@@ -115,17 +115,13 @@ containerField :: Text -> Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
                 i,
                 " = getelementptr ",
                 repr,
-                ", ptr %x, i32 0, i32 ",
-                payload,
-                ", i32 ",
+                ", ptr %x, i32 0, i32 1, i32 ",
                 i,
                 "\n  %y",
                 i,
                 " = getelementptr ",
                 repr,
-                ", ptr %y, i32 0, i32 ",
-                payload,
-                ", i32 ",
+                ", ptr %y, i32 0, i32 1, i32 ",
                 i,
                 "\n  call void @work.push(ptr %work, ptr @",
                 step,
@@ -147,22 +143,16 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
         name := "Dict.Node";
         storage := Llvm.storage(ctx);
         index := Storage.tag(storage, 0, node, name)?;
-        tag := show(index);
-        payload := show(index + 1);
-        repr := ty(ctx, 0, Storage.payload(storage, 0, node)?)?;
+        repr := ty(ctx, 0, Storage.heapPayload(storage, 0, node, index)?)?;
         fill := concat(
             [
                 "define internal ptr @",
                 key,
                 ".fill(ptr %node, ptr %start) {\n  %data = getelementptr %header, ptr %node, i64 1\n  %tag = load i32, ptr %data, align 1\n  %empty = icmp eq i32 %tag, 0\n  br i1 %empty, label %done, label %visit\ndone:\n  ret ptr %start\nvisit:\n  %lp = getelementptr ",
                 repr,
-                ", ptr %data, i32 0, i32 ",
-                payload,
-                ", i32 2\n  %rp = getelementptr ",
+                ", ptr %data, i32 0, i32 1, i32 2\n  %rp = getelementptr ",
                 repr,
-                ", ptr %data, i32 0, i32 ",
-                payload,
-                ", i32 3\n  %left = load ptr, ptr %lp, align 1\n  %right = load ptr, ptr %rp, align 1\n  %slot = call ptr @",
+                ", ptr %data, i32 0, i32 1, i32 3\n  %left = load ptr, ptr %lp, align 1\n  %right = load ptr, ptr %rp, align 1\n  %slot = call ptr @",
                 key,
                 ".fill(ptr %left, ptr %start)\n  store ptr %data, ptr %slot\n  %next = getelementptr ptr, ptr %slot, i64 1\n  %end = tail call ptr @",
                 key,
@@ -193,9 +183,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
                         repr,
                         ", ptr %",
                         s,
-                        ".data, i32 0, i32 ",
-                        payload,
-                        ", i32 5",
+                        ".data, i32 0, i32 1, i32 5",
                         "\n"
                     ]
                 )
@@ -219,7 +207,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
                 "  br label %push\npush:\n  %remaining = phi i64 [ %n, %fill ], [ %i, %push ]\n  %i = sub i64 %remaining, 1\n  %left = getelementptr ptr, ptr %a.items, i64 %i\n  %right = getelementptr ptr, ptr %b.items, i64 %i\n  %x = load ptr, ptr %left\n  %y = load ptr, ptr %right\n"
             ]
         );
-        children := fold(containerField(repr, payload), open, reverse(Items.indexed(args)));
+        children := fold(containerField(repr), open, reverse(Items.indexed(args)));
         Ok(
             emit(
                 children,
@@ -232,13 +220,13 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
     },
 }
 
-enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
-    (repr, variant, code, (i, t)) => {
+enqueue :: Text -> usize -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
+    (repr, variant, slot, code, (i, t)) => {
         (next, step) := require(code, Llvm.Compare(t));
         suffix := match {
             (0) => ", i32 0",
-            (_) => concat([".data, i32 0, i32 ", show(variant)]),
-        }(variant);
+            (_) => concat([".data, i32 0, i32 ", show(slot)]),
+        }(slot);
         id := concat([".f", show(variant), ".", show(i)]);
         reads := map(
             s => concat(
@@ -273,10 +261,10 @@ enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
     },
 }
 
-fields :: Llvm.Code -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
-    (code, repr, n, ts) => {
+fields :: Llvm.Code -> Text -> usize -> usize -> Array(Ty.Type) -> Llvm.Code {
+    (code, repr, n, slot, ts) => {
         rows := reverse(Items.indexed(ts));
-        line(fold(enqueue(repr, n), code, rows), ["ret i1 true"])
+        line(fold(enqueue(repr, n, slot), code, rows), ["ret i1 true"])
     },
 }
 
@@ -290,10 +278,9 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
         match {
             (true) => {
                 v := Option.toResult(Llvm.failure(0, "empty record"), cases.at(0))?;
-                Ok(fields(code, repr, 0, Storage.fields(storage, d, t, v)))
+                Ok(fields(code, repr, 0, 0, Storage.fields(storage, d, t, v)))
             },
             (false) => {
-                abi := ty(ctx, 0, Storage.payload(storage, 0, t)?)?;
                 load := map(
                     fn(s) {
                         base := match {
@@ -326,21 +313,23 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                         "  ]\ndifferent:\n  ret i1 false\n"
                     ]
                 );
-                Ok(
-                    fold(
-                        match {
-                            (next, (i, v)) => {
-                                block := emit(next, ["case", show(i), ":\n"]);
-                                ts := Storage.fields(storage, d, t, v);
-                                match {
-                                    (true) => fields(block, abi, i + 1, ts),
-                                    (false) => line(block, ["unreachable"]),
-                                }(LlvmData.reachable(ctx, block, t, i, ts))
-                            },
+                Array.tryFold(
+                    match {
+                        (next, (i, v)) => {
+                            block := emit(next, ["case", show(i), ":\n"]);
+                            ts := Storage.fields(storage, d, t, v);
+                            match (LlvmData.reachable(ctx, block, t, i, ts)) {
+                                (false) => Ok(line(block, ["unreachable"])),
+                                (true) if (isEmpty(ts)) => Ok(line(block, ["ret i1 true"])),
+                                (true) => {
+                                    (abi, slot) := LlvmData.caseLayout(ctx, t, repr, i)?;
+                                    Ok(fields(block, abi, i + 1, slot, ts))
+                                },
+                            }
                         },
-                        start,
-                        Items.indexed(cases)
-                    )
+                    },
+                    start,
+                    Items.indexed(cases)
                 )
             },
         }(LlvmFlow.record(ctx, t))
@@ -369,19 +358,19 @@ arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Option(Text) -> Res
                                 ", ptr %b, align 1\n",
                                 "  %x = extractvalue ",
                                 root,
-                                " %qx, 1, 0\n  %y = extractvalue ",
+                                " %qx, 0\n  %y = extractvalue ",
                                 root,
-                                " %qy, 1, 0\n",
+                                " %qy, 0\n",
                                 "  %hx = extractvalue ",
                                 root,
-                                " %qx, 1, 1\n  %hy = extractvalue ",
+                                " %qx, 1\n  %hy = extractvalue ",
                                 root,
-                                " %qy, 1, 1\n",
+                                " %qy, 1\n",
                                 "  %n = extractvalue ",
                                 root,
-                                " %qx, 1, 2\n  %m = extractvalue ",
+                                " %qx, 2\n  %m = extractvalue ",
                                 root,
-                                " %qy, 1, 2\n",
+                                " %qy, 2\n",
                                 "  %left = getelementptr %header, ptr %x, i64 1\n  %right = getelementptr %header, ptr %y, i64 1\n",
                                 "  %ix = add i64 %index, %hx\n  %iy = add i64 %index, %hy\n"
                             ]
@@ -412,7 +401,7 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
         t,
         Some(repr)
     ),
-    (_, code, _, Ty.Tuple(ts), repr) => Ok(fields(code, repr, 0, ts)),
+    (_, code, _, Ty.Tuple(ts), repr) => Ok(fields(code, repr, 0, 0, ts)),
     (ctx, code, key, t, repr) if (Ty.root(t) == "NodeId") => compare(
         ctx,
         code,
@@ -439,7 +428,7 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
                     emit(
                         snippet(load, "text_compare.ll"),
                         [
-                            "  %cmp = call i32 @text.compare(ptr %x, ptr %y)\n  %same = icmp eq i32 %cmp, 0\n  ret i1 %same\n"
+                            "  %same = call i1 @text.equal(ptr %x, ptr %y)\n  ret i1 %same\n"
                         ]
                     )
                 ),

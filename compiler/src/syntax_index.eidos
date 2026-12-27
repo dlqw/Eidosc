@@ -1,0 +1,106 @@
+// A text table first partitions keys by UTF-8 length, then by bytes at
+// positions where keys differ. Every leaf verifies the complete text.
+use SyntaxValues.{branch, call, node};
+
+Entry :: union { Entry(key: Text, bytes: Array(u8), code: usize) }
+Rows :: alias Array(Entry);
+Groups :: alias Dict.Map(usize, Rows);
+
+pair :: Eval.Site -> Value.Data -> Result(Eval.Error, (Text, usize)) {
+    (_, Value.Product([Value.String(key), Value.Small(n)])) if (n > 0) => Ok((key, Int.wrapCast(n))),
+    (site, _) => Err(Eval.fail(site, "E502", "table codes must be positive integers")),
+}
+
+row :: Eval.Site -> (Set.Set(Text), Rows) -> (Text, usize) -> Result(Eval.Error, (Set.Set(Text), Rows)) {
+    (site, (seen, rows), (key, n)) => match (Set.contains(seen, key)) {
+        (true) => Err(Eval.fail(site, "E502", Text.concat(["duplicate table key ", Reify.quoted(key)]))),
+        (false) => Ok((Set.insert(seen, key), rows.append(Entry(key, Text.bytes(key), n)))),
+    },
+}
+
+group :: (Entry -> usize) -> Rows -> Groups {
+    (f, entries) => fold(
+        fn(groups, item) { Dict.updateWith(groups, f(item), [], xs => xs.append(item)) },
+        Dict.empty(),
+        entries
+    ),
+}
+
+literal :: Tree.Node -> usize -> Tree.Node {
+    (at, n) => node(at, Tree.Literal, show(n), []),
+}
+
+arm :: Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (at, pattern, body) => branch(at, [node(at, Tree.PatternLiteral, pattern, [])], body),
+}
+
+choose :: Tree.Node -> Tree.Node -> Array(Tree.Node) -> Tree.Node {
+    (at, arg, arms) => {
+        fallback := branch(at, [node(at, Tree.Bind, "_", [])], literal(at, 0));
+        call(at, node(at, Tree.Lambda, "", arms.append(fallback)), [arg])
+    },
+}
+
+invoke :: Tree.Node -> Text -> Array(Tree.Node) -> Tree.Node {
+    (at, key, args) => call(at, node(at, Tree.Variable, Text.concat(["::", key]), []), args),
+}
+
+byte :: usize -> Entry -> usize {
+    (i, item) => Int.wrapCast(item.bytes.at(i) orelse 0),
+}
+
+@tailrec
+distinct :: Rows -> Entry -> usize -> Option(usize) {
+    (_, first, i) if (i >= size(first.bytes)) => None,
+    (items, first, i) => match (Array.any(x => byte(i, x) != byte(i, first), items)) {
+        (true) => Some(i),
+        (false) => distinct(items, first, i + 1),
+    },
+}
+
+search :: Tree.Node -> Tree.Node -> usize -> usize -> Rows -> Tree.Node {
+    (at, local, depth, start, items) => {
+        // Cap generated nesting for adversarial sets with long common prefixes.
+        next := match (size(items) > 2 && depth < 12) {
+            (false) => None,
+            (true) => Option.andThen(first => distinct(items, first, start), Array.get(items, 0)),
+        };
+        match (next) {
+            (None) => choose(at, local, map(fn(row) {
+                arm(at, Reify.quoted(row.key), literal(at, row.code))
+            }, items)),
+            (Some(i)) => {
+                bytes := invoke(at, "Text.bytes", [local]);
+                value := invoke(at, "Array.get", [bytes, literal(at, i)]);
+                test := node(at, Tree.Infix, "orelse", [value, literal(at, 0)]);
+                children := map(match {
+                    ((k, xs)) => arm(at, show(k), search(at, local, depth + 1, i + 1, xs)),
+                }, Dict.entries(group(byte(i), items)));
+                choose(at, test, children)
+            },
+        }
+    },
+}
+
+pub build :: Eval.Site -> Tree.Node -> Text -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Node) {
+    (site, at, name, key, values) => {
+        entries := Array.tryMap(pair(site), SyntaxValues.items(site, values)?)?;
+        fromPairs(site, at, name, key, entries)
+    },
+}
+
+pub fromPairs :: Eval.Site -> Tree.Node -> Text -> Tree.Node -> Array((Text, usize)) -> Result(
+    Eval.Error, Tree.Node
+) {
+    (site, at, name, key, entries) => {
+        (_, rows) := Array.tryFold(row(site), (Set.empty(), []), entries)?;
+        local := node(at, Tree.Variable, name, []);
+        binding := node(at, Tree.Let, "", [node(at, Tree.Bind, name, []), key]);
+        length := invoke(at, "Text.byteLength", [local]);
+        groups := Dict.entries(group(x => size(x.bytes), rows));
+        arms := map(match {
+            ((n, xs)) => arm(at, show(n), search(at, local, 0, 0, xs)),
+        }, groups);
+        Ok(node(at, Tree.Block, "", [binding, choose(at, length, arms)]))
+    },
+}

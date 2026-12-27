@@ -1,0 +1,290 @@
+// Array patterns and reads by index can observe a count and a set
+// of optional fields. Plan a single native scan for those positions.
+// Keep the ordinary array if any other use could observe it.
+use Ir.{reg, world};
+use Text.concat;
+
+pub scan :: Text -> Option((Text, bool, bool)) {
+    ("#Text.splitFields") => Some(("Text.split", false, false)),
+    ("#Text.splitPrefixFields") => Some(("Text.split", false, true)),
+    ("#Text.linesFields") => Some(("Text.lines", false, false)),
+    ("#Text.linesPrefixFields") => Some(("Text.lines", false, true)),
+    ("#Unicode.graphemesFields") => Some(("Unicode.graphemes", false, false)),
+    ("#Unicode.graphemesPrefixFields") => Some(("Unicode.graphemes", false, true)),
+    ("#Text.splitTrimFields") => Some(("Text.split", true, false)),
+    ("#Text.splitTrimPrefixFields") => Some(("Text.split", true, true)),
+    ("#Text.linesTrimFields") => Some(("Text.lines", true, false)),
+    ("#Text.linesTrimPrefixFields") => Some(("Text.lines", true, true)),
+    ("#Unicode.graphemesTrimFields") => Some(("Unicode.graphemes", true, false)),
+    ("#Unicode.graphemesTrimPrefixFields") => Some(("Unicode.graphemes", true, true)),
+    (_) => None,
+}
+
+pub collect :: Text -> Option(Text) {
+    ("#Text.splitTrim") => Some("Text.split"),
+    ("#Text.linesTrim") => Some("Text.lines"),
+    ("#Unicode.graphemesTrim") => Some("Unicode.graphemes"),
+    (_) => None,
+}
+
+pub intrinsic :: Text -> bool {
+    (key) if (startsWith("#", key)) => scan(key) != None || collect(key) != None,
+    (_) => false,
+}
+
+builtin :: Catalog.World -> Text -> bool {
+    (w, name) => match (Catalog.get(w, name)) {
+        (Some(s)) => Library.origin(Catalog.decl(s)) == Library.Builtin,
+        (_) => false,
+    },
+}
+
+pub field :: () -> Ty.Type {
+    () => Ty.applied("Option", [Ty.Name("Text")]),
+}
+
+inputs :: Text -> Array(Ty.Type) {
+    ("Text.split") => [Ty.Name("Text"), Ty.Name("Text")],
+    (_) => [Ty.Name("Text")],
+}
+
+// The stack cost depends on distinct fields, never the input size or
+// largest index. Bound it even for generated patterns with many arms.
+limit :: () -> usize { () => 32 }
+
+signature :: Text -> usize -> Array(Ty.Type) {
+    (key, extra) => Array.concat(inputs(key), map(_ => Ty.Name("usize"), range(0, Int.wrapCast(extra)))),
+}
+
+pub valid :: Catalog.World -> Text -> Ty.Type -> Array(Ty.Type) -> Ty.Type -> bool {
+    (w, key, sig, args, Ty.Tuple(fields)) => match (scan(key), fields[0]) {
+        (Some((source, trim, prefix)), Some(Ty.Name("usize"))) =>
+            (!prefix || size(fields) > 1) && size(fields) <= limit() + 1 &&
+            builtin(w, source) && (!trim || builtin(w, "Text.trim")) &&
+            (args == inputs(source) || args == signature(source, size(fields) - 1)) &&
+            sig == Ty.function(args, Ty.Tuple(fields)) &&
+            Array.all(t => t == field(), Array.drop(1, fields)),
+        (_, _) => false,
+    },
+    (w, key, sig, args, Ty.Apply(Ty.Name("Array"), Ty.Name("Text"))) => match (collect(key)) {
+        (Some(source)) => builtin(w, source) && builtin(w, "Text.trim") && args == inputs(source) &&
+            sig == Ty.function(args, Ty.applied("Array", [Ty.Name("Text")])),
+        (_) => false,
+    },
+    (_, _, _, _, _) => false,
+}
+
+Plan :: union {
+    Plan(source: usize, destination: usize, result: Ty.Type, call: Ir.Op, remove: Array(usize),
+        reads: Dict.Map(usize, usize), positions: Array(usize), arguments: Array(usize))
+}
+
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Text.split" | "Text.lines" | "Unicode.graphemes", _, Ir.Ordinary)), _, _)) => true,
+    (_) => false,
+}
+
+Index :: alias Dict.Map(usize, Ir.Instruction);
+Uses :: alias Fusion.Counts;
+
+// Only a known, total trim can be skipped for an unread field. A
+// user callback must still run for every element, in its original order.
+trimmed :: Catalog.World -> Uses -> Index -> usize -> Ir.Instruction -> Option((usize, Array(usize))) {
+    (w, uses, index, src, Ir.Instruction(_, d, Ir.Direct(Ir.Callee("map", _, Ir.Static("#map_array"))),
+        [cb, xs], _)) if (reg(xs) == src && builtin(w, "Text.trim")) => match (Dict.get(index, reg(cb))) {
+        (Some(Ir.Instruction(_, r, Ir.Partial(Ir.Callee("Text.trim", _, Ir.Ordinary)), [], _))) =>
+            Some((d, match (Fusion.reads(uses, r)) { (Some(1)) => [d, r], (_) => [d] })),
+        (_) => None,
+    },
+    (_, _, _, _, _) => None,
+}
+
+position :: Index -> usize -> Option(usize) {
+    (index, r) => match (Dict.get(index, r)) {
+        (Some(Ir.Instruction(_, _, Ir.Literal(s), [], _))) => {
+            i: usize = Result.toOption(Int.parse(s))?;
+            match (show(i) == s) {
+                (true) => Some(i),
+                (false) => None,
+            }
+        },
+        (_) => None,
+    },
+}
+
+Address :: alias (usize, Option(usize));
+Selection :: union {
+    Selection(reads: Dict.Map(usize, usize), width: usize, positions: Array(usize), arguments: Array(usize))
+}
+
+defines :: usize -> Ir.Instruction -> bool {
+    (k, Ir.Instruction(_, dst, _, _, _)) => dst == k,
+}
+
+// Reuse a runtime index only when it is already available at the scan.
+// Never lift the operation computing it or change the order of effects.
+available :: Ir.Body -> usize -> usize -> bool {
+    (b, source, r) if (Ir.ty(b, r) == Ty.Name("usize")) =>
+        contains(r, Ir.params(Ir.block(b, 0))) || Array.any(fn(part) {
+            ops := Ir.code(part);
+            Array.any(defines(source), ops) && (contains(r, Ir.params(part)) ||
+                match (Array.find(op => defines(source, op) || defines(r, op), ops)) {
+                    (Some(first)) => defines(r, first),
+                    (None) => false,
+                })
+        }, Ir.blocks(b)),
+    (_, _, _) => false,
+}
+
+// Keep literals and already available registers separate. Their numeric
+// values can coincide even when the registers and constants are unrelated.
+slotMap :: usize -> Array(usize) -> Dict.Map(usize, usize) {
+    (base, slots) => fold(match {
+        (m, (i, v)) => Dict.insert(m, v, base + i),
+    }, Dict.empty(), Items.indexed(slots)),
+}
+
+select :: Ir.Body -> usize -> Index -> Array(Address) -> Option(Selection) {
+    (b, source, index, uses) => {
+        regs := Items.sortedUnique(Array.filterMap(match { ((_, r)) => r }, uses));
+        fixed := Array.filterMap(fn(r) { Option.map(v => (r, v), position(index, r)) }, regs);
+        constants := fold(match { (m, (r, v)) => Dict.insert(m, r, v) }, Dict.empty(), fixed);
+        literal := Items.sortedUnique(map(match { ((_, v)) => v }, fixed));
+        runtime := filter(r => !Dict.contains(constants, r), regs);
+        width := size(literal) + size(runtime);
+        match (width <= limit() && Array.all(available(b, source), runtime)) {
+            (false) => None,
+            (true) => {
+                known := slotMap(1, literal);
+                other := slotMap(size(literal) + 1, runtime);
+                // Slot zero always contains the count. Identical reads
+                // project the same slot. The scanner handles equal values
+                // from distinct registers without copying the text again.
+                reads := fold(match {
+                    (m, (d, None)) => Some(Dict.insert(m?, d, 0)),
+                    (m, (d, Some(r))) => {
+                        slot := match (Dict.get(constants, r)) {
+                            (Some(v)) => Dict.get(known, v),
+                            (_) => Dict.get(other, r),
+                        }?;
+                        Some(Dict.insert(m?, d, slot))
+                    },
+                }, Some(Dict.empty()), uses)?;
+                positions := match (isEmpty(runtime) && literal == Items.indices(literal)) {
+                    (true) => [],
+                    (false) => literal,
+                };
+                Some(Selection(reads, width, positions, runtime))
+            },
+        }
+    },
+}
+
+read :: Catalog.World -> usize -> Ir.Instruction -> Option(Address) {
+    (w, src, Ir.Instruction(_, d, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), [xs], _))
+        if (reg(xs) == src && builtin(w, "Array.size")) => Some((d, None)),
+    (w, src, Ir.Instruction(_, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [xs, i], _))
+        if (reg(xs) == src && (name == "Array.get" || name == "get") && builtin(w, name)) =>
+        Some((d, Some(reg(i)))),
+    (_, _, _) => None,
+}
+
+plan :: Catalog.World -> Ir.Body -> Uses -> Index -> Array(Ir.Instruction) -> Ir.Instruction -> Option(Plan) {
+    (w, b, uses, index, ops, Ir.Instruction(_, d, Ir.Direct(Ir.Callee(source, _, Ir.Ordinary)), _, _))
+        if (TextParts.producer(source) && builtin(w, source)) => {
+        target := match (Fusion.reads(uses, d)) {
+            (Some(1)) => Array.get(Array.filterMap(trimmed(w, uses, index, d), ops), 0),
+            (_) => None,
+        };
+        (src, remove) := target orelse (d, []);
+        queries := Array.filterMap(read(w, src), ops);
+        // Fusion.references includes return values, branch arguments and
+        // captures. A single unmatched use disqualifies the entire scan.
+        choice := match (!isEmpty(queries) && Fusion.reads(uses, src) == Some(size(queries))) {
+            (true) => select(b, d, index, queries),
+            (false) => None,
+        };
+        match (choice) {
+            (None) if (target != None) => {
+                // An unknown access or escaping mapped array needs every
+                // field. Trim the source spans before making their copies.
+                result := Ty.applied("Array", [Ty.Name("Text")]);
+                name := concat(["#", source, "Trim"]);
+                op := Ir.Direct(Ir.Callee(name, Ty.function(inputs(source), result), Ir.Ordinary));
+                Some(Plan(d, src, result, op, remove, Dict.empty(), [], []))
+            },
+            (None) => None,
+            (Some(Selection(reads, width, positions, arguments))) => {
+                trim := match (target) { (Some(_)) if (width > 0) => "Trim", (_) => "" };
+                // Only stop early if no consumer observes the total count.
+                suffix := match (Array.any(match { ((_, i)) => i == None }, queries)) {
+                    (true) => "Fields",
+                    (false) => "PrefixFields",
+                };
+                name := concat(["#", source, trim, suffix]);
+                fields := map(_ => field(), range(0, Int.wrapCast(width)));
+                result := Ty.Tuple(Array.concat([Ty.Name("usize")], fields));
+                extra := size(positions) + size(arguments);
+                sig := Ty.function(signature(source, extra), result);
+                op := Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary));
+                Some(Plan(d, d, result, op, remove, reads, positions, arguments))
+            },
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+rewrite :: Plan -> usize -> Ir.Instruction -> Array(Ir.Instruction) {
+    (p, base, Ir.Instruction(at, d, op, args, u)) => match (Dict.get(p.reads, d)) {
+        (Some(slot)) => [Ir.Instruction(at, d, Ir.Project(None, slot), [Ir.Take(p.source)], u)],
+        (_) if (d == p.source) => {
+            indices := Array.mapIndexed(fn(i, pos) {
+                Ir.Instruction(at, base + i, Ir.Literal(show(pos)), [], false)
+            }, p.positions);
+            literals := Array.mapIndexed(fn(i, _) { Ir.Take(base + i) }, p.positions);
+            values := Array.concat(literals, map(Ir.Take, p.arguments));
+            indices.append(Ir.Instruction(at, p.destination, p.call, Array.concat(args, values), false))
+        },
+        (_) if (contains(d, p.remove)) => [],
+        (_) => [Ir.Instruction(at, d, op, args, u)],
+    },
+}
+
+install :: Ir.Body -> Plan -> Ir.Body {
+    (Ir.Body(at, sig, n, out, ts, bs, schemes, tails, bindings), p) => {
+        next := map(match {
+            (Ir.Block(params, _, ops, end)) => Ir.Block(params, [], Array.flatMap(rewrite(p, size(ts)), ops), end),
+        }, bs);
+        kept := Array.filterMap(match {
+            (Ir.Binding(_, _, r, _, _)) if (r == p.source || (r != p.destination && contains(r, p.remove))) => None,
+            (Ir.Binding(_, Some(d), _, _, _)) if (d != p.destination && contains(d, p.remove)) => None,
+            (item) => Some(item),
+        }, bindings);
+        types := Array.replace(ts, p.source, p.result) orelse ts;
+        added := map(_ => Ty.Name("usize"), p.positions);
+        Ir.Body(at, sig, n, out, Array.concat(types, added), next, schemes, tails, kept)
+    },
+}
+
+update :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (m, bodies, (name, b)) if (Ir.anyInstruction(candidate, b)) => {
+        ops := map(NativePlan.arrayCall(m), TailCalls.code(b));
+        uses := Fusion.references(b);
+        index := fold(match {
+            (acc, Ir.Instruction(at, r, op, args, u)) => Dict.insert(acc, r, Ir.Instruction(at, r, op, args, u)),
+        }, Dict.empty(), ops);
+        plans := Array.filterMap(plan(world(m), b, uses, index, ops), ops);
+        match (isEmpty(plans)) {
+            (true) => Ok(bodies),
+            (false) => Ok(Dict.insert(bodies, name, Verify.schedule(m, fold(install, b, plans))?)),
+        }
+    },
+    (_, bodies, _) => Ok(bodies),
+}
+
+pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (m) => {
+        bodies := Ir.bodies(m);
+        Ok(Ir.Module(world(m), Array.tryFold(update(m), bodies, Dict.entries(bodies))?))
+    },
+}

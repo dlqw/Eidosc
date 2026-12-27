@@ -1,0 +1,78 @@
+// A protocol name alone says nothing about the method's result.
+// Check the resolved declaration before replacing any of these calls
+// with a built-in traversal, including during early range lowering.
+use Library.{origin, node};
+use Tree.{form, value, parts};
+
+forward :: Text -> usize -> Tree.Node -> bool {
+    (target, arity, fnNode) => match (Catalog.branches(fnNode)) {
+        ([Tree.Node(Tree.Branch, _, _, _, [
+            Tree.Node(Tree.ArgumentList, _, _, _, params),
+            Tree.Node(Tree.Call, _, _, _, call)
+        ])]) if (size(params) == arity && size(call) == arity + 1) => {
+            names := map(value, params);
+            // Appendable receives the element before the collection.
+            args := match (target, names) {
+                ("Array.append", [item, xs]) => [xs, item],
+                (_, _) => names,
+            };
+            Array.all(p => form(p) == Tree.Bind && isEmpty(parts(p)), params) &&
+            Array.all(x => form(x) == Tree.Variable && isEmpty(parts(x)), call) &&
+            !contains(target, names) && map(value, call) == Array.concat([target], args)
+        },
+        (_) => false,
+    },
+}
+
+method :: Catalog.World -> Text -> Text -> usize -> bool {
+    (w, proto, target, arity) => match (Array.find(fn(item) {
+        head := Instances.head(item);
+        Ty.className(head) == proto && Ty.root(Ty.target(head)) == "Array"
+    }, Catalog.instances(w))) {
+        (Some(Catalog.Instance(d, _, []))) if (origin(d) == Library.Prelude) =>
+            match (Tree.childrenOf(Tree.Function, node(d))) {
+                ([f]) => forward(target, arity, f),
+                (_) => false,
+            },
+        (_) => false,
+    },
+}
+
+arrayFold :: Catalog.World -> bool {
+    (w) => match (Catalog.get(w, "Array.foldLeft")) {
+        (Some(Catalog.Symbol(d, body, _))) if (origin(d) == Library.Standard) => forward("fold", 3, body),
+        (_) => false,
+    },
+}
+
+pub builtinAppend :: Catalog.World -> Text -> bool {
+    (w, k) if (k == "Array.append" || k == "#graph.append") => match (Catalog.get(w, k)) {
+        (Some(sym)) => origin(Catalog.decl(sym)) == Library.Builtin,
+        (_) => false,
+    },
+    (_, _) => false,
+}
+
+// Return the array and the item in primitive order. Fusion, native
+// lowering and cost reporting must all recognize the same wrapper.
+pub append :: Catalog.World -> Ir.Callee -> (usize, usize) -> Option((usize, usize)) {
+    (w, Ir.Callee(k, _, Ir.Ordinary), pair) if (builtinAppend(w, k)) => Some(pair),
+    (w, Ir.Callee("Collections.append", _, Ir.Static("#impl.Collections.Appendable(Array).append")), (item, array)) if (
+        builtinAppend(w, "Array.append") && method(w, "Collections.Appendable", "Array.append", 2)
+    ) => Some((array, item)),
+    (_, _, _) => None,
+}
+
+pub permits :: Catalog.World -> Ir.Callee -> bool {
+    (w, Ir.Callee("Collections.size", _, Ir.Static("#impl.Collections.Sized(Array(a)).size"))) =>
+        method(w, "Collections.Sized", "Array.size", 1),
+    (w, Ir.Callee("Array.foldLeft", _, Ir.Ordinary)) => arrayFold(w),
+    (w, Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft"))) =>
+        method(w, "Collections.Foldable", "Array.foldLeft", 3) && arrayFold(w),
+    (_, _) => true,
+}
+
+pub check :: Catalog.World -> Ir.Callee -> Option(()) {
+    (w, call) if (permits(w, call)) => Some(()),
+    (_, _) => None,
+}

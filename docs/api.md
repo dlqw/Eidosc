@@ -1,6 +1,6 @@
 # Eidos 的标准库接口
 
-本页已经收录了 1.7.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
+本页已经收录了 1.10.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
 
 [基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
 
@@ -53,9 +53,82 @@ mapEffect :: (a ->{e0} b) -> c(a) ->{e0} c(b) where Traverse(c)
 
 [通用遍历示例](../examples/traverse.eidos)会让 `mapEffect` 依次访问数组、链表、可选值和结果。回调的效果会被保留在遍历函数的返回箭头中。原有 `Functor` 的 `map` 仍然要求纯回调。
 
+## 二进制记录与数据验证
+
+我们可以[在记录声明上派生编解码和验证方法](records.md)，也可以为自定义类型实现 `BinaryCodec` 和 `Validate` 协议。解码函数不会自动调用 `validate`。
+
+`Binary.decode` 要求输入恰好包含一个值。`Binary.decodeWithLimits(depth, items, bytes)` 还会限制嵌套深度和所有集合的元素总数。默认上限分别为 256 层和 16,777,216 个元素。`Binary.At(offset, reason)` 会报告从零开始计算的字节偏移量。如果输入包含多个连续的值，我们可以把 `readBinary` 返回的 `Binary.Input` 传给下一次读取。`Binary.startText` 会读取所给文本的 UTF-8 字节。我们调用 `enter`、`readTag` 或 `readCount` 并且成功进入下一层后，还需要在读完这一层时调用 `leave`。
+
+```text
+Binary.encode :: a -> Array(u8) where BinaryCodec(a)
+Binary.decode :: Array(u8) -> Result(Binary.Error, a) where BinaryCodec(a)
+Binary.decodeWithLimits :: usize -> usize -> Array(u8) -> Result(Binary.Error, a) where BinaryCodec(a)
+Binary.start :: Array(u8) -> Binary.Input
+Binary.startText :: Text -> Binary.Input
+Binary.offset :: Binary.Input -> usize
+Binary.done :: Binary.Input -> bool
+Binary.enter :: Binary.Input -> Result(Binary.Error, Binary.Input)
+Binary.leave :: Binary.Input -> Binary.Input
+Binary.putIndex :: Array(u8) -> usize -> Array(u8)
+Binary.readIndex :: Binary.Input -> Result(Binary.Error, (Binary.Input, usize))
+Binary.readTag :: Binary.Input -> Result(Binary.Error, (Binary.Input, usize))
+Binary.unknownTag :: Binary.Input -> usize -> Binary.Error
+Binary.putText :: Array(u8) -> Text -> Array(u8)
+Binary.readText :: Binary.Input -> Result(Binary.Error, (Binary.Input, Text))
+Binary.putBytes :: Array(u8) -> Array(u8) -> Array(u8)
+Binary.readBytes :: Binary.Input -> Result(Binary.Error, (Binary.Input, Array(u8)))
+Binary.readFixed :: Binary.Input -> Result(Binary.Error, (Binary.Input, a)) where ScalarInteger(a)
+Binary.readFlag :: Binary.Input -> Result(Binary.Error, (Binary.Input, bool))
+Binary.putFlag :: Array(u8) -> bool -> Array(u8)
+Binary.readCount :: Binary.Input -> Result(Binary.Error, (Binary.Input, usize))
+Binary.readArray :: Binary.Input -> Result(Binary.Error, (Binary.Input, Array(a))) where BinaryCodec(a)
+Binary.writeArray :: Array(u8) -> Array(a) -> Array(u8) where BinaryCodec(a)
+writeBinary :: Array(u8) -> a -> Array(u8) where BinaryCodec(a)
+readBinary :: Binary.Input -> Result(Binary.Error, (Binary.Input, a)) where BinaryCodec(a)
+Binary.At :: usize -> Binary.Reason -> Binary.Error
+Binary.InvalidTag :: usize -> Binary.Reason
+Binary.Truncated :: Binary.Reason
+Binary.InvalidInteger :: Binary.Reason
+Binary.InvalidText :: Binary.Reason
+Binary.TrailingData :: Binary.Reason
+Binary.DepthLimit :: Binary.Reason
+Binary.ItemLimit :: Binary.Reason
+Binary.InvalidValue :: Binary.Reason
+```
+
+`validate` 会返回第一个错误。`Validation.At` 会保存从最外层字段到出错位置的路径，`Validation.path` 会将这条路径显示为 `lines[1].quantity` 这样的文本。下标会从零开始计算。我们调用 `minimum`、`maximum`、`minLength` 或 `maxLength` 时，需要先传入边界值，再传入待检查的数值。等于边界值的输入也会通过检查。
+
+```text
+validate :: a -> Result(Validation.Error, ()) where Validate(a)
+Validation.path :: Validation.Error -> Text
+Validation.atField :: Text -> Result(Validation.Error, ()) -> Result(Validation.Error, ())
+Validation.atIndex :: usize -> Result(Validation.Error, ()) -> Result(Validation.Error, ())
+Validation.minimum :: a -> a -> Result(Validation.Error, ()) where Ordered(a)
+Validation.maximum :: a -> a -> Result(Validation.Error, ()) where Ordered(a)
+Validation.nonEmpty :: usize -> Result(Validation.Error, ())
+Validation.minLength :: usize -> usize -> Result(Validation.Error, ())
+Validation.maxLength :: usize -> usize -> Result(Validation.Error, ())
+Validation.require :: bool -> Result(Validation.Error, ())
+Validation.element :: usize -> a -> Result(Validation.Error, usize) where Validate(a)
+Validation.entry :: usize -> a -> b -> Result(Validation.Error, usize) where Validate(a), Validate(b)
+Validation.array :: Array(a) -> usize -> Result(Validation.Error, ()) where Validate(a)
+Validation.list :: List(a) -> usize -> Result(Validation.Error, ()) where Validate(a)
+Validation.At :: List(Validation.Segment) -> Validation.Reason -> Validation.Error
+Validation.Field :: Text -> Validation.Segment
+Validation.Item :: usize -> Validation.Segment
+Validation.Below :: Text -> Validation.Reason
+Validation.Above :: Text -> Validation.Reason
+Validation.Empty :: Validation.Reason
+Validation.TooShort :: usize -> Validation.Reason
+Validation.TooLong :: usize -> Validation.Reason
+Validation.Rejected :: Validation.Reason
+```
+
 ## Unicode 与 JSON
 
 [文本转换和解码说明](json.md)已经列出了字节偏移、错误路径、数值精度和派生规则。`Json.decode` 会根据预期的结果类型选择相应的 `Deserialize` 实例。
+
+`Unicode.validPrefix(bytes)` 会返回数组开头有效的 UTF-8 序列所占的字节数。如果输入末尾只有一个字符的部分字节，返回值就会停在这个字符之前。
 
 ```text
 Json.At :: usize -> List(Json.Segment) -> Json.Reason -> Json.Error
@@ -122,7 +195,10 @@ Unicode.fromScalar :: u32 -> Result(Unicode.Error, Text)
 Unicode.fromScalars :: Array(u32) -> Result(Unicode.Error, Text)
 Unicode.fromUtf16 :: Array(u16) -> Result(Unicode.Error, Text)
 Unicode.graphemes :: Text -> Array(Text)
+Unicode.graphemeCount :: Text -> usize
+Unicode.foldGraphemes :: (a -> Text ->{e1} a) -> a -> Text ->{e1} a
 Unicode.isScalar :: u32 -> bool
+Unicode.validPrefix :: Array(u8) -> usize
 Unicode.normalize :: Unicode.Form -> Text -> Text
 Unicode.scalars :: Text -> Array(u32)
 Unicode.surrogatePair :: u16 -> u16 -> Option(u32)
@@ -173,6 +249,20 @@ Result.zipWith :: (a -> b ->{e1} c) -> Result(d, a) -> Result(d, b) ->{e1} Resul
 
 `args` 会按顺序返回程序的参数。`print` 和 `println` 会分别写出显示文本和带换行的显示文本。`trace` 还会返回原值。`show` 会生成显示文本，`parseInt` 会在转换失败时返回 `None`。至于[文本操作](text.md)，`slice` 会使用左闭右开的字节区间，`fromBytes` 会验证 UTF-8，`jsonString` 会加上引号并且转义控制字符。查找和拆分函数都会先接收模式，再接收原文。
 
+当程序只需要统计行数时，开发者可以直接调用 `Text.lineCount(s)`。同样，`Text.splitCount(p, s)` 会保留空字段的计数，`Unicode.graphemeCount(s)` 会统计扩展字素簇。开发者需要逐段计算时，可以用 `Text.foldLines`、`Text.foldSplit` 和 `Unicode.foldGraphemes`。这些函数会遵循原来的分段规则，并且会按原文顺序调用 `step(累积值, 当前文本)`。
+
+这个程序会返回 `(2, 4, 8)`。因为逗号之间和末尾的空字段都会被计入，所以字段数量是四个。归约函数只会累计各个字段的字节数。
+
+```eidos
+main :: () {
+    fields := "tea,,water,";
+    lengths := Text.foldSplit(fn(n, field) { n + Text.byteLength(field) }, 0, ",", fields);
+    (Text.lineCount("a\r\nb\n"), Text.splitCount(",", fields), lengths)
+}
+```
+
+我们也可以用 `size(Text.lines(s))` 统计行数，或者用 `Text.split("|", " tea | milk ").map(Text.trim)[0]` 取出第一个字段。第二个表达式会返回 `Some("tea")`。这两种写法都可以让原生编译器省去中间数组。我们可以在[性能报告](compiler.md#我们怎样定位表达式的运行开销)中查看 `P301` 的说明。
+
 ```text
 Text.byteLength :: Text -> usize
 Text.bytes :: Text -> Array(u8)
@@ -184,10 +274,14 @@ Text.isEmpty :: Text -> bool
 Text.join :: Text -> Array(Text) -> Text
 Text.jsonString :: Text -> Text
 Text.lines :: Text -> Array(Text)
+Text.lineCount :: Text -> usize
+Text.foldLines :: (a -> Text ->{e1} a) -> a -> Text ->{e1} a
 Text.replace :: Text -> Text -> Text -> Text
 Text.scalarCount :: Text -> usize
 Text.slice :: Text -> usize -> usize -> Option(Text)
 Text.split :: Text -> Text -> Array(Text)
+Text.splitCount :: Text -> Text -> usize
+Text.foldSplit :: (a -> Text ->{e1} a) -> a -> Text -> Text ->{e1} a
 Text.startsWith :: Text -> Text -> bool
 Text.trim :: Text -> Text
 args :: () ->{IO.Arguments} Array(Text)
@@ -202,6 +296,24 @@ trace :: a ->{IO.ConsoleWrite} a
 
 [数组](arrays.md)和[链表](lists.md)会按照输入顺序查找元素。`foldLeft` 会从左向右处理输入，而 `foldRight` 会从右向左处理输入。`mapReverse` 会反向存放映射结果。`get` 和 `Array.get` 在下标越界时都会返回 `None`。`range` 会排除右端点。`Array.modify` 会先检查下标，`tryFold` 和 `tryMap` 遇到第一个错误时都会停止。`partitionPoint` 会要求满足条件的元素集中在前缀。`buildArray` 会把 `push` 的效果限制在构建回调中。
 
+当程序只需知道每个键出现了多少次时，`Array.countBy` 会直接返回键和计数。至于需要累计金额或合并记录的场合，`Array.foldBy` 会为每个新键使用同一个初始值。函数会按输入顺序先计算当前元素的键，再调用一次 `step(当前组的累积值, 当前元素)`。两种操作都会按键首次出现的顺序返回结果，并且都不需要保留各组的元素数组。
+
+程序会先遇到奇数，所以奇数组会排在前面。程序会返回 `([(1, 3), (0, 2)], [(1, 15), (0, 6)])`。与 `Array.groupBy` 一样，每个非数都会单独成组，正零和负零会被分到同一组。
+
+```eidos
+main :: () {
+    xs := [7, 4, 3, 2, 5];
+    byParity := x => x % 2;
+    (Array.countBy(byParity, xs), Array.foldBy(byParity, fn(n, x) { n + x }, 0, xs))
+}
+```
+
+当每一组的第一个元素就可以作为初始值时，我们可以使用 `Array.reduceBy`。例如，`Array.reduceBy(byParity, fn(a, b) { a + b }, xs)` 会得到 `[(1, 15), (0, 6)]`。程序会为每个元素计算一次键，并且只会从同组的第二个元素开始调用合并函数。空数组会得到 `[]`。
+
+当 `range` 只用作 `Array.countBy`、`Array.foldBy` 或 `Array.reduceBy` 的输入时，原生编译器可以省去区间数组。例如，`Array.countBy(x => x % 2, range(0, 5))` 会返回 `[(0, 3), (1, 2)]`。程序仍然会为每个不同的键保存一组结果。
+
+`Array.concat(left, right)` 会按顺序连接两个数组。原生编译器也可以把 `fold(Array.append, left, right)` 变换成同一次批量操作。如果程序仍然持有原来的数组，程序就仍然可以读取其中的旧值。
+
 下面的程序会把偶数乘以二，然后计算总和，得到 `12`。如果程序只使用总和，LLVM 后端就可以在一次遍历中完成筛选、乘法和求和。如果程序还会用到筛选后的数组，编译器就会保留它。
 
 ```eidos
@@ -215,6 +327,7 @@ main :: () {
 Array.all :: (a ->{e0} bool) -> Array(a) ->{e0} bool
 Array.any :: (a ->{e0} bool) -> Array(a) ->{e0} bool
 Array.append :: Array(a) -> a -> Array(a)
+Array.concat :: Array(a) -> Array(a) -> Array(a)
 Array.binarySearch :: a -> Array(a) -> Option(usize) where Ordered(a)
 Array.distinct :: Array(a) -> Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a)
 Array.drop :: usize -> Array(a) -> Array(a)
@@ -226,6 +339,9 @@ Array.foldLeft :: (a -> b ->{e1} a) -> a -> Array(b) ->{e1} a
 Array.foldRight :: (a -> b ->{e1} b) -> b -> Array(a) ->{e1} b
 Array.get :: Array(a) -> usize -> Option(a)
 Array.groupBy :: (a ->{e0} b) -> Array(a) ->{e0} Array((b, Array(a))) where Ordered(b)
+Array.countBy :: (a ->{e0} b) -> Array(a) ->{e0} Array((b, usize)) where Ordered(b)
+Array.foldBy :: (a ->{e0} b) -> (c -> a ->{e0} c) -> c -> Array(a) ->{e0} Array((b, c)) where Ordered(b)
+Array.reduceBy :: (a ->{e0} b) -> (a -> a ->{e0} a) -> Array(a) ->{e0} Array((b, a)) where Ordered(b)
 Array.isEmpty :: Array(a) -> bool
 Array.lowerBound :: a -> Array(a) -> usize where Ordered(a)
 Array.mapIndexed :: (usize -> a ->{e0} b) -> Array(a) ->{e0} Array(b)
@@ -237,6 +353,7 @@ Array.reverse :: Array(a) -> Array(a)
 Array.scanLeft :: (a -> b ->{e1} a) -> a -> Array(b) ->{e1} Array(a)
 Array.scanRight :: (a -> b ->{e1} b) -> b -> Array(a) ->{e1} Array(b)
 Array.size :: Array(a) -> usize
+Array.slice :: Array(a) -> usize -> usize -> Option(Array(a))
 Array.sort :: Array(a) -> Array(a) where Ordered(a)
 Array.sortBy :: (a ->{e0} b) -> Array(a) ->{e0} Array(a) where Ordered(b)
 Array.span :: (a ->{e0} bool) -> Array(a) ->{e0} (Array(a), Array(a))
@@ -291,9 +408,11 @@ range :: i32 -> i32 -> Array(i32)
 
 ## 队列、映射与集合
 
+`tryFold` 会按照 `foldLeft` 的顺序遍历元素，并且会在步骤函数第一次返回 `Err` 时停止。队列会先访问队首。`Dict` 和 `Set` 会按键的升序遍历。哈希映射和哈希集合的遍历顺序可能会变化。空集合会直接返回 `Ok(start)`，因此步骤函数不会被调用。
+
 [队列](../stdlib/containers.eidos)会按先进先出的顺序返回元素。`dequeue` 会同时返回队首和剩余队列，空队列会返回 `None`。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。程序如果保留了旧队列，入队时就可能复制底层数组。出队时，队列有时会复制剩余元素，以便释放已经用过的存储空间。
 
-[有序映射与集合](../stdlib/containers.eidos)通常会使用 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。如果程序从数组批量建立整数键字典，随后只按键查找，LLVM 后端就可以为[键值对建立索引](containers.md)。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 `Err(InvalidKey)`。编译器会为可能遇到非数的旧插入接口给出 `W104` 警告。`entries`、`foldLeft` 和集合的 `toArray` 都会按键的升序访问元素。队列、有序映射和集合的 `size` 都会直接读取计数。
+[有序映射与集合](../stdlib/containers.eidos)通常会使用 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。如果程序从数组批量建立整数键字典，随后只按键查找，LLVM 后端就可以为[键值对建立索引](containers.md)。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 `Err(InvalidKey)`。当 `Dict.insert`、`Set.insert` 或 `Dict.update` 可能遇到非数时，编译器会给出 `W104` 警告。`entries`、`foldLeft` 和集合的 `toArray` 都会按键的升序访问元素。队列、有序映射和集合的 `size` 都会直接读取计数。
 
 ```text
 Dict.InvalidKey :: Dict.KeyError
@@ -304,9 +423,11 @@ Dict.entries :: Dict.Map(a, b) -> Array((a, b))
 Dict.mapEntries :: (a -> b ->{e1} c) -> Dict.Map(a, b) ->{e1} Array(c)
 Dict.filter :: (a -> b ->{e1} bool) -> Dict.Map(a, b) ->{e1} Dict.Map(a, b) where Ordered(a)
 Dict.foldLeft :: (a -> b -> c ->{e2} a) -> a -> Dict.Map(b, c) ->{e2} a
+Dict.tryFold :: (a -> b -> c ->{e2} Result(d, a)) -> a -> Dict.Map(b, c) ->{e2} Result(d, a)
 Dict.fromArray :: Array((a, b)) -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.get :: Dict.Map(a, b) -> a -> Option(b) where Ordered(a)
 Dict.insert :: Dict.Map(a, b) -> a -> b -> Dict.Map(a, b) where Ordered(a)
+Dict.insertIfAbsent :: Dict.Map(a, b) -> a -> b -> Dict.Map(a, b) where Ordered(a)
 Dict.intersection :: Dict.Map(a, b) -> Dict.Map(a, c) -> Dict.Map(a, b) where Ordered(a)
 Dict.isEmpty :: Dict.Map(a, b) -> bool
 Dict.keys :: Dict.Map(a, b) -> Array(a)
@@ -315,6 +436,13 @@ Dict.remove :: Dict.Map(a, b) -> a -> Dict.Map(a, b) where Ordered(a)
 Dict.size :: Dict.Map(a, b) -> usize
 Dict.tryGet :: Dict.Map(a, b) -> a -> Result(Dict.KeyError, Option(b)) where Ordered(a)
 Dict.tryInsert :: Dict.Map(a, b) -> a -> b -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryInsertIfAbsent :: Dict.Map(a, b) -> a -> b -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.update :: Dict.Map(a, b) -> a -> (Option(b) ->{e2} Option(b)) ->{e2} Dict.Map(a, b) where Ordered(a)
+Dict.updateWith :: Dict.Map(a, b) -> a -> b -> (b ->{e2} b) ->{e2} Dict.Map(a, b) where Ordered(a)
+Dict.Map.update :: a -> b -> (b ->{e2} b) -> Dict.Map(a, b) ->{e2} Dict.Map(a, b) where Ordered(a)
+Dict.tryUpdate :: Dict.Map(a, b) -> a -> (Option(b) ->{e2} Option(b)) ->{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryUpdateWith :: Dict.Map(a, b) -> a -> b -> (b ->{e2} Option(b)) ->{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.Map.tryUpdate :: a -> b -> (b ->{e2} Option(b)) -> Dict.Map(a, b) ->{e2} Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.tryRemove :: Dict.Map(a, b) -> a -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
 Dict.unionWith :: (a -> a ->{e1} a) -> Dict.Map(b, a) -> Dict.Map(b, a) ->{e1} Dict.Map(b, a) where Ordered(b)
 Dict.unite :: Dict.Map(a, b) -> Dict.Map(a, b) -> Dict.Map(a, b) where Ordered(a)
@@ -323,6 +451,7 @@ Queue.dequeue :: Queue.Queue(a) -> Option((a, Queue.Queue(a)))
 Queue.empty :: () -> Queue.Queue(a)
 Queue.enqueue :: Queue.Queue(a) -> a -> Queue.Queue(a)
 Queue.foldLeft :: (a -> b ->{e1} a) -> a -> Queue.Queue(b) ->{e1} a
+Queue.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> Queue.Queue(b) ->{e1} Result(c, a)
 Queue.fromArray :: Array(a) -> Queue.Queue(a)
 Queue.isEmpty :: Queue.Queue(a) -> bool
 Queue.map :: (a ->{e0} b) -> Queue.Queue(a) ->{e0} Queue.Queue(b)
@@ -333,6 +462,7 @@ Set.contains :: Set.Set(a) -> a -> bool where Ordered(a)
 Set.difference :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
 Set.empty :: () -> Set.Set(a)
 Set.foldLeft :: (a -> b ->{e1} a) -> a -> Set.Set(b) ->{e1} a
+Set.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> Set.Set(b) ->{e1} Result(c, a)
 Set.fromArray :: Array(a) -> Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
 Set.insert :: Set.Set(a) -> a -> Set.Set(a) where Ordered(a)
 Set.intersection :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
@@ -352,6 +482,20 @@ Set.unite :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
 
 [哈希容器](../stdlib/hash.eidos)已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 [容器教程](containers.md)了解键相等时的约束、哈希冲突和非法键的处理方式。LLVM 后端会在条件允许时复用独占的存储。保留旧版本时，较大的表可以只复制修改涉及的部分，但是调整容量仍然可能重建整张表。
 
+我们可以在有序映射和哈希映射上直接使用 `counts.update(word, 0, n => n + 1)`。映射会在一次查找中取出旧值。只有键不存在时，回调才会收到初始值 `0`。下面的程序会返回 `(Some(1), Some(2))`，所以我们仍然可以从旧映射中读到更新前的计数。
+
+```eidos
+main :: () {
+    before := Dict.insert(Dict.empty(), "tea", 1);
+    after := before.update("tea", 0, n => n + 1);
+    (Dict.get(before, "tea"), Dict.get(after, "tea"))
+}
+```
+
+如果回调可能放弃修改，我们可以调用 `counts.tryUpdate(word, 0, n => Some(n + 1))`。回调返回 `None` 时，方法会返回 `Ok` 包含的原映射，原先不存在的键也会继续缺失。键无效时，`tryUpdate` 方法会返回 `Err(Dict.InvalidKey)`，`update` 方法会返回原映射，两者都会跳过回调。我们也可以使用 `Dict.updateWith`、`Dict.tryUpdateWith`、`HashMap.updateWith` 和 `HashMap.tryUpdateWith` 的函数形式。
+
+至于不带初始值的三参数函数，`Dict.update`、`HashMap.update` 以及各自的 `tryUpdate` 都会把 `Option` 交给回调。在这些函数里，回调返回 `None` 会删除已有的键。如果我们只希望补入缺失的键，可以使用 `Dict.insertIfAbsent`、`Dict.tryInsertIfAbsent` 或 `HashMap.tryInsertIfAbsent`。
+
 ```text
 Hash.bytes :: Array(u8) -> u64
 Hash.integer :: a -> u64 where ScalarInteger(a)
@@ -363,6 +507,7 @@ HashMap.mapEntries :: (a -> b ->{e1} c) -> HashMap.Map(a, b) ->{e1} Array(c)
 HashMap.equal :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> bool where Equatable(a), Equatable(b)
 HashMap.filter :: (a -> b ->{e1} bool) -> HashMap.Map(a, b) ->{e1} HashMap.Map(a, b) where Equatable(a)
 HashMap.foldLeft :: (a -> b -> c ->{e2} a) -> a -> HashMap.Map(b, c) ->{e2} a
+HashMap.tryFold :: (a -> b -> c ->{e2} Result(d, a)) -> a -> HashMap.Map(b, c) ->{e2} Result(d, a)
 HashMap.fromArray :: Array((a, b)) -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a), Hashable(a)
 HashMap.get :: HashMap.Map(a, b) -> a -> Option(b) where Equatable(a)
 HashMap.intersection :: HashMap.Map(a, b) -> HashMap.Map(a, c) -> HashMap.Map(a, b) where Equatable(a)
@@ -370,6 +515,13 @@ HashMap.isEmpty :: HashMap.Map(a, b) -> bool
 HashMap.size :: HashMap.Map(a, b) -> usize
 HashMap.tryGet :: HashMap.Map(a, b) -> a -> Result(Dict.KeyError, Option(b)) where Equatable(a)
 HashMap.tryInsert :: HashMap.Map(a, b) -> a -> b -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryInsertIfAbsent :: HashMap.Map(a, b) -> a -> b -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.update :: HashMap.Map(a, b) -> a -> (Option(b) ->{e2} Option(b)) ->{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.updateWith :: HashMap.Map(a, b) -> a -> b -> (b ->{e2} b) ->{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.Map.update :: a -> b -> (b ->{e2} b) -> HashMap.Map(a, b) ->{e2} HashMap.Map(a, b) where Equatable(a)
+HashMap.tryUpdate :: HashMap.Map(a, b) -> a -> (Option(b) ->{e2} Option(b)) ->{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryUpdateWith :: HashMap.Map(a, b) -> a -> b -> (b ->{e2} Option(b)) ->{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.Map.tryUpdate :: a -> b -> (b ->{e2} Option(b)) -> HashMap.Map(a, b) ->{e2} Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.tryRemove :: HashMap.Map(a, b) -> a -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
 HashMap.unite :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> HashMap.Map(a, b) where Equatable(a)
 HashMap.withHasher :: (a -> u64) -> HashMap.Map(a, b)
@@ -378,6 +530,7 @@ HashSet.difference :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where E
 HashSet.empty :: () -> HashSet.Set(a) where Hashable(a)
 HashSet.equal :: HashSet.Set(a) -> HashSet.Set(a) -> bool where Equatable(a)
 HashSet.foldLeft :: (a -> b ->{e1} a) -> a -> HashSet.Set(b) ->{e1} a
+HashSet.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> HashSet.Set(b) ->{e1} Result(c, a)
 HashSet.fromArray :: Array(a) -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
 HashSet.intersection :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
 HashSet.isEmpty :: HashSet.Set(a) -> bool
@@ -415,9 +568,20 @@ Graph.transpose :: Graph(a) -> Graph(a)
 Graph.update :: Graph(a) -> NodeId -> a -> Graph(a)
 ```
 
+## 浮点数的位表示
+
+`Float.bits32` 和 `Float.bits64` 会返回浮点数的 IEEE 754 位表示。`Float.fromBits32` 和 `Float.fromBits64` 会把相同的位解释为浮点数。程序使用相同位宽的函数往返转换时，零的符号和 NaN 携带的数据都会保留。
+
+```text
+Float.bits32 :: f32 -> u32
+Float.bits64 :: f64 -> u64
+Float.fromBits32 :: u32 -> f32
+Float.fromBits64 :: u64 -> f64
+```
+
 ## 如何把精确数值编码成二进制浮点数
 
-[FloatFormat 模块](../stdlib/float_format.eidos)会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，`FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` 会返回 `Ok`，其中第一个字节是 `1`，其余九个字节都是 `0`。调用者已经持有两个有符号大整数时，可以将它们传给 `encodeRatio`。如果分母为零，函数就会返回 `Err(DivisionByZero)`。编码器会在确定目标精度后只舍入一次。[测试程序](../tests/fixtures/float_format.eidos)已经覆盖了有符号零、中点、非正规数和溢出。
+[FloatFormat 模块](../stdlib/float_format.eidos)会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，`FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` 会返回 `Ok`，其中第一个字节是 `1`，其余九个字节都是 `0`。调用者已经持有两个有符号大整数时，可以将它们传给 `encodeRatio`。如果分母为零，函数就会返回 `Err(DivisionByZero)`。编码器会在确定目标精度后只舍入一次。
 
 ```eidos
 FloatFormat.DivisionByZero :: FloatFormat.Error
@@ -615,6 +779,8 @@ Random.systemSeed :: () ->{IO.Entropy} Option(u64)
 
 ## 环境变量、目录和进程
 
+如果父进程正在通过标准输入和标准输出收发消息，我们可以用 `Process.runTool(program, args)` 启动工具。子进程读取标准输入时会立即遇到文件结束符，并且它的标准输出和标准错误都会写入父进程的标准错误。`Process.captureToFile(program, args, path)` 也会让子进程读到输入结束，但是会将标准输出写入新文件，诊断信息仍会写入标准错误。如果目标文件已经存在，函数就会返回错误。
+
 入口函数可以直接返回 [`Process.status(code)`](compiler.md#程序入口如何确定类型) 来指定退出码。这个函数只会构造状态值，因此调用它不会提前结束进程。`Process.run` 则会返回子进程的实际退出结果。
 
 `Process.id()` 会返回进程编号。`Thread.sleepMillis(ms)` 会暂停当前线程。两者都需要操作系统。[LLVM 后端](system.md)已经支持在 Windows 和 Linux 的独立程序中直接执行这两个操作，程序无须链接 C 运行库。
@@ -640,6 +806,8 @@ Process.Signaled :: i32 -> Process.Exit
 Process.id :: () ->{IO.Process} u32
 Process.run :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Process.Exit)
 Process.runToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
+Process.runTool :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Process.Exit)
+Process.captureToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
 Process.status :: u8 -> Process.Status
 Thread.sleepMillis :: u32 ->{IO.Sleep} ()
 System.AlreadyExists :: System.Error
@@ -669,7 +837,7 @@ System.Unavailable :: System.Error
 
 当某个大小类别只剩一页可分配的内存时，[原生分配器](../runtime/native/heap.eidos)会保留这一页供后续请求复用。因为分配器共有 10 个大小类别，所以它最多会为小对象保留 640 KiB 的空页。分配器还会为较大的请求保留最多 15 个内存区域。这些区域的申请长度合计最多为 2,573,248 字节，操作系统可能会按页向上取整。分配器会在交给 `Memory.withBuffer` 的回调之前将复用的内存清零。
 
-回调会通过 `Memory.Block` 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。[内存测试](../tests/fixtures/standalone_memory.eidos)已经覆盖了越界、未对齐和重复分配。
+回调会通过 `Memory.Block` 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。
 
 ```text
 Memory.functionValue :: Memory.FunctionAddress(f) -> usize
@@ -755,6 +923,21 @@ Path.separator :: Path.Style -> Text
 
 `File.Timestamp` 的 `seconds` 会用 `i64` 表示从 Unix 纪元起向下取整的秒数，`nanoseconds` 会用 `u32` 表示 0 至 999999999 之间的纳秒余数。文件系统的实际精度可能会更低。如果路径为空或包含空字符，查询就会返回 `System.InvalidPath`。如果文件已经被删除，查询就会返回 `System.NotFound`。
 
+程序只需要逐行读取 UTF-8 文件时，我们可以直接使用 `File.foldLines`。程序会按 `Text.lines` 的规则识别换行符，并且会把最后一行没有换行符的文本也交给回调。空文件会返回 `Ok` 包含的初始值。下面的程序会统计非空行数。
+
+```eidos
+main :: () {
+    File.foldLines("input.txt", fn(n, line) {
+        match (line) {
+            ("") => n,
+            (_) => n + 1,
+        }
+    }, 0)
+}
+```
+
+默认情况下，读取器会按 65536 字节分块。它会保留尚未读完的一行，所以单行特别长时仍会占用相应的内存。`File.tryFoldLines` 会在回调返回 `Err` 后停止调用回调。`File.tryFoldLinesSized` 还允许我们指定每个块的字节数。块大小为零时，函数会返回 `Err(File.InvalidCount)`。如果输入包含无效的 UTF-8 序列，函数会返回 `Err(File.InvalidUtf8(offset))`。偏移量会按字节计算，文件的第一个字节的位置为零。此前完整行上的回调已经产生的效果会保留下来。
+
 ```text
 Callback.invokeScoped :: Callback.Scoped(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
@@ -776,6 +959,7 @@ File.Metadata :: u64 -> File.Timestamp -> bool -> bool -> bool -> File.Metadata
 File.Timestamp :: i64 -> u32 -> File.Timestamp
 File.canonicalPath :: Text ->{IO.FileRead} Result(System.Error, Text)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e} a) -> a ->{IO.FileRead, ..e} Option(a)
+File.foldLines :: Text -> (a -> Text ->{e1} a) -> a ->{IO.FileRead, ..e1} Result(File.Error, a)
 File.identity :: Text ->{IO.FileRead} Result(System.Error, Text)
 File.metadata :: Text ->{IO.FileRead} Result(System.Error, File.Metadata)
 File.modifiedTime :: Text ->{IO.FileRead} Result(System.Error, File.Timestamp)
@@ -790,6 +974,8 @@ File.remove :: Text ->{IO.FileWrite} Result(System.Error, ())
 File.replace :: Text -> Text ->{IO.FileWrite} Result(System.Error, ())
 File.sync :: Text ->{IO.FileWrite} Result(System.Error, ())
 File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e} Result(File.Error, a)) -> a ->{IO.FileRead, ..e} Result(File.Error, a)
+File.tryFoldLines :: Text -> (a -> Text ->{e1} Result(File.Error, a)) -> a ->{IO.FileRead, ..e1} Result(File.Error, a)
+File.tryFoldLinesSized :: Text -> usize -> (a -> Text ->{e1} Result(File.Error, a)) -> a ->{IO.FileRead, ..e1} Result(File.Error, a)
 File.tryReadBytes :: File.Reader -> usize ->{IO.FileRead} Result(File.Error, Array(u8))
 File.tryReadText :: File.Reader ->{IO.FileRead} Result(File.Error, Text)
 File.tryWithCreate :: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
@@ -932,13 +1118,7 @@ Locale.shortDate :: Locale.Locale -> Calendar.Date -> Text
 Locale.version :: () -> Text
 ```
 
-[数据生成程序](../runtime/generate_locales.py)会在读取 [CLDR 49 数据包](https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0)之前核对 SHA-256 摘要。[对照程序](../tests/locale/verify.py)已经使用原始数据和复数样例验证了 24515 项结果。我们可以先把数据包保存到 `target/cldr-49.zip`，再执行以下命令。
-
-```powershell
-python -B runtime/generate_locales.py target/cldr-49.zip
-rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
-python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
-```
+区域设置模块使用了 [Unicode CLDR 49](https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0) 的数据。
 
 ## 压缩和解压
 
@@ -966,18 +1146,29 @@ Compression.compress :: Compression.Format -> Array(u8) -> Result(Compression.Er
 Compression.decompress :: Compression.Format -> usize -> Array(u8) -> Result(Compression.Error, Array(u8))
 ```
 
-[独立验证程序](../tests/compression/verify.py)已经用 Python 的 zlib 1.3.1 核对了 2927 项结果。我们可以在项目根目录中先编译[测试程序](../tests/compression/verify.rs)，再运行以下命令验证两种实现之间的数据交换。
-
-```powershell
-rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
-python -B tests/compression/verify.py target/verify-codec.exe
-```
-
 ## 常用编码转换
 
 [编码示例](../examples/encoding.eidos)已经展示了二进制数据、URI 组件和 UTF-16 字节序的转换。[编码模块](../stdlib/encoding.eidos)会按照 [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648)的规则生成大写的 Base16、带填充的 Base32 和 Base64，以及省略填充的 Base64Url。解码器会接受小写十六进制数字，但是会拒绝非法字符、错误长度、不规范的填充和非零的剩余位。
 
 `Encoding.percentEncode` 会保留 [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-2.3)中规定的非保留字符。`Encoding.percentDecode` 会把加号当成普通字节。UTF-16 接口会按照调用者选择的字节序转换数据，并且会保留输入中的字节顺序标记。错误位置会从输入的第零个字节开始计算。
+
+`Encoding.appendLE(out, n)` 和 `Encoding.appendBE(out, n)` 会分别按小端和大端字节序追加整数。`n` 的类型会决定追加的字节数。我们可以把返回的数组传给下一次写入。如果程序还会读取原数组，原数组的内容就会保持不变。
+
+我们可以用 `Encoding.readLE(bytes, offset)` 按小端字节序读取整数，也可以用 `Encoding.readBE(bytes, offset)` 按大端字节序读取整数。偏移量会从零开始计算，结果类型会决定要读取的字节数。缓冲区还可以包含其他数据。
+
+```eidos
+main :: () {
+    bytes: Array(u8) = [99, 1, 2, 3, 4];
+    little: Option(u32) = Encoding.readLE(bytes, 1);
+    big: Option(u32) = Encoding.readBE(bytes, 1);
+    missing: Option(u32) = Encoding.readLE(bytes, 2);
+    (little, big, missing, Array.slice(bytes, 1, 3))
+}
+```
+
+这段程序会返回 `(Some(67305985), Some(16909060), None, Some([1, 2]))`。因为从偏移量二开始只剩下三个字节，所以程序无法再读取一个 `u32`。如果字节不足或者填充位中存在非零值，这两个函数都会返回 `None`。
+
+`Array.slice(xs, first, end)` 会返回从 `first` 开始到 `end` 之前的元素。对于合法的空区间，这个函数会返回 `Some([])`。如果下标越界或者起点大于终点，这个函数就会返回 `None`。
 
 ```text
 Encoding.At :: usize -> Encoding.Reason -> Encoding.Error
@@ -996,6 +1187,10 @@ Encoding.fromUtf16BE :: Array(u8) -> Result(Encoding.Error, Text)
 Encoding.fromUtf16LE :: Array(u8) -> Result(Encoding.Error, Text)
 Encoding.percentDecode :: Text -> Result(Encoding.Error, Array(u8))
 Encoding.percentEncode :: Array(u8) -> Text
+Encoding.readBE :: Array(u8) -> usize -> Option(a) where ScalarInteger(a)
+Encoding.readLE :: Array(u8) -> usize -> Option(a) where ScalarInteger(a)
+Encoding.appendLE :: Array(u8) -> a -> Array(u8) where ScalarInteger(a)
+Encoding.appendBE :: Array(u8) -> a -> Array(u8) where ScalarInteger(a)
 Encoding.utf16BE :: Text -> Array(u8)
 Encoding.utf16LE :: Text -> Array(u8)
 ```
@@ -1082,6 +1277,8 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 `reflect`、`variants`、`typeOf` 和 `fieldName` 会使用[反射数据类型](../stdlib/reflection.eidos)描述声明、构造器与字段。`atField` 会把生成的表达式定位到字段。`error`、`fail`、`failDeclaration` 和 `failField` 会分别报告词法树、表达式、声明和字段的错误。
 
+宏可以用 `literalText` 和 `literalInteger` 提取文本或 `i32` 字面量。`letIn` 会引入局部绑定。依赖类型的宏可以通过 `variantsOf` 获取构造器。派生宏可以通过 `fieldRules` 读取验证规则。[宏指南](macros.md)提供了使用示例。
+
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
@@ -1093,6 +1290,7 @@ Syntax.fail :: Text -> Syntax(Expr)
 Syntax.failDeclaration :: Text -> Implementation(Syntax(Expr))
 Syntax.failField :: (Syntax(Expr), i32) -> Text -> Syntax(Expr)
 Syntax.fieldName :: (Syntax(Expr), i32) -> Text
+Syntax.fieldRules :: (Syntax(Expr), i32) -> List((Text, Option(Syntax(Expr))))
 Syntax.fresh :: () -> Syntax(Expr)
 Syntax.integer :: i32 -> Syntax(Expr)
 Syntax.isEmpty :: Syntax(Tokens) -> bool
@@ -1102,15 +1300,28 @@ Syntax.jsonDefault :: (Syntax(Expr), i32) -> Option(Syntax(Expr))
 Syntax.jsonNames :: (Syntax(Expr), i32) -> List(Text)
 Syntax.jsonSkip :: (Syntax(Expr), i32) -> bool
 Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.literalInteger :: Syntax(Expr) -> Option(i32)
+Syntax.literalText :: Syntax(Expr) -> Option(Text)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
 Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))
 Syntax.resource :: Text -> Text
 Syntax.split :: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))
 Syntax.text :: Text -> Syntax(Expr)
+Syntax.textCases :: Syntax(Tokens) -> bool -> Syntax(Expr)
+Syntax.textLevels :: Syntax(Tokens) -> bool -> Syntax(Expr)
+Syntax.textTable :: Syntax(Expr) -> List((Text, i32)) -> Syntax(Expr)
 Syntax.tuple :: List(Syntax(Expr)) -> Syntax(Expr)
 Syntax.typeOf :: Syntax(Expr) -> FieldType
 Syntax.variants :: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))
+Syntax.variantsOf :: Syntax(Expr) -> List(Variant(Syntax(Expr)))
 ```
 
-[标准语法宏](../stdlib/syntax.eidos)已经提供了顺序绑定 `@do`、管道 `@pipe`、短路选择 `@when`、数组推导 `@collect` 和向量宽度查询 `@lanesOf`。[声明宏](../stdlib/derive.eidos)会通过 `@derive` 派生 `Functor`、`Accessors`、`Updates`、`Serialize` 和 `Deserialize`。[编译器](macros.md)还会处理常量求值 `@eval`、类型名称查询 `@typeName` 和动态协议封装 `@pack`。
+我们在编写宏时，可以用 `Syntax.textCases(input, false)` 处理 `@lookup` 的表体。如果程序需要按状态和词法单元选择动作，就可以传入 `true` 来处理 `@parseTable` 的表体。这两个调用都会生成选择相应表达式的代码。
+
+`Syntax.textLevels(input, true)` 会读取 `@staticIndex` 中用逗号分隔的键。传入 `false` 时，编译器会按 `@precedence` 的写法读取分组。两种调用生成的代码都会从 `1` 开始编号，并且会在未命中时返回零。标准宏 `@staticIndex` 会将编号转换成从零开始的可选下标。
+
+如果宏已经有了键和编号的列表，就可以用 `Syntax.textTable` 直接生成查找代码。每个键只能出现一次，并且编号必须是正整数。生成的表达式只会计算一次查询键，并且会在查找失败时返回零。[宏指南](macros.md)已经列出了这些表的用法。
+
+[标准语法宏](../stdlib/syntax.eidos)已经提供了顺序绑定 `@do`、管道 `@pipe`、短路选择 `@when`、数组推导 `@collect` 和向量宽度查询 `@lanesOf`。[声明宏](../stdlib/derive.eidos)会通过 `@derive` 派生 `Functor`、`Accessors`、`Updates`、`Serialize`、`Deserialize`、`Binary` 和 `Validate`。我们可以在[同一份记录声明](records.md)中同时指定 `Binary`、`Json` 和 `Validate`。[编译器](macros.md)还会处理常量求值 `@eval`、类型名称查询 `@typeName` 和动态协议封装 `@pack`。

@@ -12,7 +12,7 @@ const release = process.argv.includes('--release')
 const output = join(root, 'website', release ? 'dist-release' : 'dist')
 const publicSource = /^(?:examples\/|packages\/|stdlib\/|runtime\/|editors\/vscode\/README\.md$)/
 const version = read('compiler/Eidos.toml').match(/^version = "([^"]+)"/m)[1]
-const playgroundVersion = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
+const playgroundVersion = JSON.parse(read('website/data/interpreter.json')).version
 const siteRoot = 'https://rdququ.top/Eidosc/'
 const canonical = (path) => new URL(path.replace(/(^|\/)index\.html$/, '$1'), siteRoot).href
 const sitemap = []
@@ -182,7 +182,6 @@ const tankFiles = [
   'packages/game-tui/terminal.c',
   'docs/game-tui.md',
   'docs/en/game-tui.md',
-  'tests/game_tui.rs',
 ]
 const tankReplay = read('website/data/tanks.txt').trimEnd().split('\n')
 const [cols, rows, ms] = tankReplay.shift().split(' ').map(Number)
@@ -415,6 +414,7 @@ function homepage(en) {
         ['projects', '项目与依赖'],
         ['api', '标准库参考'],
         ['macros', '宏和反射'],
+        ['records', '二进制编解码与数据验证'],
         ['control-flow', 'LLVM 后端'],
         ['parallel', '并行计算'],
         ...(release ? [] : [['benchmarks', '性能实验']]),
@@ -444,6 +444,7 @@ const chineseTopics = {
     files: '文件读写',
     parsers: '解析组合子',
     containers: '容器',
+    records: '二进制编解码与数据验证',
     json: 'JSON',
     system: '系统与进程',
     time: '日期与时间',
@@ -457,12 +458,17 @@ const chineseTopics = {
   },
 }
 const englishTopics = {
-  'Getting started': { compiler: 'Compiler guide', projects: 'Projects and dependencies' },
+  'Getting started': {
+    compiler: 'Compiler guide',
+    projects: 'Projects and dependencies',
+    'cross-linux': 'Cross-compile for Linux',
+  },
   Language: {
     language: 'Functions, types and modules',
     macros: 'Macros and reflection',
     arithmetic: 'Integer types and arithmetic',
     api: 'Standard library',
+    records: 'Binary codecs and validation',
   },
   Examples: { 'game-tui': 'Ion Relay', triangle: 'Direct3D 11', cornell: 'Cornell Box' },
 }
@@ -524,7 +530,7 @@ function article(id, manual) {
         continue
       }
       if (
-        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks)\/|design\/(?:language|sugar|experience\/language-1\.3)\.md$|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|editors\/vscode\/README\.md)$)/.test(
+        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks)\/|design\/(?:language|sugar|experience\/language-1\.3)\.md$|(?:CONTRIBUTING\.md|editors\/vscode\/README\.md)$)/.test(
           src,
         )
       )
@@ -641,8 +647,8 @@ function playground(en) {
     .map(({ file, title }) => `<option id="${file}" value="${file}">${esc(title[Number(en)])}</option>`)
     .join('')
   const description = t(
-    '浏览器正在使用旧版解释器。开发者需要使用本地编译器才能访问文件、网络和本机接口。开发者需要使用 1.4.0 或后续版本才能检查 IO.Clock 等细分效应。',
-    'Code runs in this browser. Files, networking and native calls require the local compiler. The playground uses the older IO grammar. Use the local 1.4.0 SDK for effects such as IO.Clock.',
+    '浏览器正在使用旧版解释器。开发者可以用本地编译器访问文件、网络和本机接口，并且可以检查 IO.Clock 等细分效应。开发者需要使用 1.10.0 或后续版本的工具包才能派生 Binary 和 Validate。',
+    'Code runs in this browser with an older interpreter. Use the local compiler for files, networking, native calls and effects such as IO.Clock. To derive Binary and Validate, use Eidos 1.10.0 or later.',
   )
   const body = `<main id="main" class="play">
     <div class="toolbar"><h1>Playground</h1>
@@ -717,9 +723,8 @@ function build() {
     write('demos/' + name + '.png', fs.readFileSync(join(root, 'docs/showcase', name + '.png')))
   }
   drawFrames(read, write)
-  const gameSources = release ? tankFiles.filter(path => !path.startsWith('tests/')) : tankFiles
   const gameFiles = Object.fromEntries(
-    gameSources.map((path) => ['ion-relay/' + path, Buffer.from(read(path))]),
+    tankFiles.map((path) => ['ion-relay/' + path, Buffer.from(read(path))]),
   )
   write('examples/ion-relay.zip', zipSync(gameFiles, { mtime: new Date(2000, 0, 1) }))
   for (const name of demos) write('demos/' + name + '.eidos', read('website/demos/' + name + '.eidos'))

@@ -9,8 +9,7 @@
 我们先按照[编译器说明](../../docs/compiler.md)准备好 Rust 和 Clang，然后在仓库根目录打开 PowerShell，构建编译器并运行示例。程序不会覆盖已有文件，所以再次运行时，请把下面的两处 `target/inventory.json` 都换成新的文件名。
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
+$compiler = "eidosc"
 $project = "examples/inventory"
 & $compiler check $project --locked
 & $compiler interpret $project --locked -- "$project/movements.txt" target/inventory.json
@@ -81,10 +80,9 @@ Get-Content -Raw -Encoding utf8 target/limits.json
 & $compiler build $project --locked -o target/inventory.exe
 .\target\inventory.exe "$project/movements.txt" target/native.json
 (Get-FileHash target/inventory.json).Hash -eq (Get-FileHash target/native.json).Hash
-cargo test --locked --test project inventory
 ```
 
-因为两种执行方式会读取同一份输入，并且输出顺序已经由映射和队列确定了，所以哈希比较应当返回 `True`。[项目测试](../../tests/project.rs)还会用独立的 JSON 解析器核对结果，并且会检查文件缺失、无效的 UTF-8、重复编号、整数溢出和失败后重试的行为。
+因为两种执行方式会读取同一份输入，并且输出顺序已经由映射和队列确定了，所以哈希比较应当返回 `True`。项目测试还会用独立的 JSON 解析器核对结果，并且会检查文件缺失、无效的 UTF-8、重复编号、整数溢出和失败后重试的行为。
 
 ## 我们将怎样读取之前写出的数据
 

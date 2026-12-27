@@ -36,10 +36,14 @@ pub scratch :: () ->{IO} Result(Text, Text) {
 pub mkdir :: Location.Root ->{IO} Result(Text, ()) {
     (Location.Root(style, path)) => match {
         (Ok(_)) => Ok(()),
-        (Err(System.AlreadyExists)) => match {
-            (Ok(_)) => Ok(()),
-            (Err(e)) => Err(Location.error(path, show(e))),
-        }(Directory.list(path)),
+        (Err(System.AlreadyExists)) => match (File.metadata(path)) {
+            (Ok(File.Metadata(_, _, _, true, _))) => Ok(()),
+            // Retain the filesystem's original error on a collision.
+            (_) => match (Directory.list(path)) {
+                (Ok(_)) => Ok(()),
+                (Err(e)) => Err(Location.error(path, show(e))),
+            },
+        },
         (Err(System.NotFound)) => {
             parent := Result.mapError(show, Path.parent(style, path))?;
             match {

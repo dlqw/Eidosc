@@ -52,36 +52,10 @@ separate :: Text -> Text -> bool {
 spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, u, b, a, _)) if (startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
-        unary := t == "!" || t == "-" && contains(
-            p,
-            [
-                "",
-                "(",
-                "[",
-                "{",
-                ",",
-                ";",
-                ":=",
-                "=",
-                "=>",
-                "<-",
-                "orelse",
-                "!",
-                "&&",
-                "||",
-                "+",
-                "-",
-                "*",
-                "/",
-                "%",
-                "==",
-                "!=",
-                ">",
-                "<",
-                ">=",
-                "<="
-            ]
-        );
+        unary := t == "!" || t == "-" && Option.isSome(@staticIndex{
+            p; "", "(", "[", "{", ",", ";", ":=", "=", "=>", "<-", "orelse", "!", "&&", "||",
+            "+", "-", "*", "/", "%", "==", "!=", ">", "<", ">=", "<="
+        });
         dot := b && t == ".";
         Spacing(t, unary, t == "forall" || (b && dot == false), dot, end)
     },

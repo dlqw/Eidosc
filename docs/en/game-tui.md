@@ -121,5 +121,3 @@ Replay the complete demo in PowerShell. The final frame displays `RELAY SECURED`
 ```powershell
 .\target\tanks.exe --replay demo
 ```
-
-With the full checkout and Rust installed, run `cargo test --locked --test game_tui` in the same shell with the SDK variables set. The [game tests](../../tests/game_tui.rs) use the Eidos 1.2 compiler and compare every line of the interpreted and native final frames.

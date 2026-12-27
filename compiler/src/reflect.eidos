@@ -115,8 +115,12 @@ inspect :: Eval.Invocation -> Eval.Site -> Tree.Node -> Result(Eval.Error, Value
     (_, site, _) => Err(Eval.fail(site, "E502", "reflection expects a type name")),
 }
 
-position :: Eval.Invocation -> Eval.Site -> Value.Data -> Result(Eval.Error, (Tree.Node, usize)) {
-    (Eval.Invocation(_, caller, _, _, _, world), site, Value.Product(pair)) => {
+path :: Library.Decl -> Text {
+    (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => src.path,
+}
+
+position :: Eval.Invocation -> Eval.Site -> Value.Data -> Result(Eval.Error, (Tree.Node, usize, Tree.Node)) {
+    (Eval.Invocation(_, caller, call, _, _, world), site, Value.Product(pair)) => {
         handle := SyntaxValues.expect(site, Value.at(pair, 0))?;
         key := Expand.key(Tree.value(handle));
         invalid := Eval.fail(site, "E501", "invalid reflected field position");
@@ -126,9 +130,15 @@ position :: Eval.Invocation -> Eval.Site -> Value.Data -> Result(Eval.Error, (Tr
         visible(caller, d, site)?;
         index := Value.index(Value.at(pair, 1));
         match {
-            (Tree.Variant) => Ok(
-                (Option.toResult(invalid, Array.get(Tree.parts(v), index))?, index)
-            ),
+            (Tree.Variant) => {
+                field := Option.toResult(invalid, Array.get(Tree.parts(v), index))?;
+                // Foreign declarations can refer to a different source buffer.
+                anchor := match (path(d) == path(caller)) {
+                    (true) => field,
+                    (false) => call,
+                };
+                Ok((field, index, anchor))
+            },
             (_) => Err(invalid),
         }(Tree.form(v))
     },
@@ -140,6 +150,16 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
     Value.Data
 ) {
     (inv, site, "Syntax.reflect", Value.Syntax(n), _) => inspect(inv, site, n),
+    (Eval.Invocation(_, caller, _, _, types, world), site, "Syntax.variantsOf", Value.Syntax(n), _) => {
+        missing := Eval.fail(site, "E502", "expected a determined union argument");
+        t := Option.toResult(missing, Dict.get(types, Tree.value(n)))?;
+        d := Option.toResult(missing, Catalog.data(world, Ty.root(t)))?;
+        visible(caller, d, site)?;
+        match (isEmpty(Ty.variables(t)) && size(Ty.arguments(t)) == size(Kinds.params(Library.node(d)))) {
+            (true) => Ok(variants(d, n, t)),
+            (false) => Err(missing),
+        }
+    },
     (Eval.Invocation(_, _, _, _, types, _), site, "Syntax.typeOf", Value.Syntax(n), _) => match {
         (Some(t)) if (t != Ty.Hole && isEmpty(Ty.variables(t))) => Ok(field(t)),
         (_) => Err(
@@ -147,10 +167,23 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
         ),
     }(Dict.get(types, Tree.value(n))),
     (inv, site, name, a, b) => {
-        (member, index) := position(inv, site, a)?;
-        at := Tree.start(member);
+        (member, index, anchor) := position(inv, site, a)?;
+        at := Tree.start(anchor);
         match {
             ("Syntax.fieldName") => Ok(Value.String(Tree.fieldName(index, member))),
+            ("Syntax.fieldRules") => {
+                rules := filter(
+                    x => contains(Tree.value(x), ["min", "max", "nonEmpty", "minLength", "maxLength", "validate"]),
+                    Tree.childrenOf(Tree.Attribute, member)
+                );
+                Ok(SyntaxValues.list(map(
+                    x => Value.Product([
+                        Value.String(Tree.value(x)),
+                        Value.optional(Option.map(Value.Syntax, Array.get(Tree.parts(x), 0)))
+                    ]),
+                    rules
+                )))
+            },
             ("Syntax.jsonNames") => Ok(
                 SyntaxValues.list(map(Value.String, Tree.wireNames(index, member)))
             ),
@@ -168,16 +201,7 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
             ("Syntax.failField") => Err(Eval.Error("#field", at, "E501", Value.raw(b))),
             ("Syntax.atField") => {
                 expr := SyntaxValues.expect(site, b)?;
-                Ok(
-                    Value.Syntax(
-                        SyntaxValues.node(
-                            member,
-                            Tree.form(expr),
-                            Tree.value(expr),
-                            Tree.parts(expr)
-                        )
-                    )
-                )
+                Ok(Value.Syntax(Expand.atField(anchor, expr)))
             },
             ("Syntax.variants") => match {
                 (Eval.Invocation(_, caller, _, _, _, world)) => {
@@ -201,4 +225,30 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
             (_) => Err(Eval.fail(site, "E502", "invalid reflection request")),
         }(name)
     },
+}
+
+// A macro can inspect a different declaration through a constructor
+// handle or a field type, including an inferred generic instantiation.
+pub observe :: Eval.Invocation -> Eval.State -> Eval.Site -> Text -> Value.Data -> Value.Data ->
+    Value.Data -> Eval.State {
+    (_, state, _, "Syntax.reflect", _, _, Value.Tag(_, args)) =>
+        Eval.dependency(state, Eval.Layout(Value.raw(Value.at(args, 0)))),
+    (Eval.Invocation(_, _, _, _, types, _), state, _, "Syntax.variantsOf", Value.Syntax(n), _, _) =>
+        Eval.dependency(state, Eval.Layout(Ty.root(Dict.get(types, Tree.value(n)) orelse Ty.Hole))),
+    (Eval.Invocation(_, _, _, _, _, world), state, site, name, Value.Product(pair), b, _) => {
+        owner := match (Value.at(pair, 0)) {
+            (Value.Syntax(handle)) => match (Catalog.get(world, Expand.key(Tree.value(handle)))) {
+                (Some(sym)) => Eval.dependency(state, Eval.Structure(Library.key(Catalog.decl(sym)))),
+                (None) => state,
+            },
+            (_) => state,
+        };
+        match (name) {
+            ("Syntax.variants") => Eval.dependency(
+                owner, Eval.Structure(Ty.root(Result.unwrapOr(Ty.Hole, decode(site, b))))
+            ),
+            (_) => owner,
+        }
+    },
+    (_, state, _, _, _, _, _) => state,
 }

@@ -1,7 +1,8 @@
-// The layout of a recursive union is a pointer. Its heap payload still
-// includes the tag and the fields of every variant. Signedness does not
-// affect the native calling convention of an integer of the same width.
-pub Context :: union { Context(Catalog.World, Set.Set(Text)) }
+// Recursive values point to a tag and the active variant's product.
+// Inline sums store all products. A single non-recursive record only
+// needs its fields. Integer signedness does not affect
+// the native calling convention at a given width.
+pub Context :: union { Context(Catalog.World, Set.Set(Text), Set.Set(Text)) }
 
 pub Kind :: union {
     Pointer,
@@ -40,20 +41,35 @@ cycles :: Dict.Map(Text, Array(Text)) -> Set.Set(Text) -> Array(Text) -> Set.Set
     },
 }
 
+// All native consumers consult this set, including projections, comparison,
+// reference paths and debug descriptions. Recursive nodes retain heap tags.
+inlineRecord :: Set.Set(Text) -> Set.Set(Text) -> Text -> Library.Decl -> Set.Set(Text) {
+    (recursiveTypes, records, key, d) => match (variants(d)) {
+        ([v]) if (!Set.contains(recursiveTypes, key) && !isEmpty(Tree.parts(v))) => Set.insert(records, key),
+        (_) => records,
+    },
+}
+
 pub prepare :: Catalog.World -> Context {
     (Catalog.World(symbols, data, instances, kinds)) => {
         world := Catalog.World(symbols, data, instances, kinds);
         graph := Dict.mapValues(children(world), data);
-        Context(world, fold(cycles(graph), Set.empty(), Components.order(graph)))
+        recursiveTypes := fold(cycles(graph), Set.empty(), Components.order(graph));
+        records := Dict.foldLeft(inlineRecord(recursiveTypes), Set.empty(), data);
+        Context(world, recursiveTypes, records)
     },
 }
 
 pub world :: Context -> Catalog.World {
-    (Context(w, _)) => w,
+    (Context(w, _, _)) => w,
 }
 
 pub recursive :: Context -> Ty.Type -> bool {
-    (Context(_, keys), t) => Set.contains(keys, Ty.root(t)),
+    (Context(_, keys, _), t) => Set.contains(keys, Ty.root(t)),
+}
+
+pub record :: Context -> Ty.Type -> bool {
+    (Context(_, _, records), t) => Set.contains(records, Ty.root(t)),
 }
 
 pub managed :: Context -> Ty.Type -> bool {
@@ -111,7 +127,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
     ) orelse Abstract(t),
     (ctx, n, t) => match {
         (None) => Abstract(t),
-        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+        (Some(d)) if (record(ctx, t)) => {
             v := variants(d).at(0) orelse Library.node(d);
             Product(map(resolve(ctx, n + 1), Constraints.fields(d, t, v)))
         },

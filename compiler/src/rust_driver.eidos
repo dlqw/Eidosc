@@ -104,6 +104,10 @@ validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -
     (format, flags, run, links, args) => {
         invalid := fn(msg) { Err(Driver.Failure(2, msg)) };
         unsupported := [
+            "--incremental",
+            "--adaptive",
+            "--no-incremental",
+            "--timings",
             "--no-node-reuse",
             "--sanitize",
             "--target",
@@ -117,6 +121,9 @@ validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -
             ),
             (_) if (Dict.contains(flags, "--vector-report")) => invalid(
                 "--vector-report requires build, run or emit with the LLVM backend"
+            ),
+            (_) if (flags.contains("--performance-report") || flags.contains("--performance-json")) => invalid(
+                "performance reports require build, run or emit with the LLVM backend"
             ),
             (_) if (Dict.contains(flags, "--memory-report")) => invalid(
                 "--memory-report requires build, run or emit with the LLVM backend"

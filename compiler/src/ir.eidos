@@ -2,12 +2,16 @@
 // new frame. Registers are numbered once per function, including captures.
 pub Error :: union { Invalid(usize, Text) }
 
+@derive(BinaryCodec)
 pub Operand :: union { Take(usize), Dup(usize) }
 
+@derive(BinaryCodec)
 pub Dispatch :: union { Ordinary, Static(Text), Parameter(Text), Dynamic(Text) }
 
+@derive(BinaryCodec)
 pub Callee :: union { Callee(Text, Ty.Type, Dispatch) }
 
+@derive(BinaryCodec)
 pub Dictionary :: union { Dictionary(Text, Ty.Type, Array((Text, Callee))) }
 
 pub Op :: union {
@@ -32,19 +36,26 @@ pub Op :: union {
     Quoted(Text, Tree.Node, Array(Text))
 }
 
+@derive(BinaryCodec)
 pub Instruction :: union { Instruction(usize, usize, Op, Array(Operand), bool) }
 
+@derive(BinaryCodec)
 pub Test :: union { True, Equal(Text), Tag(Text) }
 
+@derive(BinaryCodec)
 pub Edge :: union { Edge(usize, Array(Operand), Array(usize)) }
 
+@derive(BinaryCodec)
 pub End :: union { Unset, Fail, Return(Operand), Jump(Edge), Branch(Test, Operand, Edge, Edge) }
 
+@derive(BinaryCodec)
 pub Block :: union { Block(Array(usize), Array(usize), Array(Instruction), End) }
 
 // Source binding at a block boundary or just after a defining register.
+@derive(BinaryCodec)
 pub Binding :: union { Binding(usize, Option(usize), usize, Text, usize) }
 
+@derive(BinaryCodec)
 pub Body :: union {
     Body(
         usize,
@@ -114,6 +125,12 @@ pub types :: Body -> Array(Ty.Type) {
 
 pub blocks :: Body -> Array(Block) {
     (Body(_, _, _, _, _, bs, _, _, _)) => bs,
+}
+
+// A predicate over a body needs neither a flat instruction buffer nor
+// visits to the blocks after a match.
+pub anyInstruction :: (Instruction -> bool) -> Body -> bool {
+    (test, body) => Array.any(block => Array.any(test, code(block)), blocks(body)),
 }
 
 pub schemes :: Body -> Set.Set(usize) {

@@ -57,7 +57,7 @@ date :: usize -> usize -> usize -> usize -> usize -> usize -> u32 ->{FFI, IO} us
     (_, i, _, _, _, 0, _) => i,
     (out, i, p, n, pattern, size, zero) => {
         (c, w) := Utf.scalar(pattern, size) orelse (0, 1);
-        both := size >= 2 * w && Bytes.memcmp(pattern, pattern + w, w) == 0;
+        both := size >= 2 * w && Bytes.equal(pattern, pattern + w, w);
         next := dateField(out, i, p, n, c, both, zero);
         skip := match {
             (true) => w * 2,

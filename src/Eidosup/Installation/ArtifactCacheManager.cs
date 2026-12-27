@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace Eidosup.Installation;
 
 public sealed record CacheCleanResult(long BytesBefore, long BytesAfter, int FilesRemoved, bool DryRun);
@@ -9,6 +11,12 @@ public sealed class ArtifactCacheManager
         RecurseSubdirectories = true,
         IgnoreInaccessible = false,
         ReturnSpecialDirectories = false,
+        AttributesToSkip = FileAttributes.ReparsePoint
+    };
+
+    private static readonly EnumerationOptions TopLevel = new()
+    {
+        IgnoreInaccessible = false,
         AttributesToSkip = FileAttributes.ReparsePoint
     };
 
@@ -25,13 +33,20 @@ public sealed class ArtifactCacheManager
         }
 
         var offlineRoot = Path.Combine(layout.DownloadDirectory, "offline");
-        var entries = EnumerateContentEntries(layout.CacheDirectory, includePartial: all)
+        var entries = EnumerateFiles(layout.CacheDirectory, RecursiveEnumeration, includePartial: all)
             .Concat(EnumerateOfflineEntries(offlineRoot))
-            .OrderBy(static entry => entry.LastUsedUtc)
-            .ThenBy(static entry => entry.Path, StringComparer.Ordinal)
             .ToArray();
         var before = entries.Sum(static entry => entry.Size);
         var target = all ? 0 : maximumBytes!.Value;
+        if (before > target || all)
+        {
+            Array.Sort(entries, static (left, right) =>
+            {
+                var order = left.LastUsedUtc.CompareTo(right.LastUsedUtc);
+                return order != 0 ? order : StringComparer.Ordinal.Compare(left.Path, right.Path);
+            });
+        }
+
         var remaining = before;
         var removed = 0;
         foreach (var entry in entries)
@@ -58,23 +73,25 @@ public sealed class ArtifactCacheManager
         return new CacheCleanResult(before, remaining, removed, dryRun);
     }
 
-    private static IEnumerable<CacheEntry> EnumerateContentEntries(string root, bool includePartial)
+    private static IEnumerable<CacheEntry> EnumerateFiles(
+        string root,
+        EnumerationOptions options,
+        bool includePartial)
     {
         if (!Directory.Exists(root))
         {
-            yield break;
+            return [];
         }
 
-        foreach (var path in Directory.EnumerateFiles(root, "*", RecursiveEnumeration))
+        return new FileSystemEnumerable<CacheEntry>(
+            root,
+            static (ref FileSystemEntry file) =>
+                new(file.ToFullPath(), file.Length, 1, file.LastAccessTimeUtc.UtcDateTime, IsDirectory: false),
+            options)
         {
-            var file = new FileInfo(path);
-            if (!includePartial && file.Name.EndsWith(".partial", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            yield return new CacheEntry(file.FullName, file.Length, 1, file.LastAccessTimeUtc, IsDirectory: false);
-        }
+            ShouldIncludePredicate = (ref FileSystemEntry file) =>
+                !file.IsDirectory && (includePartial || !file.FileName.EndsWith(".partial", StringComparison.Ordinal))
+        };
     }
 
     private static IEnumerable<CacheEntry> EnumerateOfflineEntries(string root)
@@ -84,27 +101,36 @@ public sealed class ArtifactCacheManager
             yield break;
         }
 
-        foreach (var path in Directory.EnumerateDirectories(root, "*", SearchOption.TopDirectoryOnly))
+        foreach (var path in Directory.EnumerateDirectories(root, "*", TopLevel))
         {
-            var directory = new DirectoryInfo(path);
-            var directoryLastAccess = directory.LastAccessTimeUtc;
-            var files = Directory.EnumerateFiles(path, "*", RecursiveEnumeration)
-                .Select(file => new FileInfo(file))
-                .ToArray();
-            yield return new CacheEntry(
-                directory.FullName,
-                files.Sum(static file => file.Length),
-                files.Length,
-                files.Select(static file => file.LastAccessTimeUtc)
-                    .Append(directoryLastAccess)
-                    .Max(),
-                IsDirectory: true);
+            // Listing a directory can update its access time, even during a dry run.
+            // Import and export mark index.json. Reading an asset also counts as use.
+            var files = new FileSystemEnumerable<(long Size, DateTime Used)>(
+                path,
+                static (ref FileSystemEntry file) => (file.Length, file.LastAccessTimeUtc.UtcDateTime),
+                RecursiveEnumeration)
+            {
+                ShouldIncludePredicate = static (ref FileSystemEntry file) => !file.IsDirectory
+            };
+            var lastUsed = DateTime.MinValue;
+            long size = 0;
+            var count = 0;
+            foreach (var (length, used) in files)
+            {
+                size = checked(size + length);
+                count++;
+                if (used > lastUsed)
+                {
+                    lastUsed = used;
+                }
+            }
+
+            yield return new CacheEntry(Path.GetFullPath(path), size, count, lastUsed, IsDirectory: true);
         }
 
-        foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly))
+        foreach (var entry in EnumerateFiles(root, TopLevel, includePartial: true))
         {
-            var file = new FileInfo(path);
-            yield return new CacheEntry(file.FullName, file.Length, 1, file.LastAccessTimeUtc, IsDirectory: false);
+            yield return entry;
         }
     }
 

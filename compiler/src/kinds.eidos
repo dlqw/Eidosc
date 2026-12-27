@@ -334,6 +334,7 @@ annotations :: Context -> Scope -> Tree.Node -> Result(Driver.Failure, Scope) {
         scope,
         Kind.child(node, 0)
     ),
+    (_, scope, node) if (isEmpty(parts(node))) => Ok(scope),
     (ctx, scope, node) => tryFold(annotations(ctx), scope, parts(node)),
 }
 

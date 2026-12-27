@@ -2,11 +2,11 @@
 // still show ordinary expansions without evaluating a macro a second time.
 use Text.{concat, jsonString};
 
-Options :: union { Options(path: Text, entry: Text, flags: Array(Text)) }
+Options :: union { Options(path: Text, entry: Text, filterName: Text, flags: Array(Text)) }
 
 @tailrec
-parse :: Array(Text) -> usize -> Text -> Text -> Array(Text) -> Result(Driver.Failure, Options) {
-    (args, i, path, entry, flags) => match (args.at(i)) {
+parse :: Array(Text) -> usize -> Text -> Text -> Text -> Array(Text) -> Result(Driver.Failure, Options) {
+    (args, i, path, entry, filterName, flags) => match (args.at(i)) {
         (None) => Ok(
             Options(
                 match (path) {
@@ -14,27 +14,35 @@ parse :: Array(Text) -> usize -> Text -> Text -> Array(Text) -> Result(Driver.Fa
                     (_) => path,
                 },
                 entry,
+                filterName,
                 flags
             )
         ),
+        (Some("--macro")) => match (args.at(i + 1)) {
+            (Some(name)) if (filterName == "" && name != "" && !startsWith("-", name)) =>
+                parse(args, i + 2, path, entry, name, flags.append("--step")),
+            (_) => Err(Driver.Failure(2, "expected one macro name after --macro")),
+        },
         (Some("--entry")) => match (args.at(i + 1)) {
             (Some(name)) if (entry == "" && name != "" && !startsWith("-", name)) => parse(
                 args,
                 i + 2,
                 path,
                 name,
+                filterName,
                 flags
             ),
             (_) => Err(Driver.Failure(2, "expected one declaration name after --entry")),
         },
-        (Some(flag)) if (contains(flag, ["--locked", "--offline", "--json", "--step"])) => parse(
+        (Some(flag)) if (contains(flag, ["--locked", "--offline", "--json", "--step", "--timings"])) => parse(
             args,
             i + 1,
             path,
             entry,
+            filterName,
             flags.append(flag)
         ),
-        (Some(p)) if (path == "" && !startsWith("-", p)) => parse(args, i + 1, p, entry, flags),
+        (Some(p)) if (path == "" && !startsWith("-", p)) => parse(args, i + 1, p, entry, filterName, flags),
         (Some(p)) => Err(Driver.Failure(2, concat(["unexpected expand argument ", p]))),
     },
 }
@@ -95,14 +103,22 @@ render :: bool -> Catalog.World -> Expand.Step -> Text {
 }
 
 // Keep the bootstrap compiler's receiver type explicit.
-requested :: Text -> Expand.Step -> bool {
-    (entry, frame) => entry == "" || Library.key(frame.owner) == entry,
+requested :: Options -> Expand.Step -> bool {
+    (options, frame) => (options.entry == "" || Library.key(frame.owner) == options.entry) && (
+        options.filterName == "" || options.filterName == frame.name ||
+        options.filterName == Names.leaf(frame.name)
+    ),
+}
+
+found :: Options -> Expand.Log -> bool {
+    (options, Expand.Log(_, frames)) => List.any(requested(options), frames),
+    (_, _) => false,
 }
 
 history :: Options -> Expand.Log -> Array(Text) {
     (options, Expand.Log(world, frames)) => {
         selected := filter(
-            requested(options.entry),
+            requested(options),
             reverse(List.toArray(frames))
         );
         map(render(contains("--json", options.flags), world), selected)
@@ -117,7 +133,7 @@ finish :: Options -> Expand.Pass -> Result(Driver.Failure, Text) -> Array(Driver
     (options, pass, result, warnings) if (contains("--json", options.flags)) => {
         (ok, body, diagnostics) := match (result) {
             (Ok(body)) => (true, body, map(CheckReport.issue("warning"), warnings)),
-            (Err(error)) => (false, "", [CheckReport.issue("error", error)]),
+            (Err(error)) => (false, "", map(CheckReport.issue("error"), Driver.items(error))),
         };
         text := Rpc.object(
             [
@@ -158,6 +174,10 @@ derived :: Text -> Expand.Log -> Array(Text) {
 }
 
 select :: Options -> Expand.Pass -> Groups.Checked -> Result(Driver.Failure, Text) {
+    (options, pass, _) if (options.filterName != "") => match (found(options, Expand.log(pass))) {
+        (true) => Ok(""),
+        (false) => Err(Driver.Failure(1, concat(["no expansion for macro ", options.filterName]))),
+    },
     (options, _, _) if (options.entry == "" && contains("--step", options.flags)) => Ok(""),
     (options, _, checked) if (options.entry == "") => Ok(Expanded.describe(checked)),
     (options, pass, Groups.Checked(world, defs)) => {
@@ -180,7 +200,7 @@ select :: Options -> Expand.Pass -> Groups.Checked -> Result(Driver.Failure, Tex
 
 pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (args) => {
-        options := parse(args, 0, "", "", [])?;
+        options := parse(args, 0, "", "", "", [])?;
         match (load(options)) {
             (Err(error)) => finish(options, Expand.Inactive, Err(error), []),
             (Ok(Resolve.Program(index, decls, pass))) => match (

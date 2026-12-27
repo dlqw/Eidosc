@@ -1,8 +1,8 @@
 use Llvm.{assign, context, define, line, param, physical, reg, temp, ty};
 use Text.concat;
 
-// Operands are typed before construction. A sum keeps one product per
-// variant, with all inactive fields initialized to zero.
+// Heap nodes place the selected product immediately after the tag.
+// Inline sums also initialize their inactive fields to zero.
 insert :: Text -> Text -> Text -> bool -> usize -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text) {
     (base, repr, path, vector, final, (code, prev), (n, arg)) => {
         i := show(n);
@@ -18,11 +18,11 @@ insert :: Text -> Text -> Text -> bool -> usize -> (Llvm.Code, Text) -> (usize, 
     },
 }
 
-make :: usize -> Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> (
+make :: bool -> usize -> Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> (
     Llvm.Code,
     Text
 ) {
-    (final, code, base, repr, tag, vector, args) => {
+    (boxed, final, code, base, repr, tag, vector, args) => {
         (start, init, path) := match {
             (Some(n)) => {
                 dst := concat([base, ".tag"]);
@@ -32,7 +32,7 @@ make :: usize -> Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Tex
                         [dst, " = insertvalue ", repr, " zeroinitializer, i32 ", show(n), ", 0"]
                     ),
                     dst,
-                    concat([show(n + 1), ", "])
+                    match (boxed) { (true) => "1, ", (false) => concat([show(n + 1), ", "]) }
                 )
             },
             (None) => (code, "zeroinitializer", ""),
@@ -45,14 +45,14 @@ pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text)
     Llvm.Code,
     Text
 ) {
-    (code, base, repr, tag, vector, args) => make(0, code, base, repr, tag, vector, args),
+    (code, base, repr, tag, vector, args) => make(true, 0, code, base, repr, tag, vector, args),
 }
 
 // All lanes and all inactive fields start at zero. Name the final
 // insertion directly, so scalar replacement can see through the product.
 pub inline :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> Llvm.Code {
     (code, base, repr, tag, vector, args) => {
-        (next, value) := make(size(args), code, base, repr, tag, vector, args);
+        (next, value) := make(false, size(args), code, base, repr, tag, vector, args);
         match {
             (true) => line(next, [base, " = freeze ", repr, " ", value]),
             (false) => next,
@@ -79,6 +79,16 @@ constant :: Llvm.Frame -> Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
 // arrive from an external call. Nullary constructors have a static header.
 pub witness :: Ty.Type -> usize -> Text {
     (t, i) => concat(["variant:", Adapters.key(t), ":", show(i)]),
+}
+
+// The label identifies the logical case. Its fields occupy slot one
+// in a heap object and their declaration slot in a by-value sum.
+pub caseLayout :: Llvm.Context -> Ty.Type -> Text -> usize -> Result(Ir.Error, (Text, usize)) {
+    (ctx, t, "ptr", index) => {
+        payload := Storage.heapPayload(Llvm.storage(ctx), 0, t, index)?;
+        Ok((ty(ctx, 0, payload)?, 1))
+    },
+    (_, _, repr, index) => Ok((repr, index + 1)),
 }
 
 pub caseLabel :: usize -> Tree.Node -> Text {
@@ -114,7 +124,7 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
         }(candidate)?;
         match {
             ("ptr", Some(index)) => {
-                payload := Storage.payload(storage, at, t)?;
+                payload := Storage.heapPayload(storage, at, t, index)?;
                 abi := ty(ctx, at, payload)?;
                 match {
                     (true) => Ok(constant(f, start, dst, abi, index)),
@@ -144,18 +154,16 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
         ctx := context(f);
         t := physical(f, parent);
         storage := Llvm.storage(ctx);
-        path := match {
-            (Some(key)) if (LlvmFlow.record(ctx, t) == false) => Ok(
-                concat([show(Storage.tag(storage, at, t, key)? + 1), ", "])
-            ),
-            (_) => Ok(""),
+        index := match {
+            (Some(key)) if (LlvmFlow.record(ctx, t) == false) => Ok(Some(Storage.tag(storage, at, t, key)?)),
+            (_) => Ok(None),
         }(tag)?;
         match {
             ("ptr") => {
-                repr := ty(ctx, at, Storage.payload(storage, at, t)?)?;
+                n := Option.toResult(Ir.Invalid(at, "missing heap projection tag"), index)?;
+                repr := ty(ctx, at, Storage.heapPayload(storage, at, t, n)?)?;
                 addr := temp(dst, "addr");
                 field := temp(dst, "field");
-                indices := Text.replace(", ", ", i32 ", path);
                 base := line(
                     code,
                     [addr, " = getelementptr %header, ", param(f, parent), ", i64 1"]
@@ -168,14 +176,33 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                         repr,
                         ", ptr ",
                         addr,
-                        ", i32 0, i32 ",
-                        indices,
+                        ", i32 0, i32 1, i32 ",
                         show(i)
                     ]
                 );
                 Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"]))
             },
-            (_) => Ok(assign(code, dst, ["extractvalue ", param(f, parent), ", ", path, show(i)])),
+            (abi) if (Llvm.values(f).addresses.contains(parent)) => {
+                p := Llvm.values(f);
+                path := Option.map(n => concat([", i32 ", show(n + 1)]), index) orelse "";
+                view := p.slots.views.contains(dst);
+                addr := match (view) {
+                    (true) => ValueAbi.address(p, dst),
+                    (false) => temp(dst, "field"),
+                };
+                next := line(code, [
+                    addr, " = getelementptr ", abi, ", ptr ", ValueAbi.address(p, parent),
+                    ", i32 0", path, ", i32 ", show(i)
+                ]);
+                match (view && !p.slots.whole.contains(dst)) {
+                    (true) => Ok(next),
+                    (false) => Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", addr, ", align 1"])),
+                }
+            },
+            (_) => {
+                path := Option.map(n => concat([show(n + 1), ", "]), index) orelse "";
+                Ok(assign(code, dst, ["extractvalue ", param(f, parent), ", ", path, show(i)]))
+            },
         }(Llvm.repr(f, parent))
     },
 }

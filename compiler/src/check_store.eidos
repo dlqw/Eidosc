@@ -1,0 +1,295 @@
+// Use a per-user directory by default. A checkout cannot supply cache
+// entries. Only a successful check may replace either atomic record.
+use RegistryFiles.digest;
+
+pub Store :: union { Off, Slot(Location.Root, Text, Text, Array(Text)) }
+
+@derive(Json)
+Summary :: union { Summary(usize, Array(Text)) }
+
+folder :: Location.Root -> Option(Text) ->{IO} Result(Text, Location.Root) {
+    (here, Some(path)) if (path != "") => Location.child(here, path),
+    (here, None) => {
+        (variable, fallback, suffix) := match (here) {
+            (Location.Root(Path.Windows, _)) => ("LOCALAPPDATA", "USERPROFILE", "AppData/Local"),
+            (_) => ("XDG_CACHE_HOME", "HOME", ".cache"),
+        };
+        value := Result.mapError(show, Env.lookup(variable))?;
+        root := match (value) {
+            (Some(base)) if (base != "") => Ok(base),
+            (_) => {
+                name := Result.mapError(show, Env.lookup(fallback))?;
+                path := Option.toResult("missing home", name)?;
+                match (here) {
+                    (Location.Root(Path.Posix, _)) if (startsWith("/", path)) => Ok(()),
+                    (Location.Root(Path.Windows, _)) if (
+                        Text.slice(path, 1, 3) == Some(":\\") || Text.slice(path, 1, 3) == Some(":/")
+                    ) => Ok(()),
+                    (_) => Err("expected an absolute home path"),
+                }?;
+                Location.join(Location.child(here, path)?, suffix)
+            },
+        }?;
+        match (here) {
+            (Location.Root(Path.Posix, _)) if (startsWith("/", root)) => Ok(()),
+            (Location.Root(Path.Windows, _)) if (
+                Text.slice(root, 1, 3) == Some(":\\") || Text.slice(root, 1, 3) == Some(":/")
+            ) => Ok(()),
+            (_) => Err("expected an absolute cache path"),
+        }?;
+        Location.child(Location.child(here, root)?, "eidos/check")
+    },
+    (_, _) => Err("empty cache path"),
+}
+
+pair :: Array(u8) -> (Text, Text) -> Array(u8) {
+    (bytes, (a, b)) => Digest.addText(Digest.addText(bytes, a), b),
+}
+
+pub unit :: Array(u8) -> Project.Unit -> Array(u8) {
+    // Project.fingerprint covers content. A resource edit invalidates a
+    // project receipt, but the layout and independent declarations survive.
+    (bytes, Project.Unit(name, owner, at, src, resources)) => fold(
+        match { (out, (key, _)) => Digest.addText(out, key) },
+        fold(Digest.addText, bytes, [name, owner, show(at), src.path, show(size(resources))]),
+        resources
+    ),
+}
+
+open :: Option(Text) -> Array(Text) -> Project.Loaded -> Array(Text) -> Array((Text, Text)) ->{IO} Result(Text, Store) {
+    (dir, flags, project, inputs, sources) => {
+        here := Location.current()?;
+        root := folder(here, dir)?;
+        // One slot per project and option set. A different SDK revision,
+        // source layout or resource set invalidates both kinds of record.
+        mode := [
+            "eidos-check-v7", Guide.version(), inputs.at(0) orelse "",
+            show(contains("--locked", flags)), show(contains("--offline", flags)), show(contains("--json", flags))
+        ];
+        id := Digest.hex(Digest.hash(fold(Digest.addText, [], mode)));
+        base := Location.join(root, id)?;
+        layout := fold(Digest.addText, [], [id, show(size(inputs))]);
+        paths := fold(Digest.addText, layout, inputs);
+        shape := fold(unit, Digest.addText(paths, show(size(Project.files(project)))), Project.files(project));
+        key := Digest.hex(Digest.hash(fold(pair, shape, sources)));
+        protected := Items.concat(inputs, map(match { ((path, _)) => path }, sources));
+        Ok(Slot(root, base, key, protected))
+    },
+}
+
+pub select :: Option(Text) -> Array(Text) -> Project.Loaded -> Array(Text) -> Array((Text, Text)) ->{IO} Store {
+    (_, flags, _, _, _) if (contains("--no-cache", flags)) => Off,
+    (dir, flags, project, inputs, sources) => Result.unwrapOr(Off, open(dir, flags, project, inputs, sources)),
+}
+
+pub read :: Text -> Text -> u64 ->{IO} Option(Text) {
+    (path, key, limit) => {
+        (_, payload) := signed(path, key, limit)?;
+        Some(payload)
+    },
+}
+
+pub signed :: Text -> Text -> u64 ->{IO} Option((Text, Text)) {
+    (path, key, limit) => match (File.metadata(path)) {
+        (Ok(File.Metadata(n, _, true, _, false))) if (n > 64 && n <= limit) => {
+            data := Result.toOption(Location.read(path))?;
+            payload := Text.slice(data, 64, Text.byteLength(data))?;
+            signature := Text.slice(data, 0, 64)?;
+            match (signature == digest(Text.concat([key, payload]))) {
+                (true) => Some((signature, payload)),
+                (false) => None,
+            }
+        },
+        (_) => None,
+    },
+}
+
+pub save :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, ()) {
+    (root, inputs, path, key, text) => Result.map(_ => (), saveSigned(root, inputs, path, key, text)),
+}
+
+// Return the identifier of the bytes we committed. Re-reading the file
+// here could accidentally certify a different writer's replacement.
+pub saveSigned :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, Text) {
+    (root, inputs, path, key, text) => {
+        AtomicFile.mkdir(root)?;
+        AtomicFile.protect(inputs, path, "cache destination aliases an input")?;
+        checksum := digest(Text.concat([key, text]));
+        AtomicFile.write(path, Text.bytes(Text.concat([checksum, text])))?;
+        Ok(checksum)
+    },
+}
+
+summary :: Text -> Result(Json.Error, Summary) {
+    (s) => Json.decode(s),
+}
+
+pub hit :: Store -> Text ->{IO} Option((usize, Array(Text))) {
+    (Off, _) => None,
+    (Slot(_, base, key, _), fingerprint) => {
+        data := read(Text.concat([base, ".check"]), Text.concat([key, fingerprint]), 4194304)?;
+        match (Result.toOption(summary(data))?) {
+            (Summary(n, messages)) => Some((n, messages)),
+        }
+    },
+}
+
+// A canonical, length-delimited encoding includes resolved identifiers,
+// syntax kinds and child order. Positions are rebuilt with the current
+// buffers. Only a byte-for-byte project hit can return old diagnostics.
+pub node :: Array(Text) -> Tree.Node -> Array(Text) {
+    (out, Tree.Node(kind, _, _, name, children)) => {
+        header := Text.concat([show(kind), " ", show(size(children)), " ", show(Text.byteLength(name)), ":", name]);
+        fold(node, out.append(header), children)
+    },
+}
+
+body :: Library.Decl -> Text {
+    (d) => digest(Text.concat(node([
+        Text.jsonString(Library.key(d)), Text.jsonString(Evidence.declared(d)),
+        Text.jsonString(Library.owner(d)), show(Library.origin(d))
+    ], Library.node(d)))),
+}
+
+layout :: Array(u8) -> Library.Decl -> Array(u8) {
+    (out, d) => {
+        n := Library.node(d);
+        head := fold(Digest.addText, out, [Library.key(d), Library.owner(d), Library.moduleName(d), show(Library.origin(d)), show(Tree.form(n))]);
+        match (Tree.form(n)) {
+            (Tree.Function) => head,
+            (_) => Digest.addText(head, body(d)),
+        }
+    },
+}
+
+pub context :: Text -> Array(Library.Decl) -> Text {
+    (key, decls) => Digest.hex(Digest.hash(fold(layout, Text.bytes(key), decls))),
+}
+
+pub Certificate :: union { Certificate(Text, Text, Array(Text), Text) }
+pub Plan :: union { Disabled, Plan(Text, Array(Text), Evidence.Shapes) }
+
+pub plan :: Store -> Array(Library.Decl) -> Array(Library.Decl) -> Plan {
+    (Slot(_, _, key, _), local, decls) if (Array.all(independent, local)) => {
+        functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, local);
+        Plan(Text.concat(["check-declarations-v6", key]), map(body, functions), Evidence.prepare(decls))
+    },
+    (_, _, _) => Disabled,
+}
+
+// A caller may rely on the generalized type, its bounds, the calling
+// convention and the recursive group. Never deserialize a type from disk.
+// A proof also carries the resolved edges for the next process. Reject
+// ambiguous rows and bodies whose semantics depend on contextual inference.
+pub independent :: Library.Decl -> bool {
+    (d) => !Groups.contextual(d) && !Constants.required(Library.node(d)) && !Tree.anyWhere(
+        Tree.unquoted, n => Tree.form(n) == Tree.TypedCall || Tree.form(n) == Tree.MacroCall, Library.node(d)
+    ),
+}
+
+pub boundary :: Catalog.World -> Library.Decl -> Text {
+    (world, d) => {
+        n := Library.node(d);
+        header := filter(x => Tree.form(x) != Tree.Branch, Tree.parts(n));
+        scheme := Option.map(Catalog.scheme, Catalog.get(world, Library.key(d)));
+        parts := fold(node, [show(scheme), show(Catalog.arity(n))], header);
+        edges := Groups.references([], [], n);
+        fingerprint := digest(Text.concat(parts.append(show(edges))));
+        match (Array.any(e => e == "" || Text.contains("\t", e) || Text.contains("\n", e), edges)) {
+            (true) => "",
+            (false) => Text.join("\t", Items.concat([fingerprint], edges)),
+        }
+    },
+}
+
+// Check records contain digests and names only. Reports from another
+// process can never supply executable IR or a type to the checker.
+encode :: Array(u8) -> (Text, Certificate) -> Array(u8) {
+    (out, (k, Certificate(hash, proof, names, stamp))) => {
+        header := IrCodec.string(IrCodec.string(IrCodec.string(out, k), hash), proof);
+        IrCodec.array(IrCodec.string, IrCodec.string(header, stamp), names)
+    },
+}
+
+decode :: IrCodec.Input -> Option((IrCodec.Input, (Text, Certificate))) {
+    (input) => {
+        (a, k) := IrCodec.readString(input)?;
+        (b, hash) := IrCodec.readString(a)?;
+        (c, proof) := IrCodec.readString(b)?;
+        (d, stamp) := IrCodec.readString(c)?;
+        (end, names) := IrCodec.readArray(IrCodec.readString, d)?;
+        match (RegistryFiles.validDigest(hash) && RegistryFiles.validDigest(stamp) &&
+            RegistryFiles.validDigest(Text.split("\t", proof).at(0) orelse "")) {
+            (true) => Some((end, (k, Certificate(hash, proof, names, stamp)))),
+            (false) => None,
+        }
+    },
+}
+
+pub explain :: Array(Text) ->{IO} () {
+    ([]) => explain(["no affected declarations"]),
+    (notes) => {
+        text := Text.concat(map(s => Text.concat(["cache: ", s, "\n"]), notes));
+        _ := Console.errorText(text);
+        ()
+    },
+}
+
+pub prior :: Store -> Text ->{IO} Option((Evidence.Shapes, Dict.Map(Text, Certificate))) {
+    (Slot(_, base, _, _), key) => {
+        data := read(Text.concat([base, ".inputs"]), key, 16777216)?;
+        (a, shapes) := IrCodec.readArray(IrCodec.readSection, IrCodec.start(data))?;
+        (end, rows) := IrCodec.readArray(decode, a)?;
+        versions := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), shapes);
+        table := fold(match { (m, (k, cert)) => Dict.insert(m, k, cert) }, Dict.empty(), rows);
+        match (size(rows) == size(table) && IrCodec.done(end)) {
+            (true) => Some((Evidence.Shapes(versions), table)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+certify :: Groups.Checked -> Evidence.Shapes -> Dict.Map(Text, Certificate) ->
+    (Library.Decl, Text) -> Option((Text, Certificate)) {
+    (Groups.Checked(world, defs), shapes, old, (d, hash)) => {
+        k := Library.key(d);
+        match (Dict.get(defs, k)) {
+            (Some(def)) => match (Evidence.uses(shapes, world, d, def), boundary(world, d)) {
+                (_, "") => None,
+                (Evidence.Uses(names, _), proof) =>
+                    Some((k, Certificate(hash, proof, names, Evidence.layouts(shapes, names)))),
+            },
+            (None) => Some((k, Dict.get(old, k)?)),
+        }
+    },
+}
+
+pub publish :: Store -> Text -> Array(Text) -> Plan -> usize -> Groups.Checked -> Array(Library.Decl) ->
+    Option(Dict.Map(Text, Certificate)) ->{IO} () {
+    (Slot(root, base, key, inputs), fingerprint, messages, plan, count, checked, local, previous) => {
+        result := serialize(Summary(count, messages));
+        _ := save(root, inputs, Text.concat([base, ".check"]), Text.concat([key, fingerprint]), result);
+        match (plan) {
+            (Plan(scope, hashes, shapes)) if (isEmpty(messages) && !isEmpty(hashes)) => {
+                functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, local);
+                proofs := Array.filterMap(
+                    certify(checked, shapes, previous orelse Dict.empty()), Array.zip(functions, hashes)
+                );
+                match (size(hashes) == size(proofs)) {
+                    (true) => {
+                        header := match (shapes) {
+                            (Evidence.Shapes(map)) => IrCodec.array(IrCodec.section, [], Dict.entries(map)),
+                        };
+                        data := Text.fromBytes(IrCodec.array(encode, header, proofs)) orelse "";
+                        _ := save(root, inputs, Text.concat([base, ".inputs"]), scope, data);
+                        ()
+                    },
+                    (false) => (),
+                }
+            },
+            (_) => (),
+        }
+    },
+    (_, _, _, _, _, _, _, _) => (),
+}

@@ -38,6 +38,20 @@ HashMap :: module {
             Table(hash, allocate(capacityFor(expected, 8)), 0, 0, Flat)
         },
     }
+    // Used only when statically distinct keys are the indices of a
+    // half-open interval. Subtract after widening both signed endpoints.
+    emptyRange :: i32 -> i32 -> Map(i32, v) {
+        (lo, hi) if (lo < hi) => {
+            start: i64 = Int.wrapCast(lo);
+            end: i64 = Int.wrapCast(hi);
+            cap := capacityFor(Int.wrapCast(end - start), 8);
+            match (cap <= 2147483647) {
+                (true) => Table(hash, allocate(cap), 0, 0, Flat),
+                (false) => empty(),
+            }
+        },
+        (_, _) => empty(),
+    }
     pub size :: Map(k, v) -> usize {
         (Table(_, _, n, _, _)) => n,
     }
@@ -178,27 +192,29 @@ HashMap :: module {
     pub contains :: Map(k, v) -> k -> bool where Equatable(k) {
         (table, key) => Option.isSome(get(table, key)),
     }
-    // A vacancy terminates a probe. A removed slot can be reused only
-    // after looking for an existing copy of this key farther along.
+    // Return the index, whether it is a new vacancy, and the previous
+    // value together. A tombstone only wins if no later key matches.
     @tailrec
-    locate :: Array(Slot(k, v)) -> Pages(k, v) -> usize -> usize -> u32 -> k -> usize where Equatable(
-        k
-    ) {
-        (slots, pages, i, first, h, key) => match {
-            (Some(Occupied(code, k, _))) if (h == code && k == key) => i,
+    locate :: Array(Slot(k, v)) -> Pages(k, v) -> usize -> usize -> u32 -> k ->
+        (usize, bool, Option(v)) where Equatable(k) {
+        (slots, pages, i, first, h, key) => match (readSlot(slots, pages, i)) {
+            (Some(Occupied(code, k, v))) if (h == code && k == key) => (i, false, Some(v)),
             (Some(Removed)) if (first == Array.size(slots)) => locate(
-                slots,
-                pages,
-                Int.bitAnd(i + 1, Array.size(slots) - 1),
-                i,
-                h,
-                key
+                slots, pages, Int.bitAnd(i + 1, Array.size(slots) - 1), i, h, key
             ),
-            (Some(Vacant)) if (first != Array.size(slots)) => first,
-            (Some(Vacant)) => i,
-            (None) => i,
+            (Some(Vacant)) if (first != Array.size(slots)) => (first, false, None),
+            (Some(Vacant) | None) => (i, true, None),
             (_) => locate(slots, pages, Int.bitAnd(i + 1, Array.size(slots) - 1), first, h, key),
-        }(readSlot(slots, pages, i)),
+        },
+    }
+    findSlot :: Array(Slot(k, v)) -> Pages(k, v) -> u32 -> k -> (usize, bool, Option(v)) where Equatable(k) {
+        (slots, pages, h, key) => {
+            cap := Array.size(slots);
+            match (cap) {
+                (0) => (0, true, None),
+                (_) => locate(slots, pages, home(h, cap - 1), cap, h, key),
+            }
+        },
     }
     @tailrec
     vacant :: usize -> Array(Slot(k, v)) -> Array(Slot(k, v)) {
@@ -243,70 +259,28 @@ HashMap :: module {
             (_) => transfer(slots, pages, i + 1, skip, out),
         },
     }
-    // Keep the ordinary insertion path small. At the occupancy limit
-    // reuse a tombstone or update an existing slot before considering
-    // growth. Looking up an existing key must never resize the table.
-    reserve :: Map(k, v) -> k -> Map(k, v) where Equatable(k) {
-        (Table(digest, slots, n, used, pages), key) => {
+    // Grow only for a new vacancy. Reuse the fingerprint and place the
+    // new entry in the resized table without another key search.
+    writeEntry :: Map(k, v) -> usize -> bool -> bool -> u32 -> k -> v -> Map(k, v) {
+        (Table(digest, slots, n, used, pages), i, fresh, present, h, key, value) => {
             cap := Array.size(slots);
-            h := fingerprint(digest(key));
-            i := locate(slots, pages, home(h, cap - 1), cap, h, key);
-            match (readSlot(slots, pages, i)) {
-                (Some(Vacant)) => {
-                    capacity := match (n <= cap / 2) {
-                        (true) => cap,
-                        (false) => cap * 2,
+            live := match (present) { (true) => n, (false) => n + 1 };
+            filled := match (fresh) { (true) => used + 1, (false) => used };
+            entry := Occupied(h, key, value);
+            match (pages) {
+                (_) if (filled > cap - cap / 4) => {
+                    capacity := match (cap) {
+                        (0) => 8,
+                        (_) if (n <= cap / 2) => cap,
+                        (_) => cap * 2,
                     };
                     moved := match (pages) {
                         (Flat) => resize(slots, capacity),
                         (_) => transfer(slots, pages, 0, cap, allocate(capacity)),
                     };
-                    Table(digest, moved, n, n, Flat)
+                    next := relocate(moved, home(h, capacity - 1), entry);
+                    Table(digest, next, live, live, Flat)
                 },
-                (_) => Table(digest, slots, n, used, pages),
-            }
-        },
-    }
-    put :: Map(k, v) -> k -> v -> Map(k, v) where Equatable(k) {
-        (Table(digest, slots, n, used, pages), key, value) => {
-            cap := Array.size(slots);
-            match (cap) {
-                (0) => store(Table(digest, allocate(8), 0, 0, Flat), key, value),
-                (_) if (used < cap - cap / 4) => store(
-                    Table(digest, slots, n, used, pages),
-                    key,
-                    value
-                ),
-                (_) => store(reserve(Table(digest, slots, n, used, pages), key), key, value),
-            }
-        },
-    }
-    store :: Map(k, v) -> k -> v -> Map(k, v) where Equatable(k) {
-        (Table(digest, slots, n, used, pages), key, value) => {
-            h := fingerprint(digest(key));
-            cap := Array.size(slots);
-            start := home(h, cap - 1);
-            // A vacancy or an exact hit at home needs just one read.
-            // On collision retain a tombstone as the first free slot
-            // and continue the same probe from the next position.
-            (i, live, filled) := match (readSlot(slots, pages, start)) {
-                (Some(Vacant)) => (start, n + 1, used + 1),
-                (Some(Occupied(code, k, _))) if (h == code && k == key) => (start, n, used),
-                (initial) => {
-                    first := match (initial) {
-                        (Some(Removed)) => start,
-                        (_) => cap,
-                    };
-                    i := locate(slots, pages, Int.bitAnd(start + 1, cap - 1), first, h, key);
-                    match (readSlot(slots, pages, i)) {
-                        (Some(Occupied(_, _, _))) => (i, n, used),
-                        (Some(Removed)) => (i, n + 1, used),
-                        (_) => (i, n + 1, used + 1),
-                    }
-                },
-            };
-            entry := Occupied(h, key, value);
-            match (pages) {
                 (Flat) if (cap < 1024 || cap > 2147483647 || sharedStorage(slots) == false) =>
                     Table(digest, Array.replace(slots, i, entry) orelse [], live, filled, Flat),
                 (_) => {
@@ -316,30 +290,105 @@ HashMap :: module {
             }
         },
     }
+    put :: Map(k, v) -> k -> v -> Map(k, v) where Equatable(k) {
+        (Table(digest, slots, n, used, pages), key, value) => {
+            h := fingerprint(digest(key));
+            (i, fresh, previous) := findSlot(slots, pages, h, key);
+            writeEntry(Table(digest, slots, n, used, pages), i, fresh, Option.isSome(previous), h, key, value)
+        },
+    }
     pub tryInsert :: Map(k, v) -> k -> v -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
         (table, key, value) if (key == key) => Ok(put(table, key, value)),
         (_, _, _) => Err(Dict.InvalidKey),
     }
+    pub tryInsertIfAbsent :: Map(k, v) -> k -> v -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
+        (_, key, _) if (key != key) => Err(Dict.InvalidKey),
+        (Table(digest, slots, n, used, pages), key, value) => {
+            h := fingerprint(digest(key));
+            (i, fresh, previous) := findSlot(slots, pages, h, key);
+            table := Table(digest, slots, n, used, pages);
+            match (previous) {
+                (Some(_)) => Ok(table),
+                (None) => Ok(writeEntry(table, i, fresh, false, h, key, value)),
+            }
+        },
+    }
+    erase :: Map(k, v) -> usize -> Map(k, v) {
+        (Table(digest, _, 1, _, _), _) => withHasher(digest),
+        (Table(digest, slots, n, used, pages), i) => {
+            cap := Array.size(slots);
+            match (cap > 8 && n - 1 <= cap / 8) {
+                (true) => {
+                    moved := transfer(slots, pages, 0, i, allocate(cap / 2));
+                    Table(digest, moved, n - 1, n - 1, Flat)
+                },
+                (false) => {
+                    (next, changed) := writeSlot(slots, pages, i, Removed);
+                    Table(digest, next, n - 1, used, changed)
+                },
+            }
+        },
+    }
     pub tryRemove :: Map(k, v) -> k -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
         (_, key) if (key != key) => Err(Dict.InvalidKey),
         (Table(digest, slots, n, used, pages), key) if (n != 0) => {
-            h := fingerprint(digest(key));
-            cap := Array.size(slots);
-            i := locate(slots, pages, home(h, cap - 1), cap, h, key);
-            match {
-                (Some(Occupied(_, _, _))) if (n == 1) => Ok(withHasher(digest)),
-                (Some(Occupied(_, _, _))) if (cap > 8 && n - 1 <= cap / 8) => {
-                    moved := transfer(slots, pages, 0, i, allocate(cap / 2));
-                    Ok(Table(digest, moved, n - 1, n - 1, Flat))
-                },
-                (Some(Occupied(_, _, _))) => {
-                    (next, changed) := writeSlot(slots, pages, i, Removed);
-                    Ok(Table(digest, next, n - 1, used, changed))
-                },
-                (_) => Ok(Table(digest, slots, n, used, pages)),
-            }(readSlot(slots, pages, i))
+            (i, _, previous) := findSlot(slots, pages, fingerprint(digest(key)), key);
+            table := Table(digest, slots, n, used, pages);
+            match (previous) {
+                (Some(_)) => Ok(erase(table, i)),
+                (None) => Ok(table),
+            }
         },
         (table, _) => Ok(table),
+    }
+    change :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) -> bool ->{e} Map(k, v) where Equatable(k) {
+        (Table(digest, slots, n, used, pages), key, f, remove) => {
+            h := fingerprint(digest(key));
+            (i, fresh, previous) := findSlot(slots, pages, h, key);
+            present := Option.isSome(previous);
+            table := Table(digest, slots, n, used, pages);
+            match (f(previous)) {
+                (Some(value)) => writeEntry(table, i, fresh, present, h, key, value),
+                (None) if (present && remove) => erase(table, i),
+                (None) => table,
+            }
+        },
+    }
+    pub update :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) ->{e} Map(k, v) where Equatable(k) {
+        (table, key, _) if (key != key) => table,
+        (table, key, f) => change(table, key, f, true),
+    }
+    pub tryUpdate :: Map(k, v) -> k -> (Option(v) ->{e} Option(v)) ->{e} Result(
+        Dict.KeyError, Map(k, v)
+    ) where Equatable(k) {
+        (_, key, _) if (key != key) => Err(Dict.InvalidKey),
+        (table, key, f) => Ok(change(table, key, f, true)),
+    }
+    pub tryUpdateWith :: Map(k, v) -> k -> v -> (v ->{e} Option(v)) ->{e} Result(
+        Dict.KeyError, Map(k, v)
+    ) where Equatable(k) {
+        (_, key, _, _) if (key != key) => Err(Dict.InvalidKey),
+        (table, key, initial, f) => Ok(change(table, key, old => f(old orelse initial), false)),
+    }
+    pub updateWith :: Map(k, v) -> k -> v -> (v ->{e} v) ->{e} Map(k, v) where Equatable(k) {
+        (table, key, _, _) if (key != key) => table,
+        (Table(digest, slots, n, used, pages), key, initial, f) => {
+            h := fingerprint(digest(key));
+            (i, fresh, previous) := findSlot(slots, pages, h, key);
+            present := Option.isSome(previous);
+            table := Table(digest, slots, n, used, pages);
+            writeEntry(table, i, fresh, present, h, key, f(previous orelse initial))
+        },
+    }
+    Map :: module {
+        pub update :: k -> v -> (v ->{e} v) -> Map(k, v) ->{e} Map(k, v) where Equatable(k) {
+            (key, initial, f, table) => HashMap.updateWith(table, key, initial, f),
+        }
+        pub tryUpdate :: k -> v -> (v ->{e} Option(v)) -> Map(k, v) ->{e} Result(
+            Dict.KeyError, Map(k, v)
+        ) where Equatable(k) {
+            (key, initial, f, table) => HashMap.tryUpdateWith(table, key, initial, f),
+        }
     }
     @tailrec
     foldPages :: (s -> k -> v ->{e} s) -> s -> Array(Slot(k, v)) -> Pages(k, v) -> usize ->{e} s {
@@ -359,6 +408,18 @@ HashMap :: module {
             slots
         ),
         (f, state, Table(_, slots, _, _, pages)) => foldPages(f, state, slots, pages, 0),
+    }
+    @tailrec
+    tryPages :: (s -> k -> v ->{e} Result(err, s)) -> s -> Array(Slot(k, v)) -> Pages(k, v) ->
+                usize ->{e} Result(err, s) {
+        (f, state, slots, pages, i) => match (readSlot(slots, pages, i)) {
+            (None) => Ok(state),
+            (Some(Occupied(_, k, v))) => tryPages(f, f(state, k, v)?, slots, pages, i + 1),
+            (_) => tryPages(f, state, slots, pages, i + 1),
+        },
+    }
+    pub tryFold :: (s -> k -> v ->{e} Result(err, s)) -> s -> Map(k, v) ->{e} Result(err, s) {
+        (f, init, Table(_, slots, _, _, pages)) => tryPages(f, init, slots, pages, 0),
     }
     pub mapEntries :: (k -> v ->{e} a) -> Map(k, v) ->{e} Array(a) {
         (f, table) => foldLeft(fn(xs, k, v) { Array.append(xs, f(k, v)) }, [], table),
@@ -411,6 +472,9 @@ HashMap :: module {
 HashSet :: module {
     pub foldLeft :: (s -> a ->{e} s) -> s -> Set(a) ->{e} s {
         (f, init, Keys(table)) => HashMap.foldLeft(fn(acc, x, _) { f(acc, x) }, init, table),
+    }
+    pub tryFold :: (s -> a ->{e} Result(err, s)) -> s -> Set(a) ->{e} Result(err, s) {
+        (f, init, Keys(table)) => HashMap.tryFold(fn(acc, x, _) { f(acc, x) }, init, table),
     }
     pub withHasher :: (a -> u64) -> Set(a) {
         (digest) => Keys(HashMap.withHasher(digest)),

@@ -3,7 +3,7 @@ use Set.{empty, insert};
 // A caller may loan a value only when the callee cannot consume it.
 // Start with the local sinks, then propagate them across every direct
 // call until the signatures of mutually recursive functions stabilize.
-pub Info :: union { Info(NativePlan.Definition, Dict.Map(usize, Text), Array(usize)) }
+pub Info :: union { Info(NativePlan.Definition, Dict.Map(usize, Text), Array(usize), ValueAbi.TailMode) }
 
 pub Table :: union { Table(Dict.Map(Text, Info), Dict.Map(Text, Set.Set(usize))) }
 
@@ -23,7 +23,7 @@ pub overwritten :: Frame -> usize -> bool {
 
 pub lookup :: Table -> Text -> Option(NativePlan.Definition) {
     (Table(entries, _), name) => match {
-        (Info(item, _, _)) => Some(item),
+        (Info(item, _, _, _)) => Some(item),
     }(Dict.get(entries, name)?),
 }
 
@@ -44,16 +44,13 @@ site :: NativePlan.Plan -> Ir.Body -> Dict.Map(usize, Ir.Instruction) -> Dict.Ma
     usize,
     Text
 ) {
-    // Specialized array loops own their input even when the library
+    // Specialized consumers own their input even when the library
     // fallback only reads it. Never borrow across that ABI boundary.
     (_, _, reducers, m, Ir.Instruction(_, _, Ir.Direct(c), args, _)) if (
-        match {
-            (Some((key, _)), Some(fnValue)) => startsWith("#list.", key) == false && Dict.contains(
-                reducers,
-                Ir.reg(fnValue)
-            ),
-            (_, _) => false,
-        }(Folds.loop(c), Array.get(args, 0))
+        !Dict.isEmpty(reducers) && match {
+            (Some((key, _))) => !startsWith("#list.", key) && Dict.contains(reducers, Folds.register(c, args)),
+            (None) => false,
+        }(Folds.loop(c))
     ) => m,
     (plan, b, _, m, Ir.Instruction(at, d, op, args, u)) => match {
         (Some(instance)) => match {
@@ -64,13 +61,18 @@ site :: NativePlan.Plan -> Ir.Body -> Dict.Map(usize, Ir.Instruction) -> Dict.Ma
     }(target(plan, b, Ir.Instruction(at, d, op, args, u))),
 }
 
-index :: bool -> Layout.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> NativePlan.Definition -> Result(
+source :: NativePlan.Instance -> Text {
+    (NativePlan.Instance(key, _, _)) => key,
+}
+
+pub index :: bool -> Storage.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> NativePlan.Definition -> Result(
     Ir.Error,
     Dict.Map(Text, Info)
 ) {
-    (reuse, layout, plan, m, NativePlan.Definition(name, instance, b)) => {
+    (reuse, storage, plan, m, NativePlan.Definition(name, instance, b)) => {
+        order := Flow.order(b)?;
         body := match {
-            (true) => NativeMoves.schedule(layout, b),
+            (true) => NativeMoves.ordered(Storage.of(storage), source(instance), b, order),
             (false) => Ok(b),
         }(reuse)?;
         reducers := Folds.loops(NativePlan.program(plan), body);
@@ -79,7 +81,8 @@ index :: bool -> Layout.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> Na
             Dict.insert(
                 m,
                 name,
-                Info(NativePlan.Definition(name, instance, body), sites, Flow.order(body)?)
+                Info(NativePlan.Definition(name, instance, body), sites, order,
+                    ValueAbi.tailMode(storage, body, name, source(instance), sites))
             )
         )
     },
@@ -96,10 +99,14 @@ edge :: Ir.Body -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
     ),
 }
 
-sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(
+// Follow ownership requirements back through tuples in definition order
+// reversed. A tuple used solely by readers can borrow its reference fields.
+// A tuple that escapes still requires each component to be owned.
+sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Ir.Instruction -> Set.Set(usize) -> Set.Set(
     usize
 ) {
-    (known, sites, used, Ir.Instruction(_, d, op, args, _)) if (LlvmFlow.borrow(op) == false) => {
+    (_, _, Ir.Instruction(_, d, Ir.Tuple, _, _), used) if (!Set.contains(used, d)) => used,
+    (known, sites, Ir.Instruction(_, d, op, args, _), used) if (LlvmFlow.borrow(op) == false) => {
         start := match {
             (Ir.Construct(_, Some(v))) => insert(used, Ir.reg(v)),
             (_) => used,
@@ -125,11 +132,11 @@ sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize
             },
         }(Dict.get(sites, d))
     },
-    (_, _, used, _) => used,
+    (_, _, _, used) => used,
 }
 
 consumed :: Dict.Map(Text, Set.Set(usize)) -> Info -> Set.Set(usize) {
-    (known, Info(NativePlan.Definition(_, _, b), sites, order)) => fold(
+    (known, Info(NativePlan.Definition(_, _, b), sites, order, mode)) => fold(
         fn(used, i) {
             block := Ir.block(b, i);
             needs := match {
@@ -138,54 +145,78 @@ consumed :: Dict.Map(Text, Set.Set(usize)) -> Info -> Set.Set(usize) {
                 (Ir.Branch(_, _, a, c)) => edge(b, edge(b, used, a), c),
                 (_) => used,
             }(Ir.end(block));
-            fold(sink(known, sites), needs, Ir.code(block))
+            Array.foldRight(sink(known, sites), needs, Ir.code(block))
         },
-        empty(),
+        match (mode) {
+            (ValueAbi.ValueLoop(owned)) => owned,
+            (_) => empty(),
+        },
         reverse(order)
     ),
 }
 
 entry :: Info -> Array(usize) {
-    (Info(NativePlan.Definition(_, _, b), _, _)) => Ir.params(Ir.block(b, 0)),
+    (Info(NativePlan.Definition(_, _, b), _, _, _)) => Ir.params(Ir.block(b, 0)),
 }
 
-summary :: Dict.Map(Text, Set.Set(usize)) -> (Text, Info) -> Dict.Map(Text, Set.Set(usize)) {
-    (known, (name, info)) => {
+// Consumption is monotone. Changes can affect only direct callers, so
+// schedule those instead of rescanning every block in every iteration.
+callers :: Dict.Map(Text, Set.Set(Text)) -> Text -> Info -> Dict.Map(Text, Set.Set(Text)) {
+    (graph, name, Info(_, sites, _, _)) => fold(fn(m, target) {
+        Dict.insert(m, target, insert(Dict.get(m, target) orelse empty(), name))
+    }, graph, Dict.values(sites)),
+}
+
+pub summary :: Dict.Map(Text, Set.Set(usize)) -> Info -> Set.Set(usize) {
+    (known, info) => {
         used := consumed(known, info);
-        next := fold(
+        fold(
             match {
                 (xs, (i, r)) if (Set.contains(used, r)) => insert(xs, i),
                 (xs, _) => xs,
             },
             empty(),
             Items.indexed(entry(info))
-        );
-        match {
-            (true) => known,
-            (false) => Dict.insert(known, name, next),
-        }(next == (Dict.get(known, name) orelse empty()))
+        )
     },
 }
 
 @tailrec
-fix :: Dict.Map(Text, Info) -> Dict.Map(Text, Set.Set(usize)) -> Table {
-    (entries, known) => {
-        next := fold(summary, known, Dict.entries(entries));
-        match {
-            (true) => Table(entries, next),
-            (false) => fix(entries, next),
-        }(known == next)
+fix :: Dict.Map(Text, Info) -> Dict.Map(Text, Set.Set(Text)) -> Dict.Map(Text, Set.Set(usize)) ->
+    Array(Text) -> Table {
+    (entries, _, known, []) => Table(entries, known),
+    (entries, graph, known, work) => {
+        (after, more) := fold(match {
+            ((state, dirty), name) => match (Dict.get(entries, name)) {
+                (Some(info)) => {
+                    next := summary(state, info);
+                    match (next == (Dict.get(state, name) orelse empty())) {
+                        (true) => (state, dirty),
+                        (false) => {
+                            affected := Dict.get(graph, name) orelse empty();
+                            (Dict.insert(state, name, next), fold(insert, dirty, Set.toArray(affected)))
+                        },
+                    }
+                },
+                (None) => (state, dirty),
+            },
+        }, (known, empty()), work);
+        fix(entries, graph, after, Set.toArray(more))
     },
 }
 
-pub analyze :: Layout.Context -> NativePlan.Plan -> bool -> Result(Ir.Error, Table) {
-    (layout, plan, reuse) => {
+pub propagate :: Dict.Map(Text, Info) -> Dict.Map(Text, Set.Set(usize)) -> Table {
+    (entries, known) => fix(entries, Dict.foldLeft(callers, Dict.empty(), entries), known, Dict.keys(entries)),
+}
+
+pub analyze :: Storage.Context -> NativePlan.Plan -> bool -> Result(Ir.Error, Table) {
+    (storage, plan, reuse) => {
         entries := Array.tryFold(
-            index(reuse, layout, plan),
+            index(reuse, storage, plan),
             Dict.empty(),
             NativePlan.definitions(plan)
         )?;
-        Ok(fix(entries, Dict.empty()))
+        Ok(propagate(entries, Dict.empty()))
     },
 }
 
@@ -213,6 +244,12 @@ live :: Array(Text) -> usize -> bool {
 }
 
 view :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    // Every pointer must be backed by a loan that spans this call.
+    // A mixed tuple owns its fields and retains the borrowed ones.
+    (repr, used, rs, Ir.Instruction(_, d, Ir.Tuple, vs, _)) if (
+        !Set.contains(used, d) && live(repr, d) &&
+        Array.all(v => Set.contains(rs, Ir.reg(v)) || !live(repr, Ir.reg(v)), vs)
+    ) => insert(rs, d),
     (repr, used, rs, Ir.Instruction(_, d, op, vs, _)) if (
         projected(op) && Set.contains(rs, Llvm.arg(vs, 0)) && Set.contains(used, d) == false && live(
             repr,
@@ -317,9 +354,9 @@ local :: Table -> Text -> Array(Text) -> Array(usize) -> Info -> Frame {
         name,
         repr,
         mask,
-        Info(NativePlan.Definition(symbol, instance, b), sites, order)
+        Info(NativePlan.Definition(symbol, instance, b), sites, order, mode)
     ) => {
-        info := Info(NativePlan.Definition(symbol, instance, b), sites, order);
+        info := Info(NativePlan.Definition(symbol, instance, b), sites, order, mode);
         params := entry(info);
         roots := Items.set(Array.filterMap(i => Array.get(params, i), mask));
         (rs, _) := match {
@@ -343,7 +380,9 @@ pub frame :: Table -> Text -> Array(Text) -> Array(usize) -> Result(Ir.Error, Fr
 }
 
 pub readOnly :: Table -> Text -> usize -> bool {
-    (Table(entries, known), name, i) => Dict.contains(entries, name) && Set.contains(
+    // A sparse emission plan also has an explicit summary for every
+    // unchanged symbol, including those that consume no arguments.
+    (Table(entries, known), name, i) => (Dict.contains(entries, name) || Dict.contains(known, name)) && Set.contains(
         Dict.get(known, name) orelse empty(),
         i
     ) == false,

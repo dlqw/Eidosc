@@ -1,23 +1,14 @@
-resource :: Catalog.World -> Eval.Site -> Text -> Result(Eval.Error, Value.Data) {
-    (world, Eval.Site(name, at), key) => {
+resource :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Result(Eval.Error, (Eval.State, Value.Data)) {
+    (ctx, state, Eval.Site(name, at), key) => {
         owner := Array.get(Text.split("$lambda", name), 0) orelse name;
-        items := match {
-            (Some(Catalog.Symbol(Library.Decl(_, Project.Unit(_, _, _, _, assets), _, _), _, _))) => assets,
-            (_) => [],
-        }(Catalog.get(world, owner));
-        match {
-            (Some((_, text))) => Ok(Value.String(text)),
+        match (MacroCache.resource(Eval.program(ctx), owner, key)) {
+            (Some(text)) => Ok((
+                Eval.dependency(state, Eval.Resource(owner, key)), Value.String(text)
+            )),
             (None) => Err(
                 Eval.Error(name, at, "E502", Text.concat(["undeclared macro resource ", key]))
             ),
-        }(
-            Array.find(
-                match {
-                    ((k, _)) => k == key,
-                },
-                items
-            )
-        )
+        }
     },
 }
 
@@ -32,12 +23,20 @@ build :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Text -> Valu
         ("Syntax.integer", Value.Small(n)) => Ok(
             SyntaxValues.node(origin, Tree.Literal, show(n), [])
         ),
+        ("Syntax.textTable", Value.Syntax(key)) =>
+            SyntaxIndex.build(site, origin, Quotes.fresh(inv, state), key, b),
         ("Syntax.text", Value.String(s)) => Ok(
             SyntaxValues.node(origin, Tree.Literal, Reify.quoted(s), [])
         ),
         ("Syntax.tuple", _) => Ok(
             SyntaxValues.node(origin, Tree.Tuple, "", SyntaxValues.trees(site, a)?)
         ),
+        ("Syntax.letIn", Value.Product(pair)) => {
+            local := SyntaxValues.expect(site, Value.at(pair, 0))?;
+            rhs := SyntaxValues.expect(site, Value.at(pair, 1))?;
+            statement := SyntaxValues.node(origin, Tree.Let, "", [SyntaxValues.pattern(site, local)?, rhs]);
+            Ok(SyntaxValues.node(origin, Tree.Block, "", [statement, SyntaxValues.expect(site, b)?]))
+        },
         ("Syntax.cases", _) => SyntaxValues.cases(site, origin, a),
         ("Syntax.call", Value.Syntax(f)) => Ok(
             SyntaxValues.call(origin, f, SyntaxValues.trees(site, b)?)
@@ -79,23 +78,49 @@ pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Val
             (Eval.Invocation(_, _, n, _, _, _)) => n,
         }(inv);
         match {
-            ("Syntax.resource", _) => Ok((state, resource(Eval.world(ctx), site, Value.raw(a))?)),
+            ("Syntax.resource", _) => resource(ctx, state, site, Value.raw(a)),
             (_, _) if (
                 contains(
                     name,
                     [
                         "Syntax.reflect",
                         "Syntax.fieldName",
+                        "Syntax.fieldRules",
                         "Syntax.jsonNames",
                         "Syntax.jsonDefault",
                         "Syntax.jsonSkip",
                         "Syntax.typeOf",
+                        "Syntax.variantsOf",
                         "Syntax.atField",
                         "Syntax.failField",
                         "Syntax.variants"
                     ]
                 )
-            ) => Ok((state, Reflect.call(inv, site, name, a, b)?)),
+            ) => {
+                value := Reflect.call(inv, site, name, a, b)?;
+                next := Reflect.observe(inv, state, site, name, a, b, value);
+                Ok((next, value))
+            },
+            ("Syntax.textCases" | "Syntax.textLevels", Value.Syntax(tokens)) => {
+                // Charge the whole token stream up front. The resulting tree
+                // still participates in the same syntax and spelling budgets.
+                next := Eval.spend(site, state, size(Tree.parts(tokens)))?;
+                expression := SyntaxTables.build(inv, next, site, origin, name, tokens, b)?;
+                Ok((Quotes.account(site, next, expression)?, Value.Syntax(expression)))
+            },
+            ("Syntax.literalText", Value.Syntax(n)) => match (
+                Tree.form(n) == Tree.Literal && Text.startsWith("\"", Tree.value(n))
+            ) {
+                (true) => Ok((state, Value.optional(Some(Value.String(Value.unquote(Tree.value(n))))))),
+                (false) => Ok((state, Value.optional(None))),
+            },
+            ("Syntax.literalInteger", Value.Syntax(n)) => {
+                parsed := match (Tree.form(n)) {
+                    (Tree.Literal) => parseInt(Tree.value(n)),
+                    (_) => None,
+                };
+                Ok((state, Value.optional(map(x => Value.Small(Int.wrapCast(x)), parsed))))
+            },
             ("Syntax.isLiteral", Value.Syntax(n)) => Ok(
                 (state, Value.Truth(Tree.form(n) == Tree.Literal))
             ),

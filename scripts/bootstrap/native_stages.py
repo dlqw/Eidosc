@@ -5,7 +5,10 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {
@@ -20,26 +23,101 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def build_stage(compiler: Path, root: Path, folder: Path, target: str) -> tuple[Path, Path]:
+    env = dict(os.environ, EIDOS_SYSROOT=str(root), EIDOS_RUNTIME_ROOT=str(root))
+    flags = ["--locked", "--offline", "--no-cache", "--target", TARGETS[target]]
+    runtime = folder / "runtime.o"
+    binary = folder / ("eidosc.exe" if target == "win64" else "eidosc")
+    for project, options, path in [
+        (f"runtime/native/{target}", ["--freestanding", "--emit", "runtime"], runtime),
+        ("compiler", ["--standalone", "--runtime-object", runtime], binary),
+    ]:
+        subprocess.run([compiler, "build", project, *flags, *options, "-o", path],
+                       stdin=subprocess.DEVNULL, env=env, cwd=root, check=True)
+    return runtime, binary
+
+
+def needs_byte_bridge(seed: Path, target: str, env: dict[str, str]) -> bool:
+    """Some 1.10 seeds have the macro API but only byte-sized platform operations."""
+    probe = subprocess.run(
+        [seed, "check", f"runtime/native/{target}", "--locked", "--offline", "--no-cache"],
+        cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    # Leave other errors to the normal build, which shows the original
+    # diagnostics. A bridge still has to compile the entire current runtime.
+    return probe.returncode != 0 and any(
+        b"bytes.eidos:" in line and b"[E401]" in line
+        for line in probe.stderr.splitlines()
+    )
+
+
+def legacy_sources(root: Path, *, legacy_macros: bool = True) -> None:
+    """Build the transition compiler in a private sysroot."""
+    for directory in ["compiler", "runtime/native", "stdlib", "src/llvm"]:
+        shutil.copytree(ROOT / directory, root / directory, ignore=shutil.ignore_patterns("target"))
+    for name in ["builtins.txt", "prelude.eidos"]:
+        shutil.copyfile(ROOT / "src" / name, root / "src" / name)
+
+    # Only stage zero uses the byte-at-a-time implementation. The compiler
+    # it produces knows the new platform operations and rebuilds the runtime
+    # from the checkout before linking stage one.
+    shutil.copyfile(Path(__file__).with_name("legacy_bytes.eidos"), root / "runtime/native/bytes.eidos")
+    if not legacy_macros:
+        return
+
+    # Earlier seeds have a fixed list of prelude files. Only the binary
+    # derives are needed to compile the compiler. Validation uses reflection
+    # primitives the bridge itself will provide to the next stage.
+    lib = root / "stdlib"
+    with (lib / "collections.eidos").open("ab") as stream:
+        stream.write(b"\n" + (lib / "binary.eidos").read_bytes())
+    shutil.copyfile(Path(__file__).with_name("legacy_macros.eidos"), lib / "syntax.eidos")
+    derive = lib / "derive.eidos"
+    codecs, marker, _ = derive.read_bytes().partition(b"ValidationDerivation :: module")
+    if not marker:
+        raise SystemExit("Cannot locate the boundary of the legacy derive library")
+    derive.write_bytes(codecs)
+
+    # Stage zero only builds native programs. It has no protocol stream
+    # to protect and runs tools with stdin already closed. Its old backend
+    # cannot interpret the new float conversions. Keep the interpreter's
+    # explicit unsupported-operation error rather than approximating bits.
+    system = lib / "system.eidos"
+    data = system.read_bytes()
+    for new, old in [(b"invokeTool(", b"invoke("), (b"invokeCapture(", b"invokeOutput(")]:
+        if data.count(new) != 1:
+            raise SystemExit("Unexpected process API in the legacy system library")
+        data = data.replace(new, old)
+    system.write_bytes(data)
+    primitive = root / "compiler/src/primitive.eidos"
+    data, count = re.subn(rb'^    \(_, "Float\.(?:bits|fromBits)(?:32|64)",[^\n]*\n', b"",
+                          primitive.read_bytes(), flags=re.MULTILINE)
+    if count != 4:
+        raise SystemExit("Unexpected float interpreter in the legacy compiler")
+    primitive.write_bytes(data)
+
+
 def rebuild(seed: Path, target: str, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=False)
-    name = "eidosc.exe" if target == "win64" else "eidosc"
     env = dict(os.environ, EIDOS_SYSROOT=str(ROOT), EIDOS_RUNTIME_ROOT=str(ROOT))
-    flags = ["--locked", "--offline", "--no-cache", "--target", TARGETS[target]]
-    compiler = seed
+    banner = subprocess.check_output([seed, "--version"], env=env, cwd=ROOT, text=True)
+    with tempfile.TemporaryDirectory(prefix="eidos-stage0-") as temporary:
+        compiler = seed
+        legacy_macros = re.match(r"eidosc 1\.[789]\.", banner) is not None
+        if legacy_macros or needs_byte_bridge(seed, target, env):
+            root = Path(temporary)
+            legacy_sources(root, legacy_macros=legacy_macros)
+            _, compiler = build_stage(seed, root, root, target)
+        fixed_point(compiler, target, output, env)
+
+
+def fixed_point(compiler: Path, target: str, output: Path, env: dict[str, str]) -> None:
     version = None
     previous = None
     for stage in range(1, 4):
         folder = output / f"stage{stage}"
         folder.mkdir()
-        runtime = folder / "runtime.o"
-        binary = folder / name
-        for project, options, path in [
-            (f"runtime/native/{target}", ["--freestanding", "--emit", "runtime"], runtime),
-            ("compiler", ["--standalone", "--runtime-object", runtime], binary),
-        ]:
-            subprocess.run([compiler, "build", project, *flags, *options, "-o", path],
-                           env=env, cwd=ROOT, check=True)
-        compiler = binary
+        runtime, compiler = build_stage(compiler, ROOT, folder, target)
         current = subprocess.check_output([compiler, "--version"], env=env, cwd=ROOT, text=True)
         if version is not None and version != current:
             raise SystemExit("Compiler version changed between rebuilds")

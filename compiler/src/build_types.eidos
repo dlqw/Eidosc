@@ -1,0 +1,524 @@
+// A saved type is bound to the resolved source and its recursive group.
+// Check the names and layouts each group actually used against the new
+// catalog. A changed implementation with the same interface stops here.
+use IrCodec.{array, string, readArray, readString};
+use Text.concat;
+
+Row :: union { Row(Text, Text, Evidence.Proof, Text) }
+// Persist the stable catalog separately from the exact interface. Only
+// declaration signatures in the ordinary private rows may vary within it.
+// The set of changed signatures belongs to the current transition only.
+Checks :: union { Checks(Text, (Text, Text), Set.Set(Text)) }
+Image :: union { Image(Text, Text, Evidence.Shapes, Dict.Map(Text, Row), Checks) }
+pub Update :: opaque union {
+    Skip,
+    Update(Text, Image, Dict.Map(Text, Evidence.Proof), Text, usize, Array(Text))
+}
+
+pub stats :: Update -> Text {
+    (Skip) => "",
+    (Update(_, Image(_, _, _, records, _), _, _, hits, _)) => concat([
+        " typeFunctions=", show(size(records)), " reusedTypeFunctions=", show(hits),
+        " inferredTypeFunctions=", show(size(records) - hits)
+    ]),
+}
+
+pub reasons :: Update -> Array(Text) {
+    (Skip) => ["contextual or compile-time evaluation requires a full check"],
+    (Update(_, _, _, _, _, messages)) => messages,
+}
+
+pub native :: Text -> Update -> Text {
+    (_, Update(_, _, _, scope, _, _)) => scope,
+    (fallback, _) => fallback,
+}
+
+// Callback entries add the signatures read by the owner and its targets.
+pub interface :: Update -> Option(Text) {
+    (Update(_, Image(_, _, _, _, Checks(scope, _, _)), _, _, _, _)) if (scope != "") => Some(scope),
+    (_) => None,
+}
+
+callee :: Ir.Instruction -> Option(Text) {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, _, _)) | Ir.Partial(Ir.Callee(k, _, _)), _, _)) => Some(k),
+    (_) => None,
+}
+
+pub affected :: Set.Set(Text) -> Ir.Body -> bool {
+    (changed, body) => Ir.anyInstruction(op => match (callee(op)) {
+        (Some(k)) => Set.contains(changed, k),
+        (None) => false,
+    }, body),
+}
+
+pub calls :: Update -> Ir.Body -> Array(u8) -> Array(u8) {
+    (Update(_, Image(_, _, _, records, _), _, _, _, _), body, bytes) => fold(fn(out, k) {
+        match (Dict.get(records, k)) {
+            (Some(Row(_, sig, _, _))) => string(out, sig),
+            (None) => string(out, ""),
+        }
+    }, bytes, Array.filterMap(callee, TailCalls.code(body))),
+    (_, _, bytes) => bytes,
+}
+
+pub fragments :: Update -> Option((Text, Evidence.Shapes)) {
+    (Update(key, Image(_, _, shapes, _, _), _, _, _, _)) => Some((key, shapes)),
+    (Skip) => None,
+}
+
+writeRow :: Array(u8) -> (Text, Row) -> Array(u8) {
+    (out, (k, Row(hash, sig, proof, data))) => {
+        header := string(string(string(out, k), hash), sig);
+        string(Evidence.write(header, proof), data)
+    },
+}
+
+readRow :: IrCodec.Input -> Option((IrCodec.Input, (Text, Row))) {
+    (input) => {
+        (a, k) := readString(input)?;
+        (b, hash) := readString(a)?;
+        (c, sig) := readString(b)?;
+        (d, proof) := Evidence.read(c)?;
+        (e, text) := readString(d)?;
+        Some((e, (k, Row(hash, sig, proof, text))))
+    },
+}
+
+pub verified :: Update -> (Text, Text, Set.Set(Text)) {
+    (Update(_, Image(_, _, _, _, Checks(_, (raw, saturated), changed)), _, _, _, _)) =>
+        (raw, saturated, changed),
+    (Skip) => ("", "", Set.empty()),
+}
+
+pub publish :: BuildStore.Store -> Text -> (Text, Text) -> Update ->{IO} () {
+    (BuildStore.Slot(root, path, _, inputs, _), output, receipts,
+        Update(key, Image(shape, stamp, Evidence.Shapes(types), rows, Checks(scope, _, _)), _, _, _, _)) => {
+        header := IrCodec.section(string(string(string([], shape), stamp), scope), receipts);
+        head := array(IrCodec.section, header, Dict.entries(types));
+        data := Text.fromBytes(array(writeRow, head, Dict.entries(rows))) orelse "";
+        _ := CheckStore.save(root, inputs.append(output), concat([path, ".types"]), key, data);
+        ()
+    },
+    (_, _, _, _) => (),
+}
+
+table :: Array((Text, a)) -> Dict.Map(Text, a) {
+    (rows) => fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows),
+}
+
+load :: Option(Text) -> Text ->{IO} Option(Image) {
+    (None, _) => None,
+    (Some(path), key) => {
+        data := CheckStore.read(concat([path, ".types"]), key, 134217728)?;
+        (a, shape) := readString(IrCodec.start(data))?;
+        (b, stamp) := readString(a)?;
+        (d, scope) := readString(b)?;
+        (next, receipts) := IrCodec.readSection(d)?;
+        (c, layouts) := readArray(IrCodec.readSection, next)?;
+        (end, rows) := readArray(readRow, c)?;
+        indexed := table(rows);
+        match (IrCodec.done(end) && size(indexed) == size(rows)) {
+            (true) => Some(Image(shape, stamp, Evidence.Shapes(table(layouts)), indexed, Checks(scope, receipts, Set.empty()))),
+            (false) => None,
+        }
+    },
+}
+
+pub stamp :: Update -> Text -> Option((Text, Text)) {
+    (Update(_, Image(_, _, _, records, _), _, _, _, _), name) => match (Dict.get(records, name)?) {
+        (Row(_, _, _, "")) => None,
+        (Row(hash, _, proof, data)) => Some((concat([hash, Evidence.stamp(proof)]), data)),
+    },
+    (_, _) => None,
+}
+
+pub dependencies :: Update -> Text -> Text {
+    (Update(_, Image(_, _, _, records, _), extra, _, _, _), name) => match (Dict.get(records, name)) {
+        (Some(Row(_, _, proof, _))) => Evidence.stamp(proof),
+        (None) => Option.map(Evidence.stamp, Dict.get(extra, name)) orelse "",
+    },
+    (_, _) => "",
+}
+
+// A changed edge can split an old recursive group. Its unchanged
+// members must be re-inferred too. Conversely, a new edge to an
+// independent group with the same scheme cannot affect its callers.
+component :: Dict.Map(Text, Text) -> Array(Text) -> Dict.Map(Text, Text) {
+    (out, [_]) => out,
+    (out, keys) => {
+        id := Digest.hex(Digest.hash(IrCodec.array(string, [], keys)));
+        fold(fn(m, k) { Dict.insert(m, k, id) }, out, keys)
+    },
+}
+
+digest :: Text -> Text -> Library.Decl -> Text {
+    (key, group, Library.Decl(_, Project.Unit(_, _, _, src, _), _, n)) => {
+        header := string(string(string([], key), group), src.path);
+        Digest.hex(Digest.hash(TypeCodec.relative(Tree.start(n), header, n)))
+    },
+}
+
+encode :: Catalog.World -> Library.Decl -> Typed.Definition -> Text {
+    (world, d, Typed.Definition(decl, n, t, bounds, facts, constants)) if (
+        Dict.isEmpty(constants)
+    ) => match (Catalog.get(world, Library.key(d))) {
+        (Some(sym)) => {
+            def := Typed.Definition(decl, n, t, bounds, facts, constants);
+            TypeCodec.encode(d, Catalog.scheme(sym), def)
+        },
+        (None) => "",
+    },
+    (_, _, _) => "",
+}
+
+signature :: Catalog.World -> Text -> Text {
+    (world, k) => match (Catalog.get(world, k)) {
+        (Some(sym)) => Digest.hex(Digest.hash(Evidence.interface([], k, sym))),
+        (None) => "",
+    },
+}
+
+proof :: Evidence.Shapes -> Catalog.World -> Library.Decl -> Typed.Definition -> Evidence.Proof {
+    (shapes, w, d, def) => Evidence.certify(shapes, w, Evidence.uses(shapes, w, d, def)),
+}
+
+types :: Array(Text) -> Text -> Row -> Array(Text) {
+    (xs, _, Row(_, _, p, _)) => Items.concat(xs, Evidence.types(p)),
+}
+
+changedType :: Evidence.Shapes -> Evidence.Shapes -> Text -> bool {
+    (Evidence.Shapes(before), Evidence.Shapes(after), k) => Dict.get(before, k) != Dict.get(after, k),
+}
+
+changedCall :: Dict.Map(Text, Row) -> Dict.Map(Text, Row) -> Text -> bool {
+    (old, rows, k) => match (Dict.get(old, k), Dict.get(rows, k)) {
+        (Some(Row(_, a, _, _)), Some(Row(_, b, _, _))) => a != b,
+        (None, None) => false,
+        (_, _) => true,
+    },
+}
+
+cause :: Evidence.Shapes -> Evidence.Shapes -> Dict.Map(Text, Row) -> Dict.Map(Text, Row) ->
+    Text -> Row -> Text {
+    (a, b, previous, rows, k, Row(hash, _, _, _)) => match (Dict.get(previous, k)) {
+        (None) => concat([k, " new declaration"]),
+        (Some(Row(old, _, _, _))) if (hash != old) => concat([k, " body or recursive group changed"]),
+        (Some(Row(_, _, Evidence.Proof(Evidence.Uses(ts, refs), _, _), _))) =>
+            match (Array.find(changedType(a, b), ts), Array.find(changedCall(previous, rows), refs)) {
+                (Some(name), _) => concat([k, " depends on changed declaration ", name]),
+                (_, Some(name)) => concat([k, " depends on changed signature ", name]),
+                (_, _) => concat([k, " requires fresh type evidence"]),
+            },
+    },
+}
+
+reasonsFor :: Evidence.Shapes -> Dict.Map(Text, Row) -> Set.Set(Text) -> Option(Image) -> Array(Text) {
+    (_, _, _, None) => ["no matching type record"],
+    (shapes, rows, reused, Some(Image(_, _, old, before, _))) => {
+        dirty := filter(k => !Set.contains(reused, k), Dict.keys(rows));
+        fresh := Array.filterMap(fn(k) {
+            Some(cause(old, shapes, before, rows, k, Dict.get(rows, k)?))
+        }, dirty);
+        removed := map(k => concat([k, " removed declaration"]),
+            filter(k => !Dict.contains(rows, k), Dict.keys(before)));
+        Items.concat(Evidence.changes(old, shapes), Items.concat(fresh, removed))
+    },
+}
+
+// The IR of a function does not record its linkage. A change to pub,
+// @export or the host ABI can leave every instruction and type identical
+// while changing roots, symbol names, wrappers or calls into foreign code.
+// Use the same boundary on the CLI and in a resident build.
+boundary :: Catalog.World -> Text {
+    (Catalog.World(names, _, _, _)) => Digest.hex(Digest.hash(Dict.foldLeft(match {
+        (out, k, Catalog.Symbol(_, n, _)) if (Tree.form(n) == Tree.Foreign) =>
+            string(string(out.append(0), k), concat(CheckStore.node([], n))),
+        (out, k, Catalog.Symbol(d, n, _)) if (
+            Tree.form(n) == Tree.Function && Library.origin(d) == Library.User
+        ) => {
+            flags := filter(p => Tree.form(p) == Tree.Public || Tree.form(p) == Tree.Attribute, Tree.parts(n));
+            match (isEmpty(flags)) {
+                (true) => out,
+                (false) => string(string(out.append(1), k), concat(fold(CheckStore.node, [], flags))),
+            }
+        },
+        (out, _, _) => out,
+    }, [], names))),
+}
+
+// Methods, constructors, layouts, library entries and annotated functions
+// remain part of the shared scope. Include all unresolved or unrecorded
+// declarations too, so that only complete private signatures can move.
+local :: Dict.Map(Text, Row) -> Library.Decl -> bool {
+    (rows, d) => Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function &&
+        !Text.startsWith("#", Library.key(d)) &&
+        !Library.has(Tree.Public, Library.node(d)) && !Library.has(Tree.Attribute, Library.node(d)) &&
+        Dict.contains(rows, Library.key(d)),
+}
+
+context :: Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) -> Text {
+    (key, decls, Catalog.World(names, _, _, _), rows) => {
+        shape := CheckStore.context(key, filter(d => !local(rows, d), decls));
+        Digest.hex(Digest.hash(Dict.foldLeft(match {
+            (out, k, Catalog.Symbol(d, n, _)) if (Tree.form(n) == Tree.Function && local(rows, d) && k == Library.key(d)) => out,
+            (out, k, sym) => Evidence.interface(out, k, sym),
+        }, Text.bytes(shape), names)))
+    },
+}
+
+checks :: Text -> Text -> Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) ->
+    Option(Image) -> Checks {
+    (_, shape, stamp, _, _, _, Some(Image(before, old, _, _, ids))) if (
+        before == shape && old == stamp && stamp != ""
+    ) => ids,
+    (key, _, _, decls, world, rows, prior) => {
+        scope := context(key, decls, world, rows);
+        match (prior) {
+            (Some(Image(_, _, _, previous, Checks(old, receipts, _)))) if (scope == old) => {
+                keys := Items.concat(Dict.keys(previous), Dict.keys(rows));
+                changed := Items.set(filter(changedCall(previous, rows), keys));
+                Checks(scope, receipts, changed)
+            },
+            (_) => Checks(scope, ("", ""), Set.empty()),
+        }
+    },
+}
+
+records :: Text -> Text -> Text -> Array(Library.Decl) -> Evidence.Shapes -> Groups.Checked -> Dict.Map(Text, (Library.Decl, Text)) ->
+    Option(Image) -> Set.Set(Text) -> Update {
+    (key, shape, stamp, decls, shapes, Groups.Checked(world, defs), inputs, prior, restored) => {
+        previous := match (prior) {
+            (Some(Image(_, _, _, rows, _))) => rows,
+            (None) => Dict.empty(),
+        };
+        rows := Dict.foldLeft(match {
+            (out, name, (decl, hash)) => match (Set.contains(restored, name), Dict.get(previous, name)) {
+                (true, Some(row)) => Dict.insert(out, name, row),
+                (_, _) => match (Dict.get(defs, name)) {
+                    (Some(def)) => {
+                        p := proof(shapes, world, decl, def);
+                        item := Row(hash, signature(world, name), p, encode(world, decl, def));
+                        Dict.insert(out, name, item)
+                    },
+                    (None) => out,
+                },
+            },
+        }, Dict.empty(), inputs);
+        // Methods are independently checked, never restored as ordinary
+        // functions. Their layout still belongs to both IR and native code.
+        extra := Dict.foldLeft(fn(out, k, d) {
+            match (Dict.contains(rows, k)) {
+                (true) => out,
+                (false) => Dict.insert(out, k, proof(shapes, world, Typed.decl(d), d)),
+            }
+        }, Dict.empty(), defs);
+        used := Dict.foldLeft(fn(xs, _, p) { Items.concat(xs, Evidence.types(p)) },
+            Dict.foldLeft(types, [], rows), extra);
+        nativeKey := concat([key, Evidence.layouts(shapes, Items.sortedUnique(used)), boundary(world)]);
+        notes := reasonsFor(shapes, rows, restored, prior);
+        verified := checks(key, shape, stamp, decls, world, rows, prior);
+        Update(key, Image(shape, stamp, shapes, rows, verified), extra, nativeKey, size(restored), notes)
+    },
+}
+
+// A typed macro must observe the types inferred in this compilation.
+// Revisit its enclosing group, while retaining the proofs of other groups.
+supported :: Library.Decl -> bool {
+    // Compile-time evaluation is itself a macro call.
+    (d) => !Groups.contextual(d) &&
+        !Tree.anyWhere(Tree.unquoted, n => Tree.form(n) == Tree.MacroCall, Library.node(d)),
+}
+
+typedCall :: Library.Decl -> bool {
+    (d) => Library.origin(d) == Library.User &&
+        Tree.anyWhere(Tree.unquoted, n => Tree.form(n) == Tree.TypedCall, Library.node(d)),
+}
+
+restore :: Dict.Map(Text, Row) -> Dict.Map(Text, Groups.Saved) ->
+    Text -> (Library.Decl, Text) -> Dict.Map(Text, Groups.Saved) {
+    (previous, items, key, (decl, hash)) => match (Dict.get(previous, key)) {
+        (Some(Row(old, _, _, data))) if (hash == old && data != "" && !typedCall(decl)) => {
+            match (TypeCodec.decode(decl, data)) {
+                (Some(item)) => Dict.insert(items, key, item),
+                (None) => items,
+            }
+        },
+        (_) => items,
+    },
+}
+
+valid :: Evidence.Shapes -> Dict.Map(Text, Row) -> Catalog.World -> Text -> bool {
+    (shapes, rows, world, k) => match (Dict.get(rows, k)) {
+        (Some(Row(_, _, p, _))) => Evidence.current(shapes, world, p),
+        (None) => false,
+    },
+}
+
+// A speculative check may have already inferred every caller affected by
+// a new private signature. Accept it only after confirming that everything
+// outside the private rows is unchanged and no restored group reads an
+// edited signature. Otherwise validate in dependency order below.
+isolated :: Text -> Array(Library.Decl) -> Catalog.World -> Set.Set(Text) -> Image -> bool {
+    (key, decls, world, hits, Image(_, _, _, rows, Checks(scope, _, _))) => {
+        edits := Items.set(Array.filterMap(match {
+            ((name, Row(_, sig, _, _))) if (!Set.contains(hits, name) && signature(world, name) != sig) =>
+                Some(name),
+            (_) => None,
+        }, Dict.entries(rows)));
+        !Set.isEmpty(edits) && !Array.any(match {
+            ((name, Row(_, _, Evidence.Proof(Evidence.Uses(_, refs), _, _), _))) =>
+                Set.contains(hits, name) && Array.any(Set.contains(edits), refs),
+        }, Dict.entries(rows)) && context(key, decls, world, rows) == scope
+    },
+}
+
+unchanged :: Text -> Text -> Image -> Catalog.World -> Array(Library.Decl) -> Expand.Pass ->
+    Dict.Map(Text, Groups.Saved) -> Array(Array(Text)) -> Option((Groups.Checked, Set.Set(Text), Text, MacroCache.Cache)) {
+    (key, shape, prior, world, decls, pass, saved, components) => {
+        (expanded, checked, hits) := Result.toOption(
+            Groups.analyzeReuse(world, decls, pass, true, saved, Execution.All, Some(components))
+        )?;
+        match (checked, prior) {
+            (Groups.Checked(after, _), Image(_, stamp, _, _, _)) => {
+                current := ModuleIr.scope(shape, after);
+                match (current == stamp || isolated(key, decls, after, hits, prior)) {
+                    (true) => Some((checked, hits, current, Expand.cache(expanded))),
+                    (false) => None,
+                }
+            },
+        }
+    },
+}
+
+reuse :: Text -> Text -> Evidence.Shapes -> Resolve.Program -> Dict.Map(Text, (Library.Decl, Text)) ->
+    Array(Array(Text)) -> Image -> Option((Groups.Checked, Set.Set(Text), Text, MacroCache.Cache)) {
+    (key, shape, shapes, Resolve.Program(index, decls, pass), inputs, order, Image(before, stamp, old, rows, ids)) => {
+        saved := Dict.foldLeft(restore(rows), Dict.empty(), inputs);
+        program := Resolve.Program(index, decls, pass);
+        initial := Result.toOption(Catalog.build(program))?;
+        w := Result.toOption(Groups.validate(initial, decls))?;
+        fast := match (before == shape) {
+            (true) => unchanged(key, shape, Image(before, stamp, old, rows, ids), w, decls, pass, saved, order),
+            (false) => None,
+        };
+        match (fast) {
+            (Some(answer)) => Some(answer),
+            (None) => {
+                (expanded, checked, reused) := Result.toOption(
+                    Groups.certified(w, decls, pass, true, saved, Execution.All, Some(order), valid(shapes, rows))
+                )?;
+                match (checked) {
+                    (Groups.Checked(after, _)) => Some((checked, reused, ModuleIr.scope(shape, after), Expand.cache(expanded))),
+                }
+            },
+        }
+    },
+}
+
+full :: Text -> Resolve.Program -> Result(
+    Driver.Failure, (Groups.Checked, Set.Set(Text), Text, MacroCache.Cache)
+) {
+    (shape, program) => {
+        (expanded, checked) := Groups.staged(program, true)?;
+        match (checked) {
+            (Groups.Checked(world, _)) => Ok((checked, Set.empty(), ModuleIr.scope(shape, world), Expand.cache(expanded))),
+        }
+    },
+}
+
+// Only a compatible incremental check can carry proof data into a new
+// revision. Accumulate dirty owners between builds, including revisions
+// checked in the editor for which the client never requested native code.
+pub EvidenceCache :: opaque union {
+    Empty,
+    Ready(Evidence.Shapes, Dict.Map(Text, Evidence.Proof), Text, Text, Set.Set(Text))
+}
+
+pub empty :: () -> EvidenceCache { () => Empty }
+
+pub invalidate :: Set.Set(Text) -> EvidenceCache -> EvidenceCache {
+    (_, Empty) => Empty,
+    (dirty, Ready(shapes, proofs, layout, abi, pending)) =>
+        Ready(shapes, proofs, layout, abi, Set.unite(pending, dirty)),
+}
+
+layoutKey :: Evidence.Shapes -> Dict.Map(Text, Evidence.Proof) -> Text {
+    (shapes, proofs) => {
+        names := Dict.foldLeft(fn(xs, _, p) { Items.concat(xs, Evidence.types(p)) }, [], proofs);
+        Evidence.layouts(shapes, Items.sortedUnique(names))
+    },
+}
+
+pub prepare :: Array(Library.Decl) -> Groups.Checked -> EvidenceCache -> EvidenceCache {
+    (decls, Groups.Checked(world, defs), Empty) => {
+        shapes := Evidence.prepare(decls);
+        proofs := Dict.mapValues(fn(_, def) { proof(shapes, world, Typed.decl(def), def) }, defs);
+        Ready(shapes, proofs, layoutKey(shapes, proofs), boundary(world), Set.empty())
+    },
+    (_, Groups.Checked(world, defs), Ready(shapes, proofs, layout, _, pending)) => {
+        (updated, changed) := fold(match {
+            ((out, changed), key) => match (Dict.get(defs, key)) {
+                (None) => (Dict.remove(out, key), true),
+                (Some(def)) => {
+                    fresh := proof(shapes, world, Typed.decl(def), def);
+                    previous := Dict.get(out, key);
+                    same := Option.map(Evidence.types, previous) == Some(Evidence.types(fresh));
+                    (Dict.insert(out, key, fresh), changed || !same)
+                },
+            },
+        }, (proofs, false), Set.toArray(pending));
+        stamp := match (changed) {
+            (true) => layoutKey(shapes, updated),
+            (false) => layout,
+        };
+        Ready(shapes, updated, stamp, boundary(world), Set.empty())
+    },
+}
+
+pub resident :: Text -> EvidenceCache -> Option(Update) {
+    (seed, Ready(shapes, proofs, layout, abi, pending)) if (isEmpty(pending)) => {
+        key := concat(["module-ir-v13", seed]);
+        Some(Update(key, Image("", "", shapes, Dict.empty(), Checks("", ("", ""), Set.empty())), proofs, concat([key, layout, abi]), 0, []))
+    },
+    (_, _) => None,
+}
+
+pub solve :: BuildStore.Store -> Resolve.Program ->{IO} Result(
+    Driver.Failure, (Groups.Checked, Text, Update, MacroCache.Cache)
+) {
+    (BuildStore.Off, program) => {
+        (after, checked) := Groups.staged(program, true)?;
+        Ok((checked, "", Skip, Expand.cache(after)))
+    },
+    (BuildStore.Slot(_, _, journal, _, seed), Resolve.Program(index, decls, pass)) => {
+        program := Resolve.Program(index, decls, pass);
+        key := concat(["module-ir-v13", seed]);
+        shape := CheckStore.context(key, decls);
+        active := filter(d => Library.executable(d, true), decls);
+        match (Array.all(supported, active)) {
+            (false) => {
+                (checked, _, interface, cache) := full(shape, program)?;
+                Ok((checked, interface, Skip, cache))
+            },
+            (true) => {
+                functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, active);
+                components := Groups.order(functions);
+                ids := fold(component, Dict.empty(), components);
+                inputs := fold(fn(table, d) {
+                    name := Library.key(d);
+                    id := Dict.get(ids, name) orelse "";
+                    Dict.insert(table, name, (d, digest(name, id, d)))
+                }, Dict.empty(), functions);
+                shapes := Evidence.prepare(decls);
+                prior := load(BuildStore.analysis(journal), key);
+                result := Option.andThen(reuse(key, shape, shapes, program, inputs, components), prior);
+                (checked, restored, stamp, cache) := match (result) {
+                    (Some(answer)) => Ok(answer),
+                    (None) => full(shape, program),
+                }?;
+                update := records(key, shape, stamp, decls, shapes, checked, inputs, prior, restored);
+                Ok((checked, key, update, cache))
+            },
+        }
+    },
+}
