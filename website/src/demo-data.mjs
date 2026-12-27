@@ -34,19 +34,20 @@ export function snapshot(name, result) {
   throw Error('Unknown demo ' + name)
 }
 
-// Only Ion Relay needs the 1.2 SDK. Keep the other recordings on the
-// compiler used by the browser examples.
-export function runTanksCompiler(...args) {
-  const sdk = process.env.EIDOS_RUNTIME_ROOT || join(root, 'target/eidos-sdk')
+function runCompiler(...args) {
+  const runtime = process.env.EIDOS_RUNTIME_ROOT || join(root, 'target/eidos-sdk')
   const exe = process.platform === 'win32' ? 'eidosc.exe' : 'eidosc'
-  const bundled = join(sdk, 'bin', exe)
-  const compiler = process.env.EIDOSC || (existsSync(bundled) ? bundled : exe)
+  const rebuilt = join(root, 'target/release', exe)
+  const bundled = join(runtime, 'bin', exe)
+  const compiler = process.env.EIDOSC || [rebuilt, bundled].find(existsSync) || exe
   return execFileSync(compiler, args, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, EIDOS_RUNTIME_ROOT: sdk },
+    env: { ...process.env, EIDOS_RUNTIME_ROOT: runtime },
   })
 }
+
+export { runCompiler as runTanksCompiler }
 
 export function recordTanks() {
   const dir = mkdtempSync(join(tmpdir(), 'ion-relay-'))
@@ -57,13 +58,13 @@ export function recordTanks() {
     const build = ['build', 'examples/tanks', '--locked', '--offline']
     const adapter = 'website/src/record-tanks.c'
     if (process.platform === 'linux') {
-      // The 1.2 SDK emits absolute relocations in the game object.
+      // The game object can contain absolute relocations.
       const lib = join(dir, 'tanks.a')
-      runTanksCompiler(...build, '--entry', 'main', '--emit', 'lib', '-o', lib)
+      runCompiler(...build, '--entry', 'main', '--emit', 'lib', '-o', lib)
       exec(process.env.CLANG || 'cc', '-std=c11', '-O2', '-no-pie', adapter, lib, '-o', game)
     } else {
       exec(process.env.CLANG || 'clang', '-std=c11', '-c', adapter, '-o', obj)
-      runTanksCompiler(...build, '--link', obj, '-o', game)
+      runCompiler(...build, '--link', obj, '-o', game)
     }
     const replay = exec(game, '--demo').replaceAll('\r\n', '\n')
     const [header, ...frames] = replay.trimEnd().split('\n')
@@ -91,12 +92,8 @@ export function recordTanks() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const bin = process.env.EIDOSC || join(root, 'target/release', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
   for (const name of demos) {
-    const result = execFileSync(bin, ['run', 'website/demos/' + name + '.eidos'], {
-      cwd: root,
-      encoding: 'utf8',
-    }).trim()
+    const result = runCompiler('run', 'website/demos/' + name + '.eidos').trim()
     writeFileSync(join(root, 'website/data/' + name + '.txt'), snapshot(name, result))
   }
   writeFileSync(join(root, 'website/data/tanks.txt'), recordTanks())

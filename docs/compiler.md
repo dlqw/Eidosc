@@ -120,6 +120,8 @@ python -B scripts/bootstrap/native_stages.py $seed win64 $out
 
 在 Linux 上，我们将使用 `bin/eidosc`，并且会按照本机架构把 `win64` 换成 `linux-x64` 或 `linux-arm64`。系统还需要提供 `ld.lld`。如果旧版本需要过渡编译器，脚本就会先在临时目录中生成它。脚本会在每轮构建时重新生成运行时对象，然后核对第二轮和第三轮的产物，再检查编译器项目。Linux 上生成的编译器位于 `stage3/eidosc`。
 
+使用新编译器时，我们需要把 `EIDOS_SYSROOT` 设为仓库根目录，并把 `EIDOS_RUNTIME_ROOT` 设为构建输出目录下的 `runtime` 目录。脚本已经在这个目录中保存了本机的运行时对象和清单。我们可以用新编译器运行 `doctor` 来检查这两个路径。
+
 ## 从源文件运行程序
 
 [宏编写教程](macros.md)已经给出了表达式宏、局部语法和标准库顺序绑定的完整示例。

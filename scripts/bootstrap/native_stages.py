@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -129,6 +130,16 @@ def fixed_point(compiler: Path, target: str, output: Path, env: dict[str, str]) 
         previous = hashes
     subprocess.run([compiler, "check", "compiler", "--locked", "--offline", "--timings"],
                    cwd=ROOT, env=env, check=True)
+
+    # The seed supplies the first executable only. Subsequent programs must
+    # link the same host runtime that passed the fixed-point check.
+    root = output / "runtime"
+    triple = TARGETS[target]
+    name = f"objects/{triple}/standalone/eidos_format.o"
+    (root / name).parent.mkdir(parents=True)
+    shutil.copyfile(runtime, root / name)
+    manifest = {"format": 1, "host": triple, "files": {name: hashes[0]}}
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

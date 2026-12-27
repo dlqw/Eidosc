@@ -119,6 +119,8 @@ On Linux, use the path to `bin/eidosc`, replace `win64` with `linux-x64` or `lin
 
 The script compares the second and third builds and checks the compiler project. Use `stage3/eidosc` on Linux.
 
+To use the rebuilt compiler, set `EIDOS_SYSROOT` to the repository root and `EIDOS_RUNTIME_ROOT` to the `runtime` directory inside the build output. That directory contains the runtime object for your host and its manifest. Run `doctor` with the rebuilt compiler to check both paths.
+
 To run a standalone SDK from another directory, set `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` to the SDK root. The first locates source files, LLVM fragments and templates for `--emit rust`. The second locates the runtime objects and `manifest.json`. Running Rust output also requires `rustc`.
 
 ## Run a source file
