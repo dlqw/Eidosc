@@ -51,7 +51,7 @@ class Effects(unittest.TestCase):
                              "File.rawPublish File.tryWriteText File.tryWriteBytes File.writeText File.writeBytes"),
             "IO.FileWrite, ..e": ("File.tryWithWrite File.tryWithCreate File.tryWithLock "
                                   "File.withWrite File.withCreate"),
-            "IO.FileWrite, IO.Process": "Process.invokeOutput",
+            "IO.FileWrite, IO.Process": "Process.invokeOutput Process.invokeCapture",
             "IO.Hardware": ("Cpu.spinHint Cpu.memoryBarrier Cpu.disableInterrupts Cpu.enableInterrupts "
                             "Cpu.waitForInterrupt Mmio.read8 Mmio.read16 Mmio.read32 Mmio.read64 "
                             "Mmio.write8 Mmio.write16 Mmio.write32 Mmio.write64 IoPort.read8 IoPort.read16 "
@@ -60,7 +60,7 @@ class Effects(unittest.TestCase):
                           "Memory.rawRead16 Memory.rawWrite16 Memory.rawRead32 Memory.rawWrite32 "
                           "Memory.rawRead64 Memory.rawWrite64"),
             "IO.Network": "Net.request",
-            "IO.Process": "Process.invoke Process.id",
+            "IO.Process": "Process.invoke Process.invokeTool Process.id",
             "IO.Shared": "Async.create Async.change Async.word",
             "IO.Shared, IO.Wait": "Async.park",
             "IO.Sleep": "Thread.sleepMillis",
