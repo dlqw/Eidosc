@@ -274,6 +274,106 @@ main :: () => choose(true);"""
         self.source.write_text("@requireSimd pub id :: a -> a { (x) => x }", encoding="utf-8")
         self.assertIn(b"E602", self.invoke(self.compiler, "check", self.source, expected=1)[1])
 
+    def test_wide_record_updates(self):
+        for width in (8, 64):
+            fields = ", ".join(f"v{i}: Text" for i in range(width - 4))
+            values = ", ".join(f"show(n + {i})" for i in range(width - 4))
+            self.source.write_text(f"""
+Model :: union {{ Model(a: Text, b: Text, ids: Array(i32), parent: Option(Model), {fields}) }}
+make :: i32 -> Model {{
+    (n) => Model(show(n), show(n + 1), [n], None, {values})
+}}
+swap :: Model -> Model {{
+    (m) => m with {{ a = m.b, b = m.a, ids = Array.append(m.ids, 12) }}
+}}
+main :: () {{
+    first := make(5) with {{ parent = Some(make(19)) }};
+    next := swap(first);
+    (first, next, swap(make(9)), swap(next))
+}}
+""", encoding="utf-8")
+            expected = self.invoke(self.compiler, "interpret", self.source)
+            for flags in (["--debug"], [], ["--no-node-reuse"]):
+                with self.subTest(width=width, flags=flags):
+                    _, report = self.invoke(self.compiler, "build", self.source, "--standalone",
+                                            "--no-cache", "--offline", "--memory-report",
+                                            *flags, "-o", self.output)
+                    self.assertEqual(self.invoke(self.output), expected)
+                    if not flags:
+                        self.assertIn(f"changedFields=3/{width} uniqueCopies=0 sharedCopies=1 "
+                                      "payloadBytes=".encode(), report)
+
+    def test_wide_inline_capture(self):
+        fields = ", ".join(f"f{i}: Text" for i in range(24))
+        values = ", ".join(f"show(n + {i})" for i in range(24))
+        self.source.write_text(f"""
+Row :: union {{ Row({fields}) }}
+Choice :: union {{ Blank, Filled(Row, Row) }}
+generate :: i32 -> Row {{ (n) => Row({values}) }}
+flip :: Row -> Row {{ (r) => r with {{ f0 = r.f23, f23 = r.f0 }} }}
+capture :: Row -> (bool -> Choice) {{
+    (r) => fn(active) {{ match (active) {{ (true) => Filled(r, flip(r)), (false) => Blank }} }}
+}}
+main :: () {{
+    r := generate(30);
+    f := capture(r);
+    (f(true), f(false), flip(flip(r)), r)
+}}
+""", encoding="utf-8")
+        expected = self.invoke(self.compiler, "interpret", self.source)
+        for flags in (["--debug"], []):
+            _, report = self.invoke(self.compiler, "build", self.source, "--standalone",
+                                    "--offline", "--memory-report", *flags, "-o", self.output)
+            self.assertIn(b"closure payload payloadBytes=", report)
+            self.assertIn(b"inPlaceCopies=0 distinctCopies=1 payloadBytes=", report)
+            self.assertEqual(self.invoke(self.output), expected)
+
+    def test_incremental_wide_module(self):
+        (self.dir / "Eidos.toml").write_text(
+            '[package]\nname = "partial"\nversion = "0.1.0"\nentry = "main.eidos"\n'
+            '[modules]\nStable = "stable.eidos"\nChanged = "changed.eidos"\n', encoding="utf-8")
+        (self.dir / "main.eidos").write_text(
+            "main :: () => (Stable.mainValue(12), Changed.make(4));", encoding="utf-8")
+        fields = ", ".join(f"f{i}: Text" for i in range(40))
+        values = ", ".join(f"show(x + {i})" for i in range(40))
+        (self.dir / "stable.eidos").write_text(f"""
+Model :: union {{ Model(a: i64, b: i64, parent: Option(Model), {fields}) }}
+press :: Model -> Model {{ (m) => m with {{ a = m.b, b = m.a }} }}
+pub mainValue :: i64 -> i64 {{
+    (x) => press(Model(x, 10, None, {values})).b
+}}
+""", encoding="utf-8")
+        for n, phase in [(2, b"miss"), (3, b"partial"), (3, b"hit")]:
+            (self.dir / "changed.eidos").write_text(
+                f"pub make :: i64 -> i64 {{ (n) => n + {n} }}", encoding="utf-8")
+            _, stats = self.invoke(self.compiler, "build", self.dir, "--standalone", "--entry-only",
+                                   "--offline", "--incremental", "--cache-dir", self.dir / "cache",
+                                   "--cache-stats", "-o", self.output)
+            self.assertIn(b"LLVM cache " + phase, stats)
+            if phase == b"partial":
+                self.assertRegex(stats, rb"reusedModules=[1-9]\d* compiledModules=1\b")
+                self.assertRegex(stats, rb"reusedLlvmFunctions=[1-9]\d*")
+            self.assertEqual(self.invoke(self.output), (f"(12, {4 + n})\n".encode(), b""))
+
+    def test_debug_receipt_and_function_report(self):
+        args = [self.compiler, "build", self.source, "--standalone", "--offline",
+                "--cache-dir", self.dir / "cache", "--cache-stats", "-o", self.output]
+        self.source.write_text("main :: () => 23;", encoding="utf-8")
+        self.assertIn(b"cache miss", self.invoke(*args, "--debug")[1])
+        self.assertIn(b"cache hit", self.invoke(*args, "--debug")[1])
+        self.assertEqual(self.invoke(self.output), (b"23\n", b""))
+        self.assertIn(b"cache miss", self.invoke(*args)[1])
+        self.source.write_text("main :: () => 42;", encoding="utf-8")
+        self.assertIn(b"cache miss", self.invoke(*args, "--debug")[1])
+        self.assertEqual(self.invoke(self.output), (b"42\n", b""))
+        for _ in range(2):
+            _, report = self.invoke(*args, "--debug", "--function-report")
+            self.assertRegex(report, rb"function main @native\.\d+ irBytes=\d+ emitNs=\d+")
+            self.assertIn(b"stack bytes in function", report)
+        for flag in ("--incremental", "--adaptive", "--performance-json"):
+            self.assertIn(b"--function-report", self.invoke(*args, "--function-report",
+                                                            flag, expected=2)[1])
+
     def test_shared_arrays(self):
         self.compare(ARRAY, b'(["22", "33", "44"], [("22", "22"), ("22", "33"), ("22", "44")], '
                      b'["22", "44"], 6, ["22", "33", "44", "22"], Some(["22", "v", "44"]), false, true)\n')

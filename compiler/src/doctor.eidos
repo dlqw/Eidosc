@@ -94,6 +94,7 @@ probe :: () ->{IO} Result(Driver.Failure, ()) {
             true,
             false,
             false,
+            false,
             NativeMemo.Off,
             Native.Cold
         )?;

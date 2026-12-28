@@ -32,6 +32,7 @@ pub spec :: () -> Array((Text, Text)) {
         ("--explain-cache", ""),
         ("--timings", ""),
         ("--memory-report", ""),
+        ("--function-report", ""),
         ("--performance-report", ""),
         ("--performance-json", ""),
         ("--native", ""),
@@ -225,6 +226,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 (false, true) => Ok(Performance.Machine([])),
                 (_, _) => Ok(Performance.Silent),
             }?;
+            profile := flags.contains("--function-report");
             trace := MemoryTrace.Mode(flags.contains("--memory-report"), report);
             sanitized := flags.contains("--sanitize");
             requested := flags.contains("--incremental") || flags.contains("--adaptive");
@@ -237,6 +239,9 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 (_) if ((requested && flags.contains("--no-incremental")) ||
                     (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
                     bad("choose only one of --adaptive, --incremental and --no-incremental")
+                ),
+                (_) if (profile && (requested || flags.contains("--performance-json"))) => Err(
+                    bad("--function-report requires a whole LLVM build without --performance-json")
                 ),
                 (_) if (requested && format != Toolchain.Executable) => Err(
                     bad("incremental builds require an executable")
@@ -364,7 +369,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             )?;
             // Requests that report compilation details always regenerate them.
             cached := configured.contains("--cache-dir") && !configured.contains("--no-cache") &&
-                format != Toolchain.Llvm && !debug && !vector && !sanitized && !MemoryTrace.enabled(trace);
+                format != Toolchain.Llvm && !profile && !vector && !sanitized && !MemoryTrace.enabled(trace);
             sources := match (cached, ready) {
                 (true, Some(Prepared(_, sources, _, _, _))) => Ok(Some(sources)),
                 (true, None) => Ok(Some(Library.inputs()?)),
@@ -377,7 +382,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             root := Targets.setting("EIDOS_SYSROOT", ".")?;
             common := [
                 root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
-                show(packed), show(budget), show(flags.contains("--no-node-reuse")),
+                show(packed), show(debug), show(budget), show(flags.contains("--no-node-reuse")),
                 show(flags.contains("--native")), show(flags.contains("--scalar"))
             ];
             history := match (format) {
@@ -446,6 +451,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     ) == false && flags.contains("-g") == false,
                     split,
                     timed,
+                    profile,
                     match (ready) {
                         (Some(Prepared(_, _, image, _, _))) => NativeMemo.resident(store, image.evidence, clean, read),
                         (None) => NativeMemo.select(store, update, clean, read),

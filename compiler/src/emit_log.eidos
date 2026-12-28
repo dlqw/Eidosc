@@ -77,6 +77,11 @@ pub observed :: Log -> Text -> Log {
 @tailrec
 compact :: List((Text, Text)) -> Set.Set(Text) -> Array((Text, Text)) -> Array((Text, Text)) {
     (Nil, _, out) => out,
+    (Cons((tag, value), rest), seen, out) if (Text.startsWith("d%layout.", tag)) =>
+        match (Set.contains(seen, tag)) {
+            (true) => compact(rest, seen, out),
+            (false) => compact(rest, Set.insert(seen, tag), out.append((tag, value))),
+        },
     (Cons(("h", name), rest), seen, out) if (Set.contains(seen, name)) => compact(rest, seen, out),
     (Cons((tag, name), rest), seen, out) if (
         tag == "h" || (Text.startsWith("n", tag) && Text.startsWith("gen.", name))

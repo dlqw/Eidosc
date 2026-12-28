@@ -172,10 +172,14 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
             Items.concat(Items.concat([triple, level, mode], cpu), features),
             sections
         );
-        args := match {
+        machine := match {
             (true) => base.append("-relocation-model=pic"),
             (false) => base,
         }(target != Targets.Windows && (kind == RuntimeObject || flags.contains("--sanitize")));
+        args := match (flags.contains("--function-report")) {
+            (true) => machine.append("-pass-remarks-analysis=prologepilog"),
+            (false) => machine,
+        };
         match (flags.contains("--incremental")) {
             (true) => ModuleBuild.run(
                 ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),

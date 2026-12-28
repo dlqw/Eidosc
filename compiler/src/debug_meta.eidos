@@ -4,13 +4,18 @@ use Text.{concat, join};
 // Metadata node numbers share one namespace for the complete module.
 pub Description :: union { Type(usize, usize, usize) }
 
-pub State :: union { State(Array(Text), Dict.Map(Text, Description), bool) }
+// A function may retain the previous debug state while building the next
+// one. Prepend immutable nodes in constant time. Forward declarations
+// keep their original numbers and are resolved once during serialization.
+pub Nodes :: union { Nodes(usize, List(Text), Dict.Map(usize, Text)) }
 
-pub empty :: () -> State { () => State([], Dict.empty(), false) }
+pub State :: union { State(Nodes, Dict.Map(Text, Description), bool) }
+
+pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty()), Dict.empty(), false) }
 
 pub optimized :: State -> bool { (State(_, _, flag)) => flag }
 
-pub enabled :: State -> bool { (State(nodes, _, _)) => isEmpty(nodes) == false }
+pub enabled :: State -> bool { (State(Nodes(count, _, _), _, _)) => count != 0 }
 
 pub number :: Description -> usize { (Type(id, _, _)) => id }
 
@@ -27,14 +32,13 @@ pub cache :: State -> Ty.Type -> Description -> State {
 }
 
 pub node :: State -> Text -> (State, usize) {
-    (State(xs, table, flag), value) => {
-        i := Array.size(xs);
-        (State(xs.append(value), table, flag), i)
-    },
+    (State(Nodes(i, xs, edits), table, flag), value) =>
+        (State(Nodes(i + 1, Cons(value, xs), edits), table, flag), i),
 }
 
 pub replace :: State -> usize -> Text -> State {
-    (State(xs, table, flag), i, value) => State(Array.replace(xs, i, value) orelse xs, table, flag),
+    (State(Nodes(n, xs, edits), table, flag), i, value) =>
+        State(Nodes(n, xs, Dict.insert(edits, i, value)), table, flag),
 }
 
 pub escape :: Text -> Text {
@@ -81,17 +85,15 @@ pub start :: Text -> bool -> bool -> State {
                 ")"
             ]
         );
-        State(
-            [
+        base := [
                 cu,
                 "!{i32 2, !\"Debug Info Version\", i32 3}",
                 target,
                 "!DISubroutineType(types: !{null})",
                 file(path)
-            ],
-            Dict.empty(),
-            opt
-        )
+            ];
+        fold(fn(st, item) { match (node(st, item)) { ((next, _)) => next } },
+            State(Nodes(0, Nil, Dict.empty()), Dict.empty(), opt), base)
     },
 }
 
@@ -144,11 +146,13 @@ pub location :: State -> usize -> usize -> usize -> (State, usize) {
 }
 
 pub finish :: State -> Text {
-    (State(xs, _, _)) if (isEmpty(xs)) => "",
-    (State(xs, _, _)) => concat(
+    (State(Nodes(0, _, _), _, _)) => "",
+    (State(Nodes(_, xs, edits), _, _)) => concat(
         [
             "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n",
-            concat(Array.mapIndexed(fn(i, s) { concat(["!", show(i), " = ", s, "\n"]) }, xs))
+            concat(Array.mapIndexed(fn(i, s) {
+                concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"])
+            }, List.toArray(List.reverse(xs))))
         ]
     ),
 }

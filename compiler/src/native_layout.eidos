@@ -127,3 +127,13 @@ pub ty :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
         (None) => Ok(render(of(ctx, at, t)?)),
     },
 }
+
+pub heap :: Storage.Context -> usize -> Ty.Type -> usize -> Result(Ir.Error, (Ty.Type, Text)) {
+    (ctx, at, t, index) => match (Option.andThen(item => Array.get(item.payloads, index), Storage.named(ctx, t))) {
+        (Some(row)) => Ok(row),
+        (None) => {
+            payload := Storage.heapPayload(ctx, at, t, index)?;
+            Ok((payload, ty(ctx, at, payload)?))
+        },
+    },
+}

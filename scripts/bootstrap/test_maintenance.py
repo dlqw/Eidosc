@@ -449,8 +449,9 @@ main :: () ->{IO} Result(Text, ()) {
 
     def test_commands(self):
         path = self.source_text("main :: () => 42;")
-        _, err = self.invoke("check", path, "--no-cache", status=2)
-        self.assertIn("--no-cache", err)
+        self.assertEqual(self.invoke("check", path, "--no-cache"), ("", ""))
+        _, err = self.invoke("check", path, "--not-an-option", status=2)
+        self.assertIn("unknown check option", err)
         self.assertEqual(self.invoke("check", path), ("", ""))
         _, log = self.invoke("check", path, "--timings")
         for phase in ("project", "parse", "library", "resolve", "expand", "solve", "ir"):

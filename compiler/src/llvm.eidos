@@ -246,6 +246,17 @@ pub define :: Code -> Text -> Text -> Code {
     ),
 }
 
+// Opaque pointers allow a compact, layout-equivalent type for address
+// calculations. Never use the named type as a substitute for an SSA
+// value type. Record the definition in each independently reusable chunk.
+pub addressType :: Code -> Text -> (Code, Text) {
+    (code, abi) if (Text.byteLength(abi) >= 128 && Text.startsWith("{", abi)) => {
+        name := concat(["%layout.", RegistryFiles.digest(abi)]);
+        (define(code, name, concat([name, " = type ", abi, "\n"])), name)
+    },
+    (code, abi) => (code, abi),
+}
+
 pub known :: Code -> Text -> bool {
     (Code(Unit(defs, _, _, _, _, _), _), name) => defs.contains(name),
 }

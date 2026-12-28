@@ -33,6 +33,9 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Arr
     Driver.Failure,
     Config
 ) {
+    (flags, _, _, _, _, _) if (flags.contains("--function-report")) => Ok(
+        Bypass("disabled for --function-report")
+    ),
     (flags, _, _, _, _, _) if (flags.contains("--vector-report")) => Ok(
         Bypass("disabled for --vector-report")
     ),

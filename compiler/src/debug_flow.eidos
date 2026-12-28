@@ -57,7 +57,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
         Scope(f, source, scope, file, live),
         (state, On(id, loc, points, starts, ends, slots)),
         Ir.Binding(block, prev, r, name, at)
-    ) if (live.contains(r)) => {
+    ) if (live.contains(r) && !startsWith("#", name)) => {
         (step, desc) := DebugTypes.describe(
             Llvm.storage(context(f)),
             [],
@@ -92,7 +92,10 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                 endMark := concat(
                     [
                         "  #dbg_value(",
-                        repr,
+                        match (startsWith("{", repr) || startsWith("<", repr)) {
+                            (true) => "ptr",
+                            (false) => repr,
+                        },
                         " poison, !",
                         show(var),
                         ", !DIExpression(), !",

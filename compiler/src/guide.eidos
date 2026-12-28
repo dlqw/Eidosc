@@ -2,7 +2,7 @@ use Text.concat;
 use Terminal.{accent, paragraph, rows, section, title};
 
 pub version :: () -> Text {
-    () => "1.10.0",
+    () => "1.11.0",
 }
 
 Group :: union { Group(Text, Array((Text, Text))) }
@@ -272,6 +272,7 @@ explain :: Text -> Text -> Text {
     (_, "--scalar") => "Disable LLVM loop and SLP vectorization.",
     (_, "--performance-report") => "Locate allocations, conditional copies, extra passes and successful optimizations.",
     (_, "--performance-json") => "Write static performance findings to stderr as one JSON object.",
+    (_, "--function-report") => "Report LLVM emission time and IR bytes per definition, plus machine stack sizes from llc.",
     (_, "--memory-report") => "Show static allocation and ownership decisions before LLVM optimization.",
     (_, "--native") => "Optimize for the current CPU.",
     (_, "-g" | "--debug") => "Include debug information and disable optimization.",

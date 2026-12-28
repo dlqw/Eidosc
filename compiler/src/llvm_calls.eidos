@@ -247,7 +247,21 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                     Dict.get(Ir.bodies(moduleOf(ctx)), local)
                 )?;
                 name := NativePlan.symbol(plan(ctx), at, NativePlan.closure(body, local, d, xs))?;
-                capture(ctx, at, code, reg(d), name, result, held, args, Ir.arity(inner))
+                match (Array.any(v => Llvm.values(f).addresses.contains(Ir.reg(v)), xs)) {
+                    (false) => capture(ctx, at, code, reg(d), name, result, held, args, Ir.arity(inner)),
+                    (true) => {
+                        Shape.ensure(at, "invalid closure", Ir.arity(inner) > 0 && isArrow(result))?;
+                        (init, entry) := require(code, Llvm.Adapter(name, result, held, Ir.arity(inner)));
+                        dst := reg(d);
+                        env := Text.concat([dst, ".env"]);
+                        data := Ty.Tuple(held);
+                        allocated := NativeRefs.reserve(ctx, at, init, env, data, "null")?;
+                        saved := LlvmData.populate(f, allocated, dst, ty(ctx, at, data)?,
+                            Text.concat([env, ".base"]), "", xs);
+                        fnPtr := line(saved, [dst, ".fn = insertvalue {ptr, ptr} zeroinitializer, ptr @", entry, ", 0"]);
+                        Ok(line(fnPtr, [dst, " = insertvalue {ptr, ptr} ", dst, ".fn, ptr ", env, ", 1"]))
+                    },
+                }
             },
             (_) => Err(failure(at, show(op))),
         }(op)

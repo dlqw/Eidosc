@@ -196,16 +196,26 @@ incoming :: Ir.Body -> Ranges -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
     }, xs, Array.zip(params(block(b, to)), args)),
 }
 
-whole :: Ir.Body -> Ranges -> Set.Set(usize) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
-    (b, s, calls, xs, Ir.Block(_, _, ops, end)) => {
+whole :: Ir.Body -> Ranges -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
+    Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
+    (b, s, calls, patches, reducers, xs, Ir.Block(_, _, ops, end)) => {
         mark := demand(s.addresses);
         live := fold(match {
             (seen, Ir.Instruction(_, _, Ir.Project(_, _), _, _)) => seen,
             (seen, Ir.Instruction(_, d, _, _, _)) if (calls.contains(d)) => seen,
+            (seen, Ir.Instruction(_, d, Ir.Construct(_, None), _, _)) if (s.addresses.contains(d)) => seen,
+            (seen, Ir.Instruction(_, d, Ir.Construct(_, None), vs, _)) => match (get(patches, d)) {
+                (Some(edit)) => fold(match {
+                    (out, (_, r)) => mark(out, Ir.Dup(r)),
+                }, seen, edit.changes),
+                (None) => fold(mark, seen, vs),
+            },
+            (seen, Ir.Instruction(_, d, Ir.Closure(_), _, _)) if (!reducers.contains(d)) => seen,
             (seen, Ir.Instruction(_, _, _, vs, _)) => fold(mark, seen, vs),
         }, xs, ops);
         match (end) {
-            (Ir.Return(v)) => mark(live, v),
+            // A large result already in a slot is returned by memmove.
+            (Ir.Return(_)) => live,
             (Ir.Jump(e)) => incoming(b, s, live, e),
             (Ir.Branch(test, v, left, right)) => {
                 both := incoming(b, s, incoming(b, s, live, left), right);
@@ -220,16 +230,26 @@ whole :: Ir.Body -> Ranges -> Set.Set(usize) -> Set.Set(usize) -> Ir.Block -> Se
 }
 
 pub plan :: Ir.Body -> Array(usize) -> Array(Text) -> bool -> Set.Set(usize) -> Set.Set(usize) ->
-    Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> (Set.Set(usize), Plan) {
-    (_, _, _, _, _, _, _, _, places) if (Set.isEmpty(places)) => (places, empty()),
-    (b, order, abi, debug, large, inputs, outputs, calls, places) => {
+    Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
+    Dict.Map(usize, Ir.Instruction) -> (Set.Set(usize), Plan) {
+    (_, _, _, _, _, _, _, _, places, _, _) if (Set.isEmpty(places)) => (places, empty()),
+    (b, order, abi, debug, large, inputs, outputs, calls, places, patches, reducers) => {
         initial := Ranges(0, places, Set.empty(), Set.empty(), Dict.empty(), Nil, Dict.empty());
         s := fold(visit(b, large), initial, order);
-        reuse := match (debug || Set.size(places) <= Set.size(inputs) + Set.size(outputs) + 1) {
-            (true) => Dict.empty(),
-            (false) => assign(b, s, abi, inputs, outputs, calls),
+        // Keep source bindings stable in the debugger. Compiler temporaries
+        // with disjoint live ranges are reusable in either build mode.
+        pinned := match (debug) {
+            (true) => fold(match {
+                (xs, Ir.Binding(_, _, _, name, _)) if (Text.startsWith("#", name)) => xs,
+                (xs, Ir.Binding(_, _, r, _, _)) => Set.insert(xs, r),
+            }, inputs, Ir.bindings(b)),
+            (false) => inputs,
         };
-        loaded := fold(whole(b, s, calls), Set.empty(), Ir.blocks(b));
+        reuse := match (Set.size(places) <= Set.size(inputs) + Set.size(outputs) + 1) {
+            (true) => Dict.empty(),
+            (false) => assign(b, s, abi, pinned, outputs, calls),
+        };
+        loaded := fold(whole(b, s, calls, patches, reducers), Set.empty(), Ir.blocks(b));
         (s.addresses, Plan(s.views, s.joins, reuse, loaded))
     },
 }

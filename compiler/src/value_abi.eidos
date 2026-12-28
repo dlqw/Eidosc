@@ -222,17 +222,30 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
             (true) => Items.set(Array.filterMap(forward(p.calls), Ir.blocks(b))),
             (false) => Set.empty(),
         };
-        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, p.addresses);
+        patches := match (p.output && !Set.isEmpty(params)) {
+            (true) if (debug) => fold(match {
+                (xs, Ir.Binding(_, _, _, name, _)) if (Text.startsWith("#", name)) => xs,
+                (xs, Ir.Binding(_, _, r, _, _)) => Dict.remove(xs, r),
+            }, RecordPatch.plan(ctx, b, params), Ir.bindings(b)),
+            (true) => RecordPatch.plan(ctx, b, params),
+            (false) => Dict.empty(),
+        };
+        // An addressable constructor writes into a private slot. Unlike
+        // a call, its slot cannot overlap any live input or nested view.
+        locals := fold(match {
+            (rs, Ir.Instruction(_, d, Ir.Construct(_, None), _, _)) if (
+                large.contains(d) && !patches.contains(d) && Text.byteLength(abi.at(d) orelse "") >= 128
+            ) => Set.insert(rs, d),
+            (rs, _) => rs,
+        }, p.addresses, TailCalls.code(b));
+        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, locals,
+            patches, reducers);
         pending := match (debug || Set.isEmpty(backs)) {
             (true) => None,
             (false) => RecordPatch.pending(ctx, b, params, backs, slots, p.appends),
         };
         stores := filter(r => !RecordPatch.deferred(pending, r) && !params.contains(r) && !p.calls.contains(r) &&
             !slots.views.contains(r) && !slots.joins.contains(r), Set.toArray(places));
-        patches := match (p.output && !debug && !Set.isEmpty(params)) {
-            (true) => RecordPatch.plan(ctx, b, params),
-            (false) => Dict.empty(),
-        };
         p with {
             addresses = places, stores = Items.set(stores), forwarded = direct, slots = slots,
             patches = patches, pending = pending
@@ -261,7 +274,7 @@ pub store :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
     (_, code, _) => code,
 }
 
-localLoad :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+pub localLoad :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
     (f, code, r) if (Llvm.values(f).slots.whole.contains(r)) =>
         Llvm.assign(code, r, ["load ", repr(f, r), ", ptr ", address(Llvm.values(f), r), ", align 1"]),
     (_, code, _) => code,
@@ -415,6 +428,15 @@ pub call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llv
 
 pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
     (f, code, v) if (Llvm.values(f).forwarded.contains(Ir.reg(v))) => line(code, ["ret void"]),
+    (f, code, v) if (Llvm.values(f).addresses.contains(Ir.reg(v))) => {
+        // A caller can reuse a consumed argument as its output. The source
+        // can also be a field or a pointer phi, so memcpy is not sufficient.
+        start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        line(start, [
+            "call void @llvm.memmove.p0.p0.i64(ptr %out.value, ptr ", address(Llvm.values(f), Ir.reg(v)),
+            ", i64 ptrtoint (ptr getelementptr (", Llvm.result(f), ", ptr null, i64 1) to i64), i1 false)\n  ret void"
+        ])
+    },
     (f, code, v) => match (Dict.get(Llvm.values(f).patches, Ir.reg(v))) {
         (Some(edit)) => RecordPatch.result(f, code, Ir.reg(v), edit),
         (None) => line(code, ["store ", Llvm.operand(f, v), ", ptr %out.value\n  ret void"]),

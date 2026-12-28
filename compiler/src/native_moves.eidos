@@ -327,10 +327,11 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
 ) {
     (ctx, code, key, parent, child, slot, i) => {
         Shape.ensure(0, "missing heap transfer tag", slot > 0)?;
-        payload := Llvm.ty(ctx, 0, Storage.heapPayload(Llvm.storage(ctx), 0, parent, slot - 1)?)?;
+        (_, abi) := NativeLayout.heap(Llvm.storage(ctx), 0, parent, slot - 1)?;
+        (declared, payload) := Llvm.addressType(code, abi);
         repr := Llvm.ty(ctx, 0, child)?;
         start := Llvm.emit(
-            code,
+            declared,
             [
                 "define internal void @",
                 key,

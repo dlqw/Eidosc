@@ -102,10 +102,64 @@ pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type)
     ),
 }
 
+// The destination is a fresh environment or a private slot whose
+// previous lifetime ended before this instruction. The surrounding flow
+// already applied the ownership mask, including retains on duplicated
+// inputs. Do not materialize nested aggregates merely to move their bytes.
+pub populate :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Text -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, prefix, repr, base, path, xs) => {
+        (start, layout) := Llvm.addressType(code, repr);
+        p := Llvm.values(f);
+        fold(match {
+            (out, (i, v)) => {
+                field := concat([prefix, ".init.", show(i)]);
+                r := Ir.reg(v);
+                ptr := line(out, [
+                    field, " = getelementptr ", layout, ", ptr ", base, ", i32 0", path, ", i32 ", show(i)
+                ]);
+                match (p.addresses.contains(r)) {
+                    (false) => line(ptr, ["store ", param(f, r), ", ptr ", field, ", align 1"]),
+                    (true) => {
+                        next := Llvm.declare(ptr, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+                        line(next, [
+                            "call void @llvm.memcpy.p0.p0.i64(ptr ", field, ", ptr ", ValueAbi.address(p, r),
+                            ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)"
+                        ])
+                    },
+                }
+            },
+        }, start, Items.indexed(xs))
+    },
+}
+
+pub materialize :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Operand) -> Result(Ir.Error, Llvm.Code) {
+    (f, code, at, d, key, xs) => {
+        ctx := context(f);
+        t := physical(f, d);
+        repr := Llvm.repr(f, d);
+        base := ValueAbi.address(Llvm.values(f), d);
+        (start, path) := match (LlvmFlow.record(ctx, t)) {
+            (true) => Ok((code, "")),
+            (false) => {
+                tag := Storage.tag(Llvm.storage(ctx), at, t, key)?;
+                // RC visitors inspect every arm, including inactive ones.
+                init := Llvm.declare(code, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
+                zero := line(init, [
+                    "call void @llvm.memset.p0.i64(ptr ", base, ", i8 0, i64 ptrtoint (ptr getelementptr (",
+                    repr, ", ptr null, i64 1) to i64), i1 false)\n  store i32 ", show(tag), ", ptr ", base, ", align 1"
+                ]);
+                Ok((zero, concat([", i32 ", show(tag + 1)])))
+            },
+        }?;
+        Ok(ValueAbi.localLoad(f, populate(f, start, reg(d), repr, base, path, xs), d))
+    },
+}
+
 pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.Operand) -> Array(
-    Text
+    Ir.Operand
 ) -> Result(Ir.Error, Llvm.Code) {
-    (f, code, at, dst, key, candidate, fields) => {
+    (f, code, at, dst, key, candidate, xs) => {
+        fields := map(Llvm.operand(f), xs);
         ctx := context(f);
         t := physical(f, dst);
         storage := Llvm.storage(ctx);
@@ -124,10 +178,16 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
         }(candidate)?;
         match {
             ("ptr", Some(index)) => {
-                payload := Storage.heapPayload(storage, at, t, index)?;
-                abi := ty(ctx, at, payload)?;
+                (payload, abi) := NativeLayout.heap(storage, at, t, index)?;
                 match {
                     (true) => Ok(constant(f, start, dst, abi, index)),
+                    (false) if (Text.byteLength(abi) >= 128) => {
+                        init := define(start, witness(t, index), "");
+                        cell := NativeRefs.reserveAs(init, id, payload, abi, reuse);
+                        base := concat([id, ".base"]);
+                        tagged := line(cell, ["store i32 ", show(index), ", ptr ", base, ", align 1"]);
+                        Ok(populate(f, tagged, id, abi, base, ", i32 1", xs))
+                    },
                     (false) => {
                         (next, value) := product(
                             define(start, witness(t, index), ""),
@@ -161,19 +221,20 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
         match {
             ("ptr") => {
                 n := Option.toResult(Ir.Invalid(at, "missing heap projection tag"), index)?;
-                repr := ty(ctx, at, Storage.heapPayload(storage, at, t, n)?)?;
+                (_, repr) := NativeLayout.heap(storage, at, t, n)?;
                 addr := temp(dst, "addr");
                 field := temp(dst, "field");
                 base := line(
                     code,
                     [addr, " = getelementptr %header, ", param(f, parent), ", i64 1"]
                 );
+                (declared, layout) := Llvm.addressType(base, repr);
                 next := line(
-                    base,
+                    declared,
                     [
                         field,
                         " = getelementptr ",
-                        repr,
+                        layout,
                         ", ptr ",
                         addr,
                         ", i32 0, i32 1, i32 ",
@@ -190,8 +251,9 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                     (true) => ValueAbi.address(p, dst),
                     (false) => temp(dst, "field"),
                 };
-                next := line(code, [
-                    addr, " = getelementptr ", abi, ", ptr ", ValueAbi.address(p, parent),
+                (declared, layout) := Llvm.addressType(code, abi);
+                next := line(declared, [
+                    addr, " = getelementptr ", layout, ", ptr ", ValueAbi.address(p, parent),
                     ", i32 0", path, ", i32 ", show(i)
                 ]);
                 match (view && !p.slots.whole.contains(dst)) {
