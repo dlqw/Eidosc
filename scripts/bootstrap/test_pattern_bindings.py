@@ -112,6 +112,26 @@ main :: () {
         self.assertIn("b0(%0: i64", captured)
         self.assertNotIn("Flow", captured)
 
+    def test_is_guard_projects_another_field_without_an_update(self):
+        # The tag test must dominate both the short-circuited x read and
+        # the independent y read in the body, even without a record update.
+        source = """
+Event :: union { Leave, Move(x: i32, y: i32) }
+offset :: Event -> i32 {
+    (e) if (e is Move(2..) && e.x > 0) => e.y,
+    (_) => 0
+}
+height :: Event -> i32 {
+    (e) if (e is Move(2..)) => e.y,
+    (_) => 0
+}
+main :: () {
+    events := [Move(2, 3), Leave, Move(-2, 4)];
+    (map(offset, events), map(height, events))
+}
+"""
+        self.evaluate(source, "([3, 0, 0], [3, 0, 4])")
+
     def test_nested_aliases_and_shadowing(self):
         self.evaluate("""
 Node :: union { Leaf(id: i32), Void }
