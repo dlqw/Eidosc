@@ -303,6 +303,62 @@ main :: () {{
                         self.assertIn(f"changedFields=3/{width} uniqueCopies=0 sharedCopies=1 "
                                       "payloadBytes=".encode(), report)
 
+    def test_heap_field_projection_and_transfer(self):
+        fields = ", ".join(f"f{i}: Text" for i in range(32))
+        values = ", ".join(f"show(n + {i})" for i in range(32))
+        self.source.write_text(f"""
+Row :: union {{ Row({fields}) }}
+Choice :: union {{ Empty, Pair(Row, Row) }}
+Model :: union {{
+    Model(row: Row, other: Row, choice: Choice, prev: Option(Model),
+          id: i32, a: Text, b: Text, c: Text, d: Text, e: Text)
+}}
+row :: i32 -> Row {{ (n) => Row({values}) }}
+make :: i32 -> Model {{
+    (n) => Model(row(n), row(n + 11), Pair(row(n + 4), row(n + 3)), None,
+                 n, show(n), show(n+1), show(n+2), show(n+3), show(n+4))
+}}
+flip :: Model -> Model {{ (m) => m with {{ row = m.other, other = m.row }} }}
+takeRow :: Model -> Row {{ (m) => m.row }}
+extract :: Model -> Choice {{ (m) => m.choice }}
+read :: Model -> Text {{ (m) => m.other.f31 }}
+main :: () {{
+    m := make(20) with {{ prev = Some(make(5)) }};
+    changed := flip(m);
+    (read(m), takeRow(m), extract(changed), takeRow(flip(make(7))), changed, m,
+     extract(make(1)), read(flip(changed)), takeRow(flip(m)))
+}}
+""", encoding="utf-8")
+        expected = self.invoke(self.compiler, "interpret", self.source)
+        for flags in (["--debug"], [], ["--no-node-reuse"], ["--debug", "--no-node-reuse"]):
+            with self.subTest(flags=flags):
+                self.invoke(self.compiler, "build", self.source, "--standalone",
+                            "--offline", "--no-cache", *flags, "-o", self.output)
+                self.assertEqual(self.invoke(self.output), expected)
+
+    def test_wide_tuple_return_alias(self):
+        fields = ", ".join(f"f{i}: Text" for i in range(32))
+        values = ", ".join(f"show(n + {i})" for i in range(32))
+        self.source.write_text(f"""
+Row :: union {{ Row({fields}) }}
+generate :: i32 -> Row {{ (n) => Row({values}) }}
+flip :: (Row, Row) -> bool -> (Row, Row) {{
+    ((a, b), true) => (b, a),
+    ((a, b), false) => (a with {{ f0 = b.f31 }}, b with {{ f31 = a.f0 }}),
+}}
+main :: () {{
+    pair := (generate(5), generate(99));
+    first := flip(pair, true);
+    (flip(first, false), flip(flip(pair, true), true), pair, first)
+}}
+""", encoding="utf-8")
+        expected = self.invoke(self.compiler, "interpret", self.source)
+        for flags in (["--debug"], [], ["--no-node-reuse"]):
+            with self.subTest(flags=flags):
+                self.invoke(self.compiler, "build", self.source, "--standalone",
+                            "--offline", "--no-cache", *flags, "-o", self.output)
+                self.assertEqual(self.invoke(self.output), expected)
+
     def test_wide_inline_capture(self):
         fields = ", ".join(f"f{i}: Text" for i in range(24))
         values = ", ".join(f"show(n + {i})" for i in range(24))

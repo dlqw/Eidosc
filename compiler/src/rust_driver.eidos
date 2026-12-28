@@ -113,6 +113,7 @@ validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -
             "--target",
             "--runtime-object",
             "--freestanding",
+            "--codegen-units",
             "--specialization-budget"
         ];
         match {

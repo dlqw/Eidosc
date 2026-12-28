@@ -196,14 +196,15 @@ incoming :: Ir.Body -> Ranges -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
     }, xs, Array.zip(params(block(b, to)), args)),
 }
 
-whole :: Ir.Body -> Ranges -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
+whole :: Ir.Body -> Array(Text) -> Ranges -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
     Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
-    (b, s, calls, patches, reducers, xs, Ir.Block(_, _, ops, end)) => {
+    (b, abi, s, calls, patches, reducers, xs, Ir.Block(_, _, ops, end)) => {
         mark := demand(s.addresses);
         live := fold(match {
             (seen, Ir.Instruction(_, _, Ir.Project(_, _), _, _)) => seen,
             (seen, Ir.Instruction(_, d, _, _, _)) if (calls.contains(d)) => seen,
-            (seen, Ir.Instruction(_, d, Ir.Construct(_, None), _, _)) if (s.addresses.contains(d)) => seen,
+            (seen, Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, _)) if (s.addresses.contains(d)) => seen,
+            (seen, Ir.Instruction(_, d, Ir.Construct(_, _), _, _)) if (abi.at(d) == Some("ptr")) => seen,
             (seen, Ir.Instruction(_, d, Ir.Construct(_, None), vs, _)) => match (get(patches, d)) {
                 (Some(edit)) => fold(match {
                     (out, (_, r)) => mark(out, Ir.Dup(r)),
@@ -249,7 +250,7 @@ pub plan :: Ir.Body -> Array(usize) -> Array(Text) -> bool -> Set.Set(usize) -> 
             (true) => Dict.empty(),
             (false) => assign(b, s, abi, pinned, outputs, calls),
         };
-        loaded := fold(whole(b, s, calls, patches, reducers), Set.empty(), Ir.blocks(b));
+        loaded := fold(whole(b, abi, s, calls, patches, reducers), Set.empty(), Ir.blocks(b));
         (s.addresses, Plan(s.views, s.joins, reuse, loaded))
     },
 }

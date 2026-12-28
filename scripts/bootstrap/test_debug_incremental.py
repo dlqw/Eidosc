@@ -1,0 +1,237 @@
+"""Check debug object reuse and the line tables of the linked executable."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def pdb_lines(dump, name):
+    # Each entry starts with a path, then an address interval and its rows.
+    sections = re.split(r"\n[ \t]*\n", dump)
+    return {int(n) for part in sections if name in part
+            for n in re.findall(r"\b(\d+)\s+[0-9a-fA-F]{8}\s+!", part)}
+
+
+def dwarf_lines(dump, name):
+    # File indexes are local to each extracted compilation unit.
+    found = set()
+    for unit in dump.split("debug_line["):
+        indexes = re.findall(r'file_names\[\s*(\d+)\]:\s+name: "' + re.escape(name) + '"', unit)
+        for line, index in re.findall(r"^0x[0-9a-fA-F]+\s+(\d+)\s+\d+\s+(\d+)\s", unit, re.M):
+            if index in indexes and int(line):
+                found.add(int(line))
+    return found
+
+
+class DebugIncrementalTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="incremental debug ")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.env = dict(os.environ, EIDOS_SYSROOT=str(ROOT), EIDOS_RUNTIME_ROOT=str(self.runtime),
+                        LOCALAPPDATA=str(self.dir / "state"), XDG_CACHE_HOME=str(self.dir / "state"))
+        self.output = self.dir / ("example.exe" if os.name == "nt" else "example")
+        self.options = ["--offline", "--standalone", "--entry-only", "--incremental",
+                        "--cache-dir", str(self.dir / "cache"), "--cache-stats"]
+        (self.dir / "Eidos.toml").write_text(
+            '[package]\nname = "debugparts"\nversion = "0.1.0"\nentry = "main.eidos"\n'
+            '[modules]\nStable = "stable.eidos"\nChanged = "changed.eidos"\n', encoding="utf-8")
+        (self.dir / "main.eidos").write_text(
+            "main :: () => (Stable.twice(12), Changed.make(4));", encoding="utf-8")
+        (self.dir / "stable.eidos").write_text(
+            "pub twice :: i64 -> i64 { (n) => n * 2 }", encoding="utf-8")
+        self.edit(1)
+
+    def edit(self, value, moved=False):
+        # Keep all byte offsets identical when changing just the line numbers.
+        prefix = ("\n" if moved else " ") * 12
+        body = f"pub make :: i64 -> i64 {{ (n) => n + {value} }}"
+        (self.dir / "changed.eidos").write_bytes((prefix + body).encode())
+
+    def invoke(self, *args):
+        run = subprocess.run(args, cwd=self.dir, env=self.env, capture_output=True, timeout=180,
+                             text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(run.returncode, 0, (args, run.stderr))
+        return run
+
+    def lines(self, output, windows, expected):
+        if windows:
+            info = self.invoke("llvm-pdbutil", "dump", "-l", output.with_suffix(".pdb"))
+            read = pdb_lines
+        else:
+            self.invoke("llvm-dwarfdump", "--verify", output)
+            info = self.invoke("llvm-dwarfdump", "--debug-line", output)
+            read = dwarf_lines
+        for name, line in [("changed.eidos", expected), ("stable.eidos", 1), ("main.eidos", 1)]:
+            self.assertEqual(read(info.stdout, name), {line}, (name, info.stdout))
+
+    def exercise(self, target=None):
+        output = self.output if not target else self.dir / "cross"
+        windows = os.name == "nt" and not target
+        args = [self.compiler, "build", self.dir, "-o", output, *self.options]
+        if target:
+            args.extend(["--target", target])
+        for value, moved, flag, phase in [
+            (1, False, "--debug", "miss"),
+            (1, False, "-g", "hit"),
+            (2, False, "--debug", "partial"),
+            (2, True, "--debug", "partial"),
+            (2, True, "-g", "hit"),
+        ]:
+            self.edit(value, moved)
+            output.unlink(missing_ok=True)
+            output.with_suffix(".pdb").unlink(missing_ok=True)
+            stats = self.invoke(*args, flag).stderr
+            self.assertIn("LLVM cache " + phase, stats)
+            if phase == "partial":
+                self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
+                self.assertRegex(stats, r"skippedExtractions=[1-9]\d*")
+            self.lines(output, windows, 13 if moved else 1)
+            if not target:
+                self.assertEqual(self.invoke(output).stdout, f"(24, {4 + value})\n")
+        # The same cache directory must also safely serve optimized builds.
+        self.assertIn("LLVM cache miss", self.invoke(*args).stderr)
+        self.assertIn("LLVM cache hit", self.invoke(*args, "--debug").stderr)
+        self.lines(output, windows, 13)
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LLDB"),
+                         "Set LLDB to exercise Windows source breakpoints")
+    def test_breakpoint_and_locals(self):
+        for offset, phase in [(0, "miss"), (12, "partial"), (12, "hit")]:
+            with self.subTest(offset=offset, phase=phase):
+                code = "\n" * offset + " " * (12 - offset) + """pub make :: i64 -> i64 {
+    (n) => {
+        after := n + 2;
+        after * n
+    },
+}
+"""
+                (self.dir / "changed.eidos").write_bytes(code.encode())
+                stats = self.invoke(self.compiler, "build", self.dir, "-o", self.output,
+                                    *self.options, "--debug").stderr
+                self.assertIn("LLVM cache " + phase, stats)
+                line = offset + 4
+                result = self.invoke(os.environ["LLDB"], "--no-lldbinit", "--batch",
+                                     "-o", f"breakpoint set -f changed.eidos -l {line}",
+                                     "-o", "run", "-o", "frame variable", "-o", "continue",
+                                     self.output).stdout
+                self.assertIn("stop reason = breakpoint", result)
+                self.assertIn(f"at changed.eidos:{line}", result)
+                self.assertIn("n = 4", result)
+                self.assertIn("after = 6", result)
+                self.assertIn("(24, 24)", result)
+
+    def test_native(self):
+        self.exercise()
+
+    def test_local_name_only(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]
+        for name, previous in [("alphaArg", "omegaArg"), ("omegaArg", "alphaArg")]:
+            (self.dir / "changed.eidos").write_text(
+                f"pub make :: i64 -> i64 {{ ({name}) => {name} + 1 }}", encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            if name == "omegaArg":
+                self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
+                self.assertRegex(stats, r"skippedExtractions=[1-9]\d*")
+            if os.name == "nt":
+                symbols = self.invoke("llvm-pdbutil", "dump", "-symbols", self.output.with_suffix(".pdb"))
+            else:
+                symbols = self.invoke("llvm-dwarfdump", "--debug-info", self.output)
+            self.assertIn(name, symbols.stdout)
+            self.assertNotIn(previous, symbols.stdout)
+
+    def test_corrupt_object(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        self.assertIn("LLVM cache miss", self.invoke(*args).stderr)
+        objects = list((self.dir / "cache").glob("*.artifact"))
+        self.assertGreater(len(objects), 1)
+        broken = min(objects, key=lambda obj: obj.stat().st_size)
+        broken.write_bytes(b"truncated")
+        rebuilt = self.invoke(*args)
+        self.assertRegex(rebuilt.stderr, r"reusedModules=[1-9]\d* compiledModules=1\b")
+        self.assertGreater(broken.stat().st_size, 32)
+        self.lines(self.output, os.name == "nt", 1)
+        self.assertIn("LLVM cache hit", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 5)\n")
+
+    def test_shared_debug_type(self):
+        # Both modules use this type. Only Stable changes, and the field
+        # rename keeps its layout and every source byte offset the same.
+        (self.dir / "changed.eidos").write_text(
+            "Alias :: alias Stable.Pair;\n"
+            "pub make :: i64 -> i64 { (n) => {\n"
+            "    x: Alias = Stable.Pair(n, 3);\n"
+            "    x.other + n\n} }\n", encoding="utf-8")
+        for field, old in [("first", "start"), ("start", "first")]:
+            (self.dir / "stable.eidos").write_text(
+                f"pub Pair :: union {{ Pair({field}: i64, other: i64) }}\n"
+                "pub twice :: i64 -> i64 { (n) => {\n"
+                "    x := Pair(n, n);\n"
+                f"    x.{field} + x.other\n}} }}\n", encoding="utf-8")
+            result = self.invoke(self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g")
+            if field == "start":
+                self.assertRegex(result.stderr, r"reusedModules=[1-9]\d* compiledModules=2\b")
+            if os.name == "nt":
+                types = self.invoke("llvm-pdbutil", "dump", "-types", self.output.with_suffix(".pdb"))
+                members = re.findall(r"LF_MEMBER \[name = .(\w+).,", types.stdout)
+            else:
+                types = self.invoke("llvm-dwarfdump", "--debug-info", self.output)
+                members = re.findall(r'DW_AT_name\s+\("(\w+)"\)', types.stdout)
+            self.assertIn(field, members)
+            self.assertNotIn(old, members)
+            self.assertEqual(self.invoke(self.output).stdout, "(24, 7)\n")
+
+    @unittest.skipUnless(os.name == "nt", "native test already covers DWARF")
+    def test_linux_dwarf(self):
+        target = "x86_64-unknown-linux-gnu"
+        if not (self.runtime / "objects" / target / "standalone").is_dir():
+            self.skipTest("no Linux runtime in this SDK")
+        self.exercise(target)
+
+    def test_resident_locations(self):
+        request = {"jsonrpc": "2.0", "method": "eidos/build", "params": {
+            "path": str(self.dir), "output": str(self.output), "args": [*self.options, "-g"],
+        }}
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(
+                [self.compiler, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=errors, cwd=self.dir, env=self.env) as server:
+            timeout = threading.Timer(180, server.kill)
+            timeout.start()
+            try:
+                for i, line in enumerate([1, 13, 1]):
+                    self.edit(1, line == 13)
+                    request["id"] = i
+                    server.stdin.write((json.dumps(request) + "\n").encode())
+                    server.stdin.flush()
+                    response = json.loads(server.stdout.readline())
+                    self.assertEqual(response.get("result", {}).get("status"), 0, response)
+                    self.lines(self.output, os.name == "nt", line)
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=30), 0)
+                errors.seek(0)
+                stats = errors.read()
+                self.assertIn(b"LLVM cache partial", stats)
+                self.assertIn(b"LLVM cache hit", stats)
+                self.assertNotIn(b"closure cache candidates=", stats)
+            finally:
+                timeout.cancel()
+                if server.poll() is None:
+                    server.kill()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("runtime", type=Path)
+    cli, remaining = parser.parse_known_args()
+    DebugIncrementalTest.compiler = cli.compiler.resolve(strict=True)
+    DebugIncrementalTest.runtime = cli.runtime.resolve(strict=True)
+    unittest.main(argv=[__file__, *remaining])

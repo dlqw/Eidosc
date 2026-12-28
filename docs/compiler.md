@@ -51,7 +51,7 @@ eidosc doctor
 
 我们可以运行 `eidosc doctor --check-native` 来检查普通的编译和链接环境。工具包通过检查后，编译器会显示 `OPT`、`LLC` 和链接器的配置，然后在临时目录中编译并链接一个内置的小程序。编译器会跳过构建缓存，并且会在检查后清理临时文件。这个过程不会加载当前项目，也不会运行生成的程序。
 
-这项检查不会验证调试信息。我们在 Linux 上使用 `--debug` 或 `-g` 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 `opt` 仍会在 `#dbg_value` 处报告 `expected instruction opcode`。如果系统中安装了多个版本，我们可以把 `OPT` 和 `LLC` 分别指向同一版本的 `opt` 和 `llc`。调试构建不能同时启用 `--incremental`。
+这项检查不会验证调试信息。我们在 Linux 上使用 `--debug` 或 `-g` 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 `opt` 仍会在 `#dbg_value` 处报告 `expected instruction opcode`。如果系统中安装了多个版本，我们可以把 `OPT` 和 `LLC` 分别指向同一版本的 `opt` 和 `llc`。
 
 如果检查报告找不到工具，我们将先核对 `PATH` 中的工具名称以及上述环境变量。至于链接器，Windows 会读取 `LLD_LINK`，Linux 会读取 `LD_LLD`。如果 Windows 上的链接器报告缺少 `kernel32.lib` 等导入库，我们还需要核对 `LIB` 是否包含 Windows SDK 的 x64 库目录。
 
@@ -318,7 +318,13 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 默认情况下，`build` 会一起优化整个程序。对于启用了磁盘缓存的多文件项目，`run` 会自动选择构建方式。我们可以给 `build` 加上 `--adaptive` 来使用同样的选择方式。编译器会分别记录局部修改和大范围修改后的成功构建耗时，并且会比较近期耗时的中位数。计时会在程序开始运行前结束。因为首次构建还没有可供比较的历史记录，所以编译器会先根据项目大小选择构建方式。如果系统中缺少 `llvm-extract`，自动选择时就会改用全程序构建。
 
-如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与调试信息、检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
+如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
+
+我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建的目标文件复用情况。调试构建和优化构建会分别保存缓存。即使只改动了行号，编译器也会更新受影响的调试信息。调试构建仍然不支持 `--adaptive`。
+
+我们可以用 `eidosc build . --codegen-units auto --timings` 并行生成机器码。编译器会先完成全程序优化，再调用同一套 LLVM 工具中的 `llvm-split` 拆分位码。我们可以通过 `LLVM_SPLIT` 指定工具路径。默认值 `1` 会保留串行构建。`auto` 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。
+
+并行构建只支持经过优化的 LLVM 可执行文件，并且不能与 `--incremental`、`--adaptive`、`--sanitize`、`--function-report` 或 `--vector-report` 同时使用。
 
 ```sh
 eidosc check examples/inventory --offline --explain-cache

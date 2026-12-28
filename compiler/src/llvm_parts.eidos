@@ -330,13 +330,37 @@ certificates :: Text -> Array(Group) -> Array((Text, Text)) -> Array(Text) -> Ar
     },
 }
 
-pub keys :: Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(Text) -> Array(Text) {
-    (groups, chunks, saved, data) => {
+// LLVM keeps DISubprogram, local variables and locations with the
+// defining function. Unknown symbols, shared types, files and module
+// flags remain part of every certificate. Include serialized node numbers
+// so a change of numbering never silently changes a reference.
+debugKeys :: Array(Group) -> Array((Text, Text)) -> Array(Text) -> Array((Text, Text)) -> Array(Text) {
+    (groups, rows, data, []) => certificates(context(groups, rows, data), groups, rows, data),
+    (groups, rows, data, scopes) => {
+        symbols := Items.set(Array.flatMap(names, groups));
+        (owned, shared) := Array.partition(match {
+            ((name, _)) => name != "" && Set.contains(symbols, name),
+        }, scopes);
+        table := fold(match {
+            (m, (name, stamp)) => Dict.insert(m, name, concat([Dict.get(m, name) orelse "", stamp])),
+        }, Dict.empty(), owned);
+        common := hash([context(groups, rows, data), hash(map(match { ((_, d)) => d }, shared))]);
+        base := certificates(common, groups, rows, data);
+        offset := size(base) - size(groups);
+        local := map(match {
+            ((key, g)) => hash([key, hash(map(name => Dict.get(table, name) orelse "", names(g)))]),
+        }, Array.zip(Array.drop(offset, base), groups));
+        Items.concat(Array.take(offset, base), local)
+    },
+}
+
+pub keys :: Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(Text) -> Array((Text, Text)) -> Array(Text) {
+    (groups, chunks, saved, data, scopes) => {
         rows := match (size(saved) == size(chunks)) {
             (true) => saved,
             (false) => map(index, chunks),
         };
-        certificates(context(groups, rows, data), groups, rows, data)
+        debugKeys(groups, rows, data, scopes)
     },
 }
 

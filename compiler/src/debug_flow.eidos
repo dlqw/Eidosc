@@ -68,8 +68,9 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
             (0) => Ok((step, On(id, loc, points, starts, ends, slots))),
             (_) => {
                 (line, col) := Source.position(source, at);
-                (next, var) := DebugMeta.node(
+                (next, var) := DebugMeta.local(
                     step,
+                    scope,
                     concat(
                         [
                             "distinct !DILocalVariable(name: \"",

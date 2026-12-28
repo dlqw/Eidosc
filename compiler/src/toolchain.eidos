@@ -137,7 +137,6 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
             (true) => ["-mcpu=native"],
             (false) => [],
         }(flags.contains("--native"));
-        stats := flags.contains("--cache-stats");
         report := concat([bc, ".yaml"]);
         tune := match {
             (true) => [
@@ -193,46 +192,17 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
                     )
                 }
             ),
-            (false) => {
-                (cache, restored, source, needs, update) := Artifact.prepare(
-                    flags,
-                    dir,
-                    opt,
-                    llc,
-                    Items.concat(switches, args),
-                    unit,
-                    inputs.append(output),
-                    obj
-                )?;
-                before := BuildTime.start(flags.contains("--timings"));
-                match {
-                    (true) => Ok(()),
-                    (false) => {
-                        write(ll, source)?;
-                        Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
-                        match {
-                            (true) => Remarks.write(report),
-                            (false) => Ok(()),
-                        }(vector)?;
-                        match {
-                            (Llvm) if (isEmpty(needs)) => Ok(()),
-                            (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
-                        }(kind)
-                    },
-                }(restored != None)?;
-                linking := BuildTime.phase(before, "objects");
-                SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
-                finish(
-                    Options(target, kind, output, links, flags, inputs),
-                    Files(dir, ll, bc, obj, rt),
-                    source,
-                    bundle,
-                    debug,
-                    []
-                )?;
-                _ := BuildTime.phase(linking, "finish");
-                Artifact.finish(cache, obj, restored, stats, update, output)
-            },
+            (false) => ParallelCodegen.run(
+                ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
+                flags, unit, inputs, output, obj, kind == Assembly, kind == Llvm,
+                fn(objects, source) {
+                    finish(
+                        Options(target, kind, output, links, flags, inputs),
+                        Files(dir, ll, bc, obj, rt),
+                        source, bundle, debug, Array.drop(1, objects)
+                    )
+                }
+            ),
         }
     },
 }
@@ -323,7 +293,7 @@ pub writeUnit :: Options -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Resu
         isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
         write(path, source)?;
-        Artifact.finish(Artifact.Disabled("disabled"), "", None, flags.contains("--cache-stats"), Artifact.Skip, path)
+        Artifact.finish([Artifact.Disabled("disabled")], [""], None, flags.contains("--cache-stats"), Artifact.Skip, path)
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
         dest := absolute(path)?;

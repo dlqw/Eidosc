@@ -305,10 +305,10 @@ pub rebuild :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Ope
         Ok(fold(match {
             (c, (i, x)) => {
                 addr := temp(d, concat(["edit.", show(i)]));
-                line(c, [
-                    addr, " = getelementptr ", layout, ", ptr ", dst, ".base, i32 0, i32 1, i32 ", show(i),
-                    "\n  store ", Llvm.param(f, x), ", ptr ", addr, ", align 1"
-                ])
+                ptr := line(c, [
+                    addr, " = getelementptr ", layout, ", ptr ", dst, ".base, i32 0, i32 1, i32 ", show(i)
+                ]);
+                LlvmData.writeField(f, ptr, addr, x)
             },
         }, out, changes))
     },

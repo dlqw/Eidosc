@@ -255,7 +255,8 @@ instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
         }(end);
         value := emit(args, Ir.Instruction(at, dst, op, xs, unused), tail)?;
         output := match (op) {
-            (Ir.Construct(_, None)) if (Llvm.values(f).stores.contains(dst)) => value,
+            (Ir.Construct(_, None) | Ir.Tuple) if (Llvm.values(f).stores.contains(dst)) => value,
+            (Ir.Project(_, _)) if (Llvm.values(f).stores.contains(dst) && repr(f, Llvm.arg(xs, 0)) == "ptr") => value,
             (_) => ValueAbi.store(f, value, dst),
         };
         next := match {

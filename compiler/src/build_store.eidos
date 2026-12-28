@@ -27,7 +27,7 @@ pub select :: Project.Loaded -> CheckStore.Store -> Array(Text) ->{IO} Store {
         (CheckStore.Slot(root, base, key, paths)) => {
             // Keep all native build records in the same revision. A compiler
             // upgrade must invalidate whole-program receipts as well as pieces.
-            id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("native-build-v48"), options)));
+            id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("native-build-v49"), options)));
             path := Text.concat([base, ".", id, ".build"]);
             fingerprint := Text.concat(["build-v5", key, Project.fingerprint(project), id]);
             scope := Text.concat([key, id]);

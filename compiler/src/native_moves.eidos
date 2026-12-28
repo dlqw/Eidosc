@@ -330,27 +330,21 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
         (_, abi) := NativeLayout.heap(Llvm.storage(ctx), 0, parent, slot - 1)?;
         (declared, payload) := Llvm.addressType(code, abi);
         repr := Llvm.ty(ctx, 0, child)?;
-        start := Llvm.emit(
-            declared,
-            [
-                "define internal void @",
-                key,
-                "(ptr %p, ",
-                repr,
-                " %v) {\n",
-                "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %share\n",
-                "move:\n  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
-                payload,
-                ", ptr %base, i32 0, i32 1, i32 ",
-                show(i),
-                "\n",
-                "  store ",
-                repr,
-                " zeroinitializer, ptr %field, align 1\n  ret void\nshare:\n"
-            ]
-        );
-        copied := NativeRefs.reference(ctx, 0, true, child, "%v", start)?;
-        Ok(Llvm.emit(copied, ["  ret void\n}\n"]))
+        // The field remains valid until this helper returns. Reading it
+        // here avoids flattening another copy of the child into arguments.
+        (ready, retain) := Llvm.require(declared, Llvm.SlotRefs(child, true, 0, []));
+        (defined, layout) := Llvm.addressType(ready, repr);
+        init := Llvm.declare(defined, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
+        Ok(Llvm.emit(init, [
+            "define internal void @", key, "(ptr %p) {\n",
+            "  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
+            payload, ", ptr %base, i32 0, i32 1, i32 ", show(i), "\n",
+            "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n",
+            "  br i1 %unique, label %move, label %share\nmove:\n",
+            "  call void @llvm.memset.p0.i64(ptr %field, i8 0, i64 ptrtoint (ptr getelementptr (",
+            layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void\nshare:\n",
+            "  call void @", retain, "(ptr %field)\n  ret void\n}\n"
+        ]))
     },
 }
 
@@ -410,7 +404,7 @@ pub after :: Llvm.Frame -> Plan -> Llvm.Code -> usize -> usize -> Ir.Operand -> 
                 Ok(
                     Llvm.line(
                         next,
-                        ["call void @", key, "(", Llvm.param(f, r), ", ", Llvm.param(f, d), ")"]
+                        ["call void @", key, "(", Llvm.param(f, r), ")"]
                     )
                 )
             },

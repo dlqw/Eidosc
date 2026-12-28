@@ -102,6 +102,25 @@ pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type)
     ),
 }
 
+// Private slots and new fields never overlap. Preserve packed layout
+// and use the target's allocation size, including any tail padding.
+copyBytes :: Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (code, repr, dst, src) => {
+        (declared, layout) := Llvm.addressType(code, repr);
+        next := Llvm.declare(declared, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        line(next, [
+            "call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src,
+            ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)"
+        ])
+    },
+}
+
+pub writeField :: Llvm.Frame -> Llvm.Code -> Text -> usize -> Llvm.Code {
+    (f, code, field, r) if (Llvm.values(f).addresses.contains(r)) =>
+        copyBytes(code, Llvm.repr(f, r), field, ValueAbi.address(Llvm.values(f), r)),
+    (f, code, field, r) => line(code, ["store ", param(f, r), ", ptr ", field, ", align 1"]),
+}
+
 // The destination is a fresh environment or a private slot whose
 // previous lifetime ended before this instruction. The surrounding flow
 // already applied the ownership mask, including retains on duplicated
@@ -109,24 +128,13 @@ pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type)
 pub populate :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Text -> Array(Ir.Operand) -> Llvm.Code {
     (f, code, prefix, repr, base, path, xs) => {
         (start, layout) := Llvm.addressType(code, repr);
-        p := Llvm.values(f);
         fold(match {
             (out, (i, v)) => {
                 field := concat([prefix, ".init.", show(i)]);
-                r := Ir.reg(v);
                 ptr := line(out, [
                     field, " = getelementptr ", layout, ", ptr ", base, ", i32 0", path, ", i32 ", show(i)
                 ]);
-                match (p.addresses.contains(r)) {
-                    (false) => line(ptr, ["store ", param(f, r), ", ptr ", field, ", align 1"]),
-                    (true) => {
-                        next := Llvm.declare(ptr, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-                        line(next, [
-                            "call void @llvm.memcpy.p0.p0.i64(ptr ", field, ", ptr ", ValueAbi.address(p, r),
-                            ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)"
-                        ])
-                    },
-                }
+                writeField(f, ptr, field, Ir.reg(v))
             },
         }, start, Items.indexed(xs))
     },
@@ -143,10 +151,11 @@ pub materialize :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir
             (false) => {
                 tag := Storage.tag(Llvm.storage(ctx), at, t, key)?;
                 // RC visitors inspect every arm, including inactive ones.
-                init := Llvm.declare(code, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
+                (declared, layout) := Llvm.addressType(code, repr);
+                init := Llvm.declare(declared, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
                 zero := line(init, [
                     "call void @llvm.memset.p0.i64(ptr ", base, ", i8 0, i64 ptrtoint (ptr getelementptr (",
-                    repr, ", ptr null, i64 1) to i64), i1 false)\n  store i32 ", show(tag), ", ptr ", base, ", align 1"
+                    layout, ", ptr null, i64 1) to i64), i1 false)\n  store i32 ", show(tag), ", ptr ", base, ", align 1"
                 ]);
                 Ok((zero, concat([", i32 ", show(tag + 1)])))
             },
@@ -159,7 +168,6 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
     Ir.Operand
 ) -> Result(Ir.Error, Llvm.Code) {
     (f, code, at, dst, key, candidate, xs) => {
-        fields := map(Llvm.operand(f), xs);
         ctx := context(f);
         t := physical(f, dst);
         storage := Llvm.storage(ctx);
@@ -170,7 +178,7 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
         id := reg(dst);
         repr := Llvm.repr(f, dst);
         (start, reuse) := match {
-            (Some(Ir.Take(r))) if (physical(f, r) == t && repr == "ptr" && isEmpty(fields) == false) => Ok(
+            (Some(Ir.Take(r))) if (physical(f, r) == t && repr == "ptr" && isEmpty(xs) == false) => Ok(
                 (code, reg(r))
             ),
             (Some(Ir.Take(r))) => Ok((NativeRefs.release(f, at, code, r)?, "null")),
@@ -181,12 +189,14 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
                 (payload, abi) := NativeLayout.heap(storage, at, t, index)?;
                 match {
                     (true) => Ok(constant(f, start, dst, abi, index)),
-                    (false) if (Text.byteLength(abi) >= 128) => {
+                    (false) if (Text.byteLength(abi) >= 128 ||
+                        Array.any(x => Llvm.values(f).addresses.contains(Ir.reg(x)), xs)) => {
                         init := define(start, witness(t, index), "");
-                        cell := NativeRefs.reserveAs(init, id, payload, abi, reuse);
+                        (declared, layout) := Llvm.addressType(init, abi);
+                        cell := NativeRefs.reserveAs(declared, id, payload, layout, reuse);
                         base := concat([id, ".base"]);
                         tagged := line(cell, ["store i32 ", show(index), ", ptr ", base, ", align 1"]);
-                        Ok(populate(f, tagged, id, abi, base, ", i32 1", xs))
+                        Ok(populate(f, tagged, id, layout, base, ", i32 1", xs))
                     },
                     (false) => {
                         (next, value) := product(
@@ -195,13 +205,13 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
                             abi,
                             tag,
                             false,
-                            fields
+                            map(Llvm.operand(f), xs)
                         );
                         NativeRefs.allocate(ctx, at, next, id, payload, value, reuse)
                     },
-                }(isEmpty(fields))
+                }(isEmpty(xs))
             },
-            (_, _) => Ok(inline(start, id, repr, tag, false, fields)),
+            (_, _) => Ok(inline(start, id, repr, tag, false, map(Llvm.operand(f), xs))),
         }(repr, tag)
     },
 }
@@ -241,7 +251,14 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                         show(i)
                     ]
                 );
-                Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"]))
+                p := Llvm.values(f);
+                match (p.stores.contains(dst)) {
+                    (true) => {
+                        saved := copyBytes(next, Llvm.repr(f, dst), ValueAbi.address(p, dst), field);
+                        Ok(ValueAbi.localLoad(f, saved, dst))
+                    },
+                    (false) => Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"])),
+                }
             },
             (abi) if (Llvm.values(f).addresses.contains(parent)) => {
                 p := Llvm.values(f);

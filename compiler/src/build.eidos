@@ -18,6 +18,7 @@ pub spec :: () -> Array((Text, Text)) {
         ("--entry", "NAME"),
         ("--entry-only", ""),
         ("--specialization-budget", "N"),
+        ("--codegen-units", "N|auto"),
         ("--cache-dir", "DIRECTORY"),
         ("--incremental", ""),
         ("--no-incremental", ""),
@@ -77,6 +78,9 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
                 ),
                 ("--sanitize") if ((Dict.get(flags, s) orelse value) != value) => Err(
                     bad("address and thread sanitizers cannot be combined")
+                ),
+                ("--codegen-units") if (value != "auto" && !contains(value, map(show, range(1, 17)))) => Err(
+                    bad("--codegen-units expects auto or an integer from 1 to 16")
                 ),
                 ("--cache-dir") => options(
                     xs,
@@ -230,6 +234,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             trace := MemoryTrace.Mode(flags.contains("--memory-report"), report);
             sanitized := flags.contains("--sanitize");
             requested := flags.contains("--incremental") || flags.contains("--adaptive");
+            units := Dict.get(flags, "--codegen-units") orelse "1";
             rt := Dict.get(flags, "--runtime-object");
             bare := match {
                 (None) => Ok(false),
@@ -240,14 +245,21 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
                     bad("choose only one of --adaptive, --incremental and --no-incremental")
                 ),
+                (_) if (units != "1" && (format != Toolchain.Executable || requested || debug ||
+                    sanitized || profile || vector)) => Err(
+                    bad("--codegen-units requires a whole optimized LLVM executable without sanitizers, --function-report or --vector-report")
+                ),
                 (_) if (profile && (requested || flags.contains("--performance-json"))) => Err(
                     bad("--function-report requires a whole LLVM build without --performance-json")
                 ),
                 (_) if (requested && format != Toolchain.Executable) => Err(
                     bad("incremental builds require an executable")
                 ),
-                (_) if (requested && (debug || vector || sanitized || flags.contains("--memory-report"))) => Err(
-                    bad("incremental builds cannot be combined with debug information, sanitizers, --vector-report or --memory-report")
+                (_) if (flags.contains("--adaptive") && debug) => Err(
+                    bad("--adaptive cannot be combined with debug information")
+                ),
+                (_) if (requested && (vector || sanitized || flags.contains("--memory-report"))) => Err(
+                    bad("incremental builds cannot be combined with sanitizers, --vector-report or --memory-report")
                 ),
                 (_) if (flags.contains("--entry-only") && format != Toolchain.Executable) => Err(
                     bad("--entry-only requires an executable")
@@ -383,7 +395,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             common := [
                 root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
                 show(packed), show(debug), show(budget), show(flags.contains("--no-node-reuse")),
-                show(flags.contains("--native")), show(flags.contains("--scalar"))
+                show(flags.contains("--native")), show(flags.contains("--scalar")), units
             ];
             history := match (format) {
                 (Toolchain.Executable) => slot,
@@ -393,7 +405,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 Dict.get(configured, "--cache-dir") orelse "", show(flags.contains("--standalone")), show(links),
                 rt orelse ""
             ]);
-            (settings, trial) := BuildPolicy.select(history, project, configured, policy, run);
+            (settings, trial) := BuildPolicy.select(history, project, configured, policy, run && !debug && units == "1");
             split := settings.contains("--incremental");
             _ := BuildTime.phase(begin, "project");
             generate := fn(store, read) {
@@ -453,13 +465,14 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     timed,
                     profile,
                     match (ready) {
+                        (_) if (debug) => NativeMemo.Off,
                         (Some(Prepared(_, _, image, _, _))) => NativeMemo.resident(store, image.evidence, clean, read),
                         (None) => NativeMemo.select(store, update, clean, read),
                     },
                     match (ready) {
                         // Adaptive policy may select an unsplit build. The verified
                         // closure conversion is independent of object partitioning.
-                        (Some(Prepared(_, _, image, _, loaded))) if (requested && !flags.contains("--no-cache")) =>
+                        (Some(Prepared(_, _, image, _, loaded))) if (requested && !debug && !flags.contains("--no-cache")) =>
                             Native.Prior(StaticCalls.current(image.calls), loaded),
                         (_) => Native.Cold,
                     }
@@ -478,6 +491,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                         (false) => BuildStore.Off,
                     };
                     hint := match (ready) {
+                        (_) if (debug) => None,
                         (Some(Prepared(_, _, image, _, _))) => NativeProof.hint(
                             NativeMemo.resident(ir, image.evidence, isEmpty(image.warnings), true)
                         ),

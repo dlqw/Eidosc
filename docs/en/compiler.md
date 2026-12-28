@@ -46,7 +46,7 @@ With no arguments, `check`, `interpret`, `run`, `type`, `deps`, `ir`, `expand`, 
 
 Run `eidosc doctor --check-native` to check native compilation and linking. After the SDK checks pass, the compiler prints the configured tools, compiles a built-in example and links a standalone executable in a temporary directory. It skips the build cache and removes the files afterwards. It never loads the current project or runs the executable.
 
-This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version. Omit `--incremental` when building with debug information.
+This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version.
 
 For a missing tool, check `PATH` and the `OPT`, `LLC` and linker overrides. Windows uses `LLD_LINK` and Linux uses `LD_LLD`. If the Windows linker cannot find import libraries such as `kernel32.lib`, check that `LIB` includes the Windows SDK's x64 library directory.
 
@@ -292,7 +292,13 @@ The compiler keeps up to two complete object lists per project and build configu
 
 By default, `build` optimizes the whole program. For cached projects with multiple source files, `run` automatically chooses a build strategy. Use `build --adaptive` for the same choice. The compiler compares recent median build times for local and broad edits separately. Measurements cover successful builds and end before the program runs. Without prior timings, the compiler starts from project size. Automatic selection falls back to whole-program compilation if `llvm-extract` is unavailable.
 
-Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with debug information, sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
+Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
+
+Run `eidosc build . --debug --incremental --cache-stats` to check object reuse in a debug build. Debug and optimized builds have separate caches. Line changes alone can invalidate objects that carry the affected debug information. Debug builds do not support `--adaptive`.
+
+Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel after whole-program optimization. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
+
+Parallel code generation requires an optimized LLVM executable. It excludes `--incremental`, `--adaptive`, `--sanitize`, `--function-report` and `--vector-report`.
 
 ```sh
 eidosc check examples/inventory --offline --explain-cache

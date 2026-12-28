@@ -233,8 +233,14 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
         // An addressable constructor writes into a private slot. Unlike
         // a call, its slot cannot overlap any live input or nested view.
         locals := fold(match {
-            (rs, Ir.Instruction(_, d, Ir.Construct(_, None), _, _)) if (
+            (rs, Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, _)) if (
                 large.contains(d) && !patches.contains(d) && Text.byteLength(abi.at(d) orelse "") >= 128
+            ) => Set.insert(rs, d),
+            // A heap projection cannot borrow its source address. The
+            // following drop or move can clear or free the parent.
+            (rs, Ir.Instruction(_, d, Ir.Project(_, _), [v], false)) if (
+                large.contains(d) && abi.at(Ir.reg(v)) == Some("ptr") &&
+                Text.byteLength(abi.at(d) orelse "") >= 128
             ) => Set.insert(rs, d),
             (rs, _) => rs,
         }, p.addresses, TailCalls.code(b));
@@ -431,10 +437,11 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
     (f, code, v) if (Llvm.values(f).addresses.contains(Ir.reg(v))) => {
         // A caller can reuse a consumed argument as its output. The source
         // can also be a field or a pointer phi, so memcpy is not sufficient.
-        start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        (declared, layout) := Llvm.addressType(code, Llvm.result(f));
+        start := Llvm.declare(declared, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         line(start, [
             "call void @llvm.memmove.p0.p0.i64(ptr %out.value, ptr ", address(Llvm.values(f), Ir.reg(v)),
-            ", i64 ptrtoint (ptr getelementptr (", Llvm.result(f), ", ptr null, i64 1) to i64), i1 false)\n  ret void"
+            ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void"
         ])
     },
     (f, code, v) => match (Dict.get(Llvm.values(f).patches, Ir.reg(v))) {

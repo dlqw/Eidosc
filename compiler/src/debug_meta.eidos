@@ -7,15 +7,18 @@ pub Description :: union { Type(usize, usize, usize) }
 // A function may retain the previous debug state while building the next
 // one. Prepend immutable nodes in constant time. Forward declarations
 // keep their original numbers and are resolved once during serialization.
-pub Nodes :: union { Nodes(usize, List(Text), Dict.Map(usize, Text)) }
+// The owner of a function-local node is its DISubprogram number. Zero
+// is reserved for the compilation unit and all shared nodes, including
+// types that another function can reference through the type cache.
+pub Nodes :: union { Nodes(usize, List((usize, Text)), Dict.Map(usize, Text), Dict.Map(usize, Text)) }
 
 pub State :: union { State(Nodes, Dict.Map(Text, Description), bool) }
 
-pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty()), Dict.empty(), false) }
+pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty(), Dict.empty()), Dict.empty(), false) }
 
 pub optimized :: State -> bool { (State(_, _, flag)) => flag }
 
-pub enabled :: State -> bool { (State(Nodes(count, _, _), _, _)) => count != 0 }
+pub enabled :: State -> bool { (State(Nodes(count, _, _, _), _, _)) => count != 0 }
 
 pub number :: Description -> usize { (Type(id, _, _)) => id }
 
@@ -32,13 +35,17 @@ pub cache :: State -> Ty.Type -> Description -> State {
 }
 
 pub node :: State -> Text -> (State, usize) {
-    (State(Nodes(i, xs, edits), table, flag), value) =>
-        (State(Nodes(i + 1, Cons(value, xs), edits), table, flag), i),
+    (state, value) => local(state, 0, value),
+}
+
+pub local :: State -> usize -> Text -> (State, usize) {
+    (State(Nodes(i, xs, edits, owners), table, flag), owner, value) =>
+        (State(Nodes(i + 1, Cons((owner, value), xs), edits, owners), table, flag), i),
 }
 
 pub replace :: State -> usize -> Text -> State {
-    (State(Nodes(n, xs, edits), table, flag), i, value) =>
-        State(Nodes(n, xs, Dict.insert(edits, i, value)), table, flag),
+    (State(Nodes(n, xs, edits, owners), table, flag), i, value) =>
+        State(Nodes(n, xs, Dict.insert(edits, i, value), owners), table, flag),
 }
 
 pub escape :: Text -> Text {
@@ -93,18 +100,19 @@ pub start :: Text -> bool -> bool -> State {
                 file(path)
             ];
         fold(fn(st, item) { match (node(st, item)) { ((next, _)) => next } },
-            State(Nodes(0, Nil, Dict.empty()), Dict.empty(), opt), base)
+            State(Nodes(0, Nil, Dict.empty(), Dict.empty()), Dict.empty(), opt), base)
     },
 }
 
 pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
-    (state, name, symbol, source, line) => {
+    (State(Nodes(i, xs, edits, owners), table, opt), name, symbol, source, line) => {
         flags := match {
             (true) => " | DISPFlagOptimized",
             (false) => "",
-        }(optimized(state));
-        node(
-            state,
+        }(opt);
+        local(
+            State(Nodes(i, xs, edits, Dict.insert(owners, i, symbol)), table, opt),
+            i,
             concat(
                 [
                     "distinct !DISubprogram(name: \"",
@@ -129,8 +137,9 @@ pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
 }
 
 pub location :: State -> usize -> usize -> usize -> (State, usize) {
-    (state, scope, line, col) => node(
+    (state, scope, line, col) => local(
         state,
+        scope,
         concat(
             [
                 "!DILocation(line: ",
@@ -145,16 +154,30 @@ pub location :: State -> usize -> usize -> usize -> (State, usize) {
     ),
 }
 
-pub finish :: State -> Text {
-    (State(Nodes(0, _, _), _, _)) => "",
-    (State(Nodes(_, xs, edits), _, _)) => concat(
-        [
-            "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n",
-            concat(Array.mapIndexed(fn(i, s) {
-                concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"])
-            }, List.toArray(List.reverse(xs))))
-        ]
-    ),
+pub finish :: State -> bool -> (Text, Array((Text, Text))) {
+    (State(Nodes(0, _, _, _), _, _), _) => ("", []),
+    (State(Nodes(_, xs, edits, owners), _, _), split) => {
+        header := "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n";
+        nodes := List.toArray(List.reverse(xs));
+        lines := Array.mapIndexed(match {
+            (i, (_, s)) => concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"]),
+        }, nodes);
+        hashes := match (split) {
+            (true) => {
+                byScope := Array.groupBy(match { ((owner, _)) => owner }, Array.zip(
+                    map(match { ((owner, _)) => owner }, nodes), lines
+                ));
+                map(match {
+                    ((owner, entries)) => {
+                        text := concat(map(match { ((_, line)) => line }, entries));
+                        (Dict.get(owners, owner) orelse "", RegistryFiles.digest(text))
+                    },
+                }, byScope).append(("", RegistryFiles.digest(header)))
+            },
+            (false) => [],
+        };
+        (concat([header, concat(lines)]), hashes)
+    },
 }
 
 pub round :: usize -> usize -> usize { (n, a) => (n + a - 1) / a * a }

@@ -28,7 +28,7 @@ validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
         (Some("--locked" | "--offline")) => validate(method, args, i + 1),
         (Some("--changed" | "--fail-fast" | "--list")) if (method == "eidos/test") =>
             validate(method, args, i + 1),
-        (Some("--incremental" | "--adaptive" | "--standalone" | "--debug" | "--scalar" |
+        (Some("--incremental" | "--adaptive" | "--standalone" | "--debug" | "-g" | "--scalar" |
             "--no-incremental" | "--no-cache" | "--native" | "--entry-only" | "--freestanding" |
             "--no-node-reuse")) if (method == "eidos/build") => validate(method, args, i + 1),
         (Some("--timings")) => validate(method, args, i + 1),
@@ -36,7 +36,7 @@ validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
             validate(method, args, i + 1),
         (Some(flag)) if (
             (method == "eidos/build" && contains(flag, [
-                "--emit", "--target", "--entry", "--specialization-budget", "--runtime-object", "--link"
+                "--emit", "--target", "--entry", "--specialization-budget", "--codegen-units", "--runtime-object", "--link"
             ])) || (method == "eidos/test" && contains(flag, ["--exact", "--filter"])) ||
             (method != "eidos/check" && flag == "--cache-dir")
         ) => match (args.at(i + 1)) {
@@ -206,7 +206,10 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                 (Ok(project)) => {
                     open := Dict.keys(buffers);
                     timed := contains("--timings", request.args);
-                    incremental := method == "eidos/build" && !contains("--no-cache", request.args) &&
+                    // Only prepare the resident native proof for builds
+                    // that can consume its archived LLVM fragments.
+                    incremental := method == "eidos/build" &&
+                        !Items.overlap(request.args, ["--no-cache", "--debug", "-g"]) &&
                         Items.overlap(request.args, ["--incremental", "--adaptive"]);
                     guide := match (incremental) {
                         (true) => hint(old, request, project),

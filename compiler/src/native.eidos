@@ -45,6 +45,13 @@ instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -
             (Ir.TypeName) => Ok(literal(code, d, Ty.render(Ir.ty(Llvm.body(f), x)))),
             (Ir.Pack(dict)) => LlvmDynamic.pack(f, code, at, d, x, dict),
             (Ir.Elements) => LlvmArrays.literal(f, code, d, xs),
+            (Ir.Tuple) if (Llvm.values(f).stores.contains(d)) => {
+                // Fill a private slot first. The caller's result pointer
+                // may alias an input still needed for a later element.
+                slot := ValueAbi.address(Llvm.values(f), d);
+                fields := LlvmData.populate(f, code, reg(d), repr, slot, "", xs);
+                Ok(ValueAbi.localLoad(f, fields, d))
+            },
             (Ir.Tuple) => Ok(LlvmData.inline(code, reg(d), repr, None, false, map(operand(f), xs))),
             (Ir.Vector) => Ok(LlvmData.inline(code, reg(d), repr, None, true, map(operand(f), xs))),
             (Ir.Construct(_, _)) if (Llvm.values(f).patches.contains(d)) => Ok(code),
@@ -444,9 +451,16 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
     Ir.Error,
     (Llvm.Code, Array(SimdSource.Need), Array(LlvmParts.Group), NativeMemo.Update)
 ) {
-    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, store, prior) => {
+    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, requested, previous) => {
         before := BuildTime.start(timed);
         free := mode == Free || mode == RuntimeImage;
+        // Archived function fragments do not carry the module-wide metadata
+        // graph. Rebuild it against the current source locations before
+        // letting llvm-extract select the nodes reachable from each object.
+        (store, prior) := match (DebugMeta.enabled(debug)) {
+            (true) => (NativeMemo.Off, Cold),
+            (false) => (requested, previous),
+        };
         loaded := match (prior) { (Prior(_, input)) => input, (Cold) => NativeProof.later() };
         (result, snapshot) := NativeProof.alongside(before, store, loaded, fn() {
             (calls, saved) := optimizeWith(before, prior, store, m)?;
@@ -692,7 +706,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
             Text.join("\n", data),
             "\n"
         ]);
-        suffix := DebugMeta.finish(finalInfo);
+        (suffix, scopes) := DebugMeta.finish(finalInfo, split);
         index := NativeMemo.index(update);
         // A split build selects its jobs after probing the object cache.
         // Keep only the preamble here and render the selected bodies once.
@@ -707,7 +721,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
             includes,
             LlvmParts.Plan(
                 map(LlvmParts.names, units),
-                fn() { LlvmParts.keys(units, chunks, index, data) },
+                fn() { LlvmParts.keys(units, chunks, index, data, scopes) },
                 fn() { LlvmArchive.alternative(archive, data) },
                 fn(required, savedStrings) {
                     available := LlvmArchive.load(archive, units, chunks, required)?;

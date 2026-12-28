@@ -1,0 +1,203 @@
+use Result.mapError;
+use Text.concat;
+
+// A single opt invocation retains whole-program optimization. Only the
+// optimized bitcode is partitioned, and the linker always sees index order.
+Plan :: union { Serial, Split(Text, Text, i32) }
+
+available :: Text -> i32 {
+    (text) => {
+        line := Array.find(s => Text.startsWith("MemAvailable:", s), Text.lines(text)) orelse "";
+        kib := parseInt(SimdOp.words(line).at(1) orelse "") orelse 0;
+        match (kib) {
+            (0) => 4,
+            (_) => kib / 1048576,
+        }
+    },
+}
+
+automatic :: () ->{IO} i32 {
+    () => {
+        logical := parseInt(Result.unwrapOr("", Targets.setting("NUMBER_OF_PROCESSORS", ""))) orelse 0;
+        (cores, memory) := match (Location.current()) {
+            (Ok(Location.Root(Path.Windows, _))) => (logical, 4),
+            (_) => {
+                cpu := Result.unwrapOr("", File.readAllText("/proc/cpuinfo"));
+                mem := Result.unwrapOr("", File.readAllText("/proc/meminfo"));
+                lines := filter(s => Text.startsWith("processor", s), Text.lines(cpu));
+                (Int.wrapCast(size(lines)), available(mem))
+            },
+        };
+        match {
+            (_) if (cores < 2 || memory < 2) => 1,
+            (_) if (cores >= 4 && memory >= 4) => 4,
+            (_) => 2,
+        }(cores)
+    },
+}
+
+plan :: Dict.Map(Text, Text) -> Text ->{IO} Result(Driver.Failure, Plan) {
+    (flags, dir) => {
+        request := Dict.get(flags, "--codegen-units") orelse "1";
+        count := match (request) {
+            ("auto") => automatic(),
+            (_) => parseInt(request) orelse 1,
+        };
+        match (count) {
+            (1) => Ok(Serial),
+            (_) => {
+                split := Targets.setting("LLVM_SPLIT", "llvm-split")?;
+                match (Artifact.capture(split, ["--version"], concat([dir, "/version"]))) {
+                    (Ok(version)) => Ok(Split(split, version, count)),
+                    (Err(_)) if (request == "auto") => Ok(Serial),
+                    (Err(e)) => Err(e),
+                }
+            },
+        }
+    },
+}
+
+options :: Plan -> Array(Text) ->{IO} Result(Driver.Failure, Array(Text)) {
+    (Serial, args) => Ok(args),
+    (Split(split, version, count), args) => {
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        absolute := match (cwd) {
+            (Location.Root(style, _)) => Result.unwrapOr(false, Path.isAbsolute(style, split)),
+        };
+        search := match (absolute) {
+            (true) => Ok(""),
+            (false) => Targets.setting("PATH", ""),
+        }?;
+        Ok(Items.concat(args, ["llvm-split-v1", split, version, show(count), search]))
+    },
+}
+
+// Do not short-circuit an outstanding await on failure. Every task owns
+// its own input and output, and all tasks must finish before cleanup.
+parallel :: Text -> Array(Text) -> Array((Text, Text)) ->{IO} Result(Driver.Failure, ()) {
+    (_, _, []) => Ok(()),
+    (llc, args, [(input, obj)]) => Driver.tool(llc, Items.concat(args, [input, "-o", obj])),
+    (llc, args, jobs) => {
+        mid := size(jobs) / 2;
+        first := Array.take(mid, jobs);
+        last := Array.drop(mid, jobs);
+        result := Async.withTask(
+            fn(_) { parallel(llc, args, first) },
+            fn(task) {
+                right := parallel(llc, args, last);
+                left := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                left?;
+                right
+            }
+        );
+        mapError(e => Driver.Failure(1, show(e)), result)?
+    },
+}
+
+compile :: ModuleBuild.Tools -> Plan -> Array(Text) -> Text -> bool -> bool -> Option(u64) ->{IO} Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), mode, outputs, source, vector, skip, before) => {
+        mapError(e => Driver.Failure(1, Location.error(ll, show(e))), File.writeAllText(ll, source))?;
+        written := BuildTime.phase(before, "llvmWrite");
+        Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
+        optimized := BuildTime.phase(written, "llvmOpt");
+        match (vector) {
+            (true) => Remarks.write(concat([bc, ".yaml"])),
+            (false) => Ok(()),
+        }?;
+        match (mode, skip) {
+            (_, true) => Ok(()),
+            (Serial, _) => {
+                parallel(llc, args, Array.zip([bc], outputs))?;
+                _ := BuildTime.phase(optimized, "llc");
+                Ok(())
+            },
+            (Split(split, _, count), _) => {
+                prefix := concat([dir, "/part."]);
+                Driver.tool(split, ["-j", show(count), "-o", prefix, bc])?;
+                ready := BuildTime.phase(optimized, "llvmSplit");
+                inputs := map(i => concat([prefix, show(i)]), Items.indices(outputs));
+                parallel(llc, args, Array.zip(inputs, outputs))?;
+                _ := BuildTime.phase(ready, "llc");
+                Ok(())
+            },
+        }
+    },
+}
+
+// Verify requested SIMD instructions against the complete disassembly.
+// A symbol can be defined in any partition, even if it was inlined elsewhere.
+check :: Text -> Array(Text) -> bool -> bool -> Array(SimdSource.Need) ->{IO} Result(Driver.Failure, ()) {
+    (_, _, _, _, []) => Ok(()),
+    (dir, [obj], assembly, scalar, needs) => SimdMachine.check(obj, dir, assembly, scalar, needs),
+    (dir, objects, _, scalar, needs) => {
+        tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
+        path := concat([dir, "/listing"]);
+        args := Items.concat(["-d", "--no-show-raw-insn"], objects);
+        result := match (Process.captureToFile(tool, args, path)) {
+            (Ok(Process.Exited(0))) => SimdMachine.check(path, dir, true, scalar, needs),
+            (Ok(other)) => Err(Driver.Failure(1, Location.error(tool, show(other)))),
+            (Err(e)) => Err(Driver.Failure(1, Location.error(tool, show(e)))),
+        };
+        _ := File.remove(path);
+        result
+    },
+}
+
+build :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> Plan -> Array(Text) -> bool -> bool ->
+    (Array(Text) -> Text ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs, output, mode, objects, assembly, llvm, link) => {
+        identity := options(mode, Items.concat(switches, args))?;
+        (caches, restored, source, needs, update) := Artifact.prepare(
+            flags, dir, opt, llc, identity, unit, inputs.append(output), objects
+        )?;
+        before := BuildTime.start(flags.contains("--timings"));
+        match (restored) {
+            (Some(_)) => Ok(()),
+            (None) => compile(
+                ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
+                mode, objects, source, flags.contains("--vector-report"), llvm && isEmpty(needs), before
+            ),
+        }?;
+        linking := BuildTime.phase(before, "objects");
+        check(dir, objects, assembly, flags.contains("--scalar"), needs)?;
+        link(objects, source)?;
+        _ := BuildTime.phase(linking, "finish");
+        Artifact.finish(caches, objects, restored, flags.contains("--cache-stats"), update, output)
+    },
+}
+
+pub run :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> Text -> bool -> bool ->
+    (Array(Text) -> Text ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs, output, obj, assembly, llvm, link) => {
+        mode := plan(flags, dir)?;
+        objects := match (mode) {
+            (Serial) => [obj],
+            (Split(_, _, count)) => Items.concat([obj], map(i => concat([dir, "/part.", show(i), ".o"]), range(1, count))),
+        };
+        match (flags.contains("--timings") && flags.contains("--codegen-units")) {
+            (true) => {
+                _ := Console.errorText(concat(["codegen units=", show(size(objects)), "\n"]));
+                ()
+            },
+            (false) => (),
+        };
+        result := build(
+            ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs,
+            output, mode, objects, assembly, llvm, link
+        );
+        match (mode) {
+            (Serial) => (),
+            (Split(_, _, _)) => {
+                _ := Array.tryMap(match {
+                    ((i, path)) => {
+                        _ := File.remove(concat([dir, "/part.", show(i)]));
+                        _ := File.remove(path);
+                        Ok(())
+                    },
+                }, Items.indexed(objects));
+                ()
+            },
+        };
+        result
+    },
+}

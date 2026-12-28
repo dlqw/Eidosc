@@ -263,6 +263,7 @@ explain :: Text -> Text -> Text {
     (_, "--link") => "Link an additional file. Repeat for multiple inputs.",
     (_, "--sanitize") => "Instrument hosted code with an LLVM sanitizer.",
     (_, "--entry-only") => "Compile only code reachable from the entry point.",
+    (_, "--codegen-units") => "Split optimized machine code generation across 1 to 16 workers or use auto (default 1).",
     (_, "--specialization-budget") => "Limit specializations (default 4096).",
     (_, "--cache-dir") => "Store reusable objects in this directory.",
     (_, "--no-cache") => "Disable the native object cache.",

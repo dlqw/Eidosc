@@ -3,7 +3,9 @@
 Use a locked project and repeat --link for the application's native inputs.
 The process memory sample includes the compiler and its live descendants.
 No application is launched. For a cache comparison, supply --cache-dir and
-invoke again with the same inputs. Profiling always bypasses the cache.
+invoke again with the same inputs. A whole-program run without a cache
+profiles functions by default. Use --codegen-units to time parallel code
+generation without profiling, or --debug --incremental with a cache.
 """
 import argparse
 from collections import defaultdict
@@ -17,7 +19,7 @@ import tempfile
 
 def summarize(lines):
     phases, functions, frames = {}, {}, {}
-    cache = None
+    cache = units = None
     for line in lines:
         if match := re.match(r"build (\w+) (\d+) ns", line):
             phases[match[1]] = int(match[2])
@@ -26,6 +28,8 @@ def summarize(lines):
             functions[symbol] = (name, int(size), int(elapsed))
         elif match := re.search(r"(\d+) stack bytes in function '([^']+)'", line):
             frames[match[2]] = int(match[1])
+        elif match := re.match(r"codegen units=(\d+)", line):
+            units = int(match[1])
         elif line.startswith("LLVM cache "):
             cache = line.strip()
 
@@ -48,7 +52,8 @@ def summarize(lines):
                 sorted(rows, key=lambda item: item[1][field], reverse=True)[:20]]
 
     return {
-        "buildNs": phases, "cache": cache, "reportedDefinitions": len(functions),
+        "buildNs": phases, "cache": cache, "codegenUnits": units,
+        "reportedDefinitions": len(functions),
         "reportedFrames": len(frames),
         "largestFrames": [
             {"name": owner(key), "symbol": key, "stackBytes": frames[key]}
@@ -70,6 +75,8 @@ def build(args):
     cmd = [args.compiler, "build", args.project, "--entry-only", "--locked", "--offline",
            "--standalone", "--timings", "--cache-stats", "--specialization-budget",
            str(args.specialization_budget), "-o", target]
+    if args.codegen_units:
+        cmd.extend(["--codegen-units", args.codegen_units])
     if args.debug:
         cmd.append("--debug")
     if args.cache_dir:
@@ -77,7 +84,9 @@ def build(args):
         if args.incremental:
             cmd.append("--incremental")
     else:
-        cmd.extend(["--no-cache", "--function-report"])
+        cmd.append("--no-cache")
+        if not args.codegen_units:
+            cmd.append("--function-report")
     for link in args.link:
         cmd.extend(["--link", link])
     peak = None
@@ -121,13 +130,16 @@ def main():
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument("--incremental", action="store_true")
+    parser.add_argument("--codegen-units", choices=["auto", *map(str, range(1, 17))])
     parser.add_argument("--max-frame-bytes", type=int)
     args = parser.parse_args()
     if args.project and not (args.compiler and args.output):
         parser.error("--project requires --compiler and --output")
-    if args.incremental and (args.debug or not args.cache_dir):
-        parser.error("--incremental requires --cache-dir and an optimized build")
-    if args.cache_dir and args.max_frame_bytes is not None:
+    if args.incremental and not args.cache_dir:
+        parser.error("--incremental requires --cache-dir")
+    if args.codegen_units and (args.incremental or args.debug):
+        parser.error("--codegen-units requires a whole optimized build")
+    if (args.cache_dir or args.codegen_units) and args.max_frame_bytes is not None:
         parser.error("Frame limits require a profiled build")
     log, metrics = (args.log, {}) if args.log else build(args)
     with log.open(encoding="utf-8", errors="replace") as lines:
