@@ -18,6 +18,7 @@ pub spec :: () -> Array((Text, Text)) {
         ("--entry", "NAME"),
         ("--entry-only", ""),
         ("--specialization-budget", "N"),
+        ("--opt-level", "N"),
         ("--codegen-units", "N|auto"),
         ("--cache-dir", "DIRECTORY"),
         ("--incremental", ""),
@@ -78,6 +79,9 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
                 ),
                 ("--sanitize") if ((Dict.get(flags, s) orelse value) != value) => Err(
                     bad("address and thread sanitizers cannot be combined")
+                ),
+                ("--opt-level") if (!contains(value, ["0", "1", "2", "3"])) => Err(
+                    bad("--opt-level expects 0, 1, 2 or 3")
                 ),
                 ("--codegen-units") if (value != "auto" && !contains(value, map(show, range(1, 17)))) => Err(
                     bad("--codegen-units expects auto or an integer from 1 to 16")
@@ -235,6 +239,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             sanitized := flags.contains("--sanitize");
             requested := flags.contains("--incremental") || flags.contains("--adaptive");
             units := Dict.get(flags, "--codegen-units") orelse "1";
+            level := Dict.get(flags, "--opt-level") orelse "3";
             rt := Dict.get(flags, "--runtime-object");
             bare := match {
                 (None) => Ok(false),
@@ -245,7 +250,13 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
                     bad("choose only one of --adaptive, --incremental and --no-incremental")
                 ),
-                (_) if (units != "1" && (format != Toolchain.Executable || requested || debug ||
+                (_) if (flags.contains("--opt-level") && debug) => Err(
+                    bad("--debug selects its own optimization level")
+                ),
+                (_) if (vector && (level == "0" || level == "1")) => Err(
+                    bad("--vector-report requires --opt-level 2 or 3")
+                ),
+                (_) if (units != "1" && (format != Toolchain.Executable || requested || debug || level == "0" ||
                     sanitized || profile || vector)) => Err(
                     bad("--codegen-units requires a whole optimized LLVM executable without sanitizers, --function-report or --vector-report")
                 ),
@@ -395,7 +406,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             common := [
                 root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
                 show(packed), show(debug), show(budget), show(flags.contains("--no-node-reuse")),
-                show(flags.contains("--native")), show(flags.contains("--scalar")), units
+                show(flags.contains("--native")), show(flags.contains("--scalar")), units, level
             ];
             history := match (format) {
                 (Toolchain.Executable) => slot,
@@ -458,7 +469,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport),
                     flags.contains("--no-node-reuse") == false,
                     budget,
-                    flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
+                    level != "0" && flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
                         "--debug"
                     ) == false && flags.contains("-g") == false,
                     split,

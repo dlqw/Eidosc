@@ -322,6 +322,12 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建的目标文件复用情况。调试构建和优化构建会分别保存缓存。即使只改动了行号，编译器也会更新受影响的调试信息。调试构建仍然不支持 `--adaptive`。
 
+如果我们正在频繁修改界面，就可以用 `eidosc build . --opt-level 1 --timings` 试用较低的优化级别。`--opt-level` 会同时设置 LLVM 的优化级别和机器码生成级别。可选值为 `0`、`1`、`2` 和 `3`，默认值仍然是 `3`。不同级别会分别保存缓存。因为降低优化级别可能会影响程序的运行速度和体积，所以我们应该用实际应用比较结果。
+
+`--opt-level 0` 会关闭常规优化，并且不会生成调试信息。如果我们需要设置断点，就应该单独使用 `--debug` 或 `-g`。调试构建和 Rust 后端都不接受 `--opt-level`。并行生成机器码至少需要级别 `1`，向量化报告至少需要级别 `2`。
+
+整程序构建可执行文件时，`--timings` 会在执行可达性分析后报告编译器移除的内部函数数量和 LLVM IR 字节数。`--function-report` 会统计裁剪前生成的定义。因为后端只会报告实际生成了机器码的函数，所以两份统计中的函数数量可能不同。
+
 我们可以用 `eidosc build . --codegen-units auto --timings` 并行生成机器码。编译器会先完成全程序优化，再调用同一套 LLVM 工具中的 `llvm-split` 拆分位码。我们可以通过 `LLVM_SPLIT` 指定工具路径。默认值 `1` 会保留串行构建。`auto` 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。
 
 并行构建只支持经过优化的 LLVM 可执行文件，并且不能与 `--incremental`、`--adaptive`、`--sanitize`、`--function-report` 或 `--vector-report` 同时使用。

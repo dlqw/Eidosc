@@ -385,3 +385,115 @@ pub related :: Array(Group) -> Array((Text, Text)) -> Array(Group) -> Array((Tex
         certificates(context(before, prior, data), groups, rows, data),
     (_, _, _, _, _) => [],
 }
+
+// Only whole executables have a closed set of entry points. Work on
+// complete definitions emitted by this backend, not arbitrary LLVM IR.
+// The startup code, exports, constants and unrecognized fragments are
+// roots. A pointer in a global, a destructor or an adapter is just as
+// much a dependency as a direct call. Keep the original emission order.
+generated :: Text -> bool {
+    (s) => Text.startsWith("native.", s) || Text.startsWith("gen.", s) ||
+        Text.startsWith("value.", s) || Text.startsWith("worker.", s),
+}
+
+symbol :: Text -> Option(Text) {
+    (s) if (generated(s)) => Text.slice(s, 0, endName(Text.bytes(s), 0)),
+    (_) => None,
+}
+
+ambiguous :: Text -> bool {
+    (s) => Text.contains("@\"", s) || Text.contains("module asm", s) ||
+        (Text.contains(" asm ", s) && Text.foldLines(assembly, false, s)),
+}
+
+// Shared workers can be followed by a one-line dictionary and a
+// separate function. Keep the dictionary as a root even when nobody
+// needs the wrapper, including its references to indirect callees.
+section :: Text -> Array(Text) {
+    (s) if (Text.startsWith("@dict.", s)) => match (Text.split("\ndefine internal ", s)) {
+        ([table, body]) if (!Text.contains("\n", table)) =>
+            [concat([table, "\n"]), concat(["define internal ", body, "\n}\n"])],
+        (_) => [concat([s, "\n}\n"])],
+    },
+    (s) => [concat([s, "\n}\n"])],
+}
+
+// A chunk may contain both an ABI wrapper and a private worker.
+sections :: Text -> Array(Text) {
+    (s) if ((Text.startsWith("define internal ", s) || Text.startsWith("@dict.", s)) &&
+        Text.endsWith("\n}\n", s)) => {
+        parts := Text.split("\n}\n", s);
+        match (size(parts) > 2 && parts.at(size(parts) - 1) == Some("")) {
+            (true) => Array.flatMap(section, Array.take(size(parts) - 1, parts)),
+            (false) if (Text.startsWith("@dict.", s) && size(parts) == 2 && parts.at(1) == Some("")) =>
+                section(parts.at(0) orelse ""),
+            (false) => [s],
+        }
+    },
+    (s) => [s],
+}
+
+privateName :: Text -> Array(Text) -> Option(Text) {
+    (text, tokens) if (Text.startsWith("define internal ", text) && Text.endsWith("\n}\n", text)) => {
+        head := tokens.at(0)?;
+        tail := tokens.at(1)?;
+        name := symbol(tail)?;
+        match (!Text.contains("\n", head) && Text.startsWith(concat([name, "("]), tail) &&
+            !Text.contains(" comdat", text) && !Text.contains(" section ", text)) {
+            (true) => Some(name),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+Edges :: alias Dict.Map(Text, Array(Text));
+
+@tailrec
+reachable :: Edges -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
+    (_, seen, Nil) => seen,
+    (graph, seen, Cons(name, rest)) if (Set.contains(seen, name)) => reachable(graph, seen, rest),
+    (graph, seen, Cons(name, rest)) => {
+        children := Dict.get(graph, name) orelse [];
+        reachable(graph, Set.insert(seen, name), fold(fn(work, ref) { Cons(ref, work) }, rest, children))
+    },
+}
+
+pub whole :: Text -> Array(Text) -> Text -> (Text, usize, usize) {
+    (prefix, chunks, suffix) if (ambiguous(prefix) || ambiguous(suffix) || Array.any(ambiguous, chunks)) =>
+        (concat([prefix, concat(chunks), suffix]), 0, 0),
+    (prefix, chunks, suffix) => {
+        parts := Array.flatMap(sections, chunks);
+        // Split once at symbol boundaries. Include every occurrence,
+        // including functions used only as data or in a constant expression.
+        nodes := map(fn(text) {
+            tokens := Text.split("@", text);
+            match (privateName(text, tokens)) {
+                (Some(key)) => (key, Array.filterMap(symbol, Array.drop(2, tokens))),
+                (None) => ("", []),
+            }
+        }, parts);
+        graph := fold(match {
+            (xs, ("", _)) => xs,
+            (xs, (name, refs)) => Dict.insert(xs, name, refs),
+        }, Dict.empty(), nodes);
+        fixed := Array.filterMap(match {
+            ((s, ("", _))) => Some(s),
+            (_) => None,
+        }, Array.zip(parts, nodes));
+        roots := concat([prefix, concat(fixed), suffix]);
+        work := Text.foldSplit(match {
+            (todo, tail) => match (symbol(tail)) {
+                (Some(name)) => Cons(name, todo),
+                (None) => todo,
+            },
+        }, Nil, "@", roots);
+        seen := reachable(graph, Set.empty(), work);
+        (kept, removed, bytes) := fold(match {
+            ((xs, n, count), (s, (key, _))) if (key != "" && !Set.contains(seen, key)) =>
+                (xs, n + 1, count + Text.byteLength(s)),
+            ((xs, n, count), (s, _)) => (xs.append(s), n, count),
+        }, ([], 0, 0), Array.zip(parts, nodes));
+        (concat([prefix, concat(kept), suffix]), removed, bytes)
+    },
+}

@@ -296,6 +296,12 @@ Use `--incremental` to request module splitting explicitly or `--no-incremental`
 
 Run `eidosc build . --debug --incremental --cache-stats` to check object reuse in a debug build. Debug and optimized builds have separate caches. Line changes alone can invalidate objects that carry the affected debug information. Debug builds do not support `--adaptive`.
 
+For frequent edits, try `eidosc build . --opt-level 1 --timings`. The `--opt-level` option sets the level for both LLVM optimization and machine code generation. Choose `0`, `1`, `2` or `3`. The default remains `3`. Each level has a separate cache. Compare build time, runtime performance and executable size on your application.
+
+`--opt-level 0` disables regular optimization without generating debug information. Use `--debug` or `-g` alone for breakpoints. Debug builds and the Rust backend reject `--opt-level`. Parallel code generation requires level `1` or higher. Vectorization reports require level `2` or higher.
+
+When a whole-program executable build runs reachability analysis, `--timings` reports the number of internal functions and bytes of LLVM IR removed. `--function-report` counts definitions before this step. The backend reports frames only for functions that reach machine code, so the counts can differ.
+
 Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel after whole-program optimization. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
 
 Parallel code generation requires an optimized LLVM executable. It excludes `--incremental`, `--adaptive`, `--sanitize`, `--function-report` and `--vector-report`.

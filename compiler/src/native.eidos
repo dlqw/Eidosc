@@ -712,6 +712,18 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
         // Keep only the preamble here and render the selected bodies once.
         source := match (split) {
             (true) => prefix,
+            (false) if ((mode == Program || mode == EntryOnly) && isEmpty(needs)) => {
+                pruning := BuildTime.start(timed);
+                (text, removed, bytes) := LlvmParts.whole(prefix, chunks, suffix);
+                _ := BuildTime.phase(pruning, "reachability");
+                _ := match (timed) {
+                    (true) => Console.errorText(Text.concat([
+                        "LLVM unreachable definitions=", show(removed), " bytes=", show(bytes), "\n"
+                    ])),
+                    (false) => true,
+                };
+                text
+            },
             (false) => Text.concat([prefix, Text.concat(chunks), suffix]),
         };
         archive := NativeMemo.storage(update);

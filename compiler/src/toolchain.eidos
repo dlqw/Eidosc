@@ -131,7 +131,10 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
         triple := concat(["-mtriple=", Targets.triple(target)]);
         (passes, level) := match {
             (true) => ("-passes=verify", "-O0"),
-            (false) => ("-passes=default<O3>", "-O3"),
+            (false) => {
+                n := Dict.get(flags, "--opt-level") orelse "3";
+                (concat(["-passes=default<O", n, ">"]), concat(["-O", n]))
+            },
         }(debug);
         cpu := match {
             (true) => ["-mcpu=native"],

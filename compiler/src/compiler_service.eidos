@@ -36,7 +36,7 @@ validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
             validate(method, args, i + 1),
         (Some(flag)) if (
             (method == "eidos/build" && contains(flag, [
-                "--emit", "--target", "--entry", "--specialization-budget", "--codegen-units", "--runtime-object", "--link"
+                "--emit", "--target", "--entry", "--specialization-budget", "--opt-level", "--codegen-units", "--runtime-object", "--link"
             ])) || (method == "eidos/test" && contains(flag, ["--exact", "--filter"])) ||
             (method != "eidos/check" && flag == "--cache-dir")
         ) => match (args.at(i + 1)) {

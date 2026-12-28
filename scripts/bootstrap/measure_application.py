@@ -6,6 +6,8 @@ No application is launched. For a cache comparison, supply --cache-dir and
 invoke again with the same inputs. A whole-program run without a cache
 profiles functions by default. Use --codegen-units to time parallel code
 generation without profiling, or --debug --incremental with a cache.
+After a local edit, use --max-compiled-modules to limit object rebuilds.
+Set the limit to zero to check reuse on an unchanged build.
 """
 import argparse
 from collections import defaultdict
@@ -19,7 +21,7 @@ import tempfile
 
 def summarize(lines):
     phases, functions, frames = {}, {}, {}
-    cache = units = None
+    cache = units = unreachable = None
     for line in lines:
         if match := re.match(r"build (\w+) (\d+) ns", line):
             phases[match[1]] = int(match[2])
@@ -30,6 +32,8 @@ def summarize(lines):
             frames[match[2]] = int(match[1])
         elif match := re.match(r"codegen units=(\d+)", line):
             units = int(match[1])
+        elif match := re.match(r"LLVM unreachable definitions=(\d+) bytes=(\d+)", line):
+            unreachable = {"definitions": int(match[1]), "irBytes": int(match[2])}
         elif line.startswith("LLVM cache "):
             cache = line.strip()
 
@@ -53,7 +57,9 @@ def summarize(lines):
 
     return {
         "buildNs": phases, "cache": cache, "codegenUnits": units,
-        "reportedDefinitions": len(functions),
+        "cacheCounts": {key: int(value) for key, value in
+                        re.findall(r"\b(\w+)=(\d+)\b", cache or "")},
+        "unreachable": unreachable, "reportedDefinitions": len(functions),
         "reportedFrames": len(frames),
         "largestFrames": [
             {"name": owner(key), "symbol": key, "stackBytes": frames[key]}
@@ -63,6 +69,17 @@ def summarize(lines):
         "mostDefinitionsBySource": largest("definitions"),
         "helpers": groups.get("<helper>"),
     }
+
+
+def check_module_limit(report, limit):
+    counters = report["cacheCounts"]
+    required = {"modules", "reusedModules", "compiledModules"}
+    if "total" not in report["buildNs"] or not required <= counters.keys():
+        raise SystemExit("Incomplete build or missing incremental module counts")
+    if counters["reusedModules"] + counters["compiledModules"] != counters["modules"]:
+        raise SystemExit("Inconsistent incremental module counts")
+    if counters["compiledModules"] > limit:
+        raise SystemExit(f"Recompiled object count {counters['compiledModules']} exceeds limit {limit}")
 
 
 def build(args):
@@ -75,6 +92,8 @@ def build(args):
     cmd = [args.compiler, "build", args.project, "--entry-only", "--locked", "--offline",
            "--standalone", "--timings", "--cache-stats", "--specialization-budget",
            str(args.specialization_budget), "-o", target]
+    if args.opt_level is not None:
+        cmd.extend(["--opt-level", args.opt_level])
     if args.codegen_units:
         cmd.extend(["--codegen-units", args.codegen_units])
     if args.debug:
@@ -130,21 +149,34 @@ def main():
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument("--incremental", action="store_true")
+    parser.add_argument("--opt-level", choices=list("0123"))
     parser.add_argument("--codegen-units", choices=["auto", *map(str, range(1, 17))])
     parser.add_argument("--max-frame-bytes", type=int)
+    parser.add_argument("--max-compiled-modules", type=int,
+                        help="Limit recompiled object modules in an incremental build or log")
     args = parser.parse_args()
     if args.project and not (args.compiler and args.output):
         parser.error("--project requires --compiler and --output")
     if args.incremental and not args.cache_dir:
         parser.error("--incremental requires --cache-dir")
-    if args.codegen_units and (args.incremental or args.debug):
+    if args.opt_level is not None and args.debug:
+        parser.error("--opt-level cannot be used with --debug")
+    if args.codegen_units and (args.incremental or args.debug or
+                               (args.opt_level == "0" and args.codegen_units != "1")):
         parser.error("--codegen-units requires a whole optimized build")
     if (args.cache_dir or args.codegen_units) and args.max_frame_bytes is not None:
         parser.error("Frame limits require a profiled build")
+    if args.max_compiled_modules is not None:
+        if args.max_compiled_modules < 0:
+            parser.error("--max-compiled-modules expects a nonnegative integer")
+        if args.project and not args.incremental:
+            parser.error("--max-compiled-modules requires --incremental")
     log, metrics = (args.log, {}) if args.log else build(args)
     with log.open(encoding="utf-8", errors="replace") as lines:
         report = summarize(lines)
     print(json.dumps({**metrics, **report}, indent=2, ensure_ascii=False))
+    if args.max_compiled_modules is not None:
+        check_module_limit(report, args.max_compiled_modules)
     if args.max_frame_bytes is not None:
         if not report["largestFrames"] or "total" not in report["buildNs"]:
             raise SystemExit("Incomplete build or missing frame data")

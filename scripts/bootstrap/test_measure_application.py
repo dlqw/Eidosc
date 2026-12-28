@@ -1,6 +1,6 @@
 import unittest
 
-from measure_application import summarize
+from measure_application import check_module_limit, summarize
 
 
 class ApplicationReport(unittest.TestCase):
@@ -28,6 +28,34 @@ class ApplicationReport(unittest.TestCase):
         self.assertEqual(report["codegenUnits"], 4)
         self.assertEqual(report["buildNs"], dict(llvmOpt=12, llvmSplit=2, llc=6, objects=21))
         self.assertEqual(report["largestFrames"], [])
+
+    def test_generated_definitions_and_omitted_ir_are_distinct(self):
+        report = summarize(["function App.view @native.1 irBytes=700 emitNs=3",
+                            "build reachability 23 ns",
+                            "LLVM unreachable definitions=2 bytes=300"])
+        self.assertEqual(report["unreachable"], dict(definitions=2, irBytes=300))
+        self.assertEqual(report["buildNs"]["reachability"], 23)
+        self.assertEqual(report["largestDefinitionsBySource"][0]["irBytes"], 700)
+        self.assertIsNone(summarize(["LLVM cache hit"])["unreachable"])
+
+    def test_limits_count_objects_separately_from_ir_modules(self):
+        report = summarize(["LLVM cache partial modules=6 reusedModules=5 compiledModules=1 "
+                            "irModules=35 loweredIrModules=2 skippedExtractions=5", "build total 42 ns"])
+        self.assertEqual(report["cacheCounts"]["loweredIrModules"], 2)
+        check_module_limit(report, 1)
+        with self.assertRaisesRegex(SystemExit, "Recompiled object count 1 exceeds limit 0"):
+            check_module_limit(report, 0)
+        hit = summarize(["LLVM cache hit modules=6 reusedModules=6 compiledModules=0", "build total 13 ns"])
+        check_module_limit(hit, 0)
+
+    def test_incomplete_or_inconsistent_counts_do_not_pass(self):
+        for lines in (
+            ["LLVM cache hit", "build total 9 ns"],
+            ["LLVM cache hit modules=3 reusedModules=3 compiledModules=0"],
+            ["LLVM cache partial modules=4 reusedModules=2 compiledModules=1", "build total 12 ns"],
+        ):
+            with self.subTest(lines=lines), self.assertRaises(SystemExit):
+                check_module_limit(summarize(lines), 1)
 
     def test_cached_build_has_no_frame_data(self):
         report = summarize(["LLVM cache hit", "build total 13 ns"])
