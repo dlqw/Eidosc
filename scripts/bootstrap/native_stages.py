@@ -38,8 +38,8 @@ def build_stage(compiler: Path, root: Path, folder: Path, target: str) -> tuple[
     return runtime, binary
 
 
-def needs_byte_bridge(seed: Path, target: str, env: dict[str, str]) -> bool:
-    """Some 1.10 seeds have the macro API but only byte-sized platform operations."""
+def needs_library_bridge(seed: Path, target: str, env: dict[str, str]) -> bool:
+    """Detect seeds missing either native byte operations or filtering patterns."""
     probe = subprocess.run(
         [seed, "check", f"runtime/native/{target}", "--locked", "--offline", "--no-cache"],
         cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True,
@@ -47,7 +47,8 @@ def needs_byte_bridge(seed: Path, target: str, env: dict[str, str]) -> bool:
     # Leave other errors to the normal build, which shows the original
     # diagnostics. A bridge still has to compile the entire current runtime.
     return probe.returncode != 0 and any(
-        b"bytes.eidos:" in line and b"[E401]" in line
+        (b"bytes.eidos:" in line and b"[E401]" in line) or
+        (b"syntax.eidos:" in line and b"[E200]" in line and b"Syntax.matchPattern" in line)
         for line in probe.stderr.splitlines()
     )
 
@@ -64,6 +65,14 @@ def legacy_sources(root: Path, *, legacy_macros: bool = True) -> None:
     # from the checkout before linking stage one.
     shutil.copyfile(Path(__file__).with_name("legacy_bytes.eidos"), root / "runtime/native/bytes.eidos")
     if not legacy_macros:
+        # Stage zero does not use filtering generators. Keep the seed's
+        # ordinary binding operation until the new macro host is available.
+        syntax = root / "stdlib/syntax.eidos"
+        source = syntax.read_text(encoding="utf8")
+        first = source.index('            project := match (Syntax.split(name, "case"))')
+        last = source.index("            args := Cons(acc,", first)
+        binding = "            project := Syntax.bindPattern(Syntax.parsePattern(name), body);\n"
+        syntax.write_bytes((source[:first] + binding + source[last:]).encode())
         return
 
     # Earlier seeds have a fixed list of prelude files. Only the binary
@@ -105,7 +114,7 @@ def rebuild(seed: Path, target: str, output: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="eidos-stage0-") as temporary:
         compiler = seed
         legacy_macros = re.match(r"eidosc 1\.[789]\.", banner) is not None
-        if legacy_macros or needs_byte_bridge(seed, target, env):
+        if legacy_macros or needs_library_bridge(seed, target, env):
             root = Path(temporary)
             legacy_sources(root, legacy_macros=legacy_macros)
             _, compiler = build_stage(seed, root, root, target)

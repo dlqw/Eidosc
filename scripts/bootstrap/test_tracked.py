@@ -74,7 +74,7 @@ main :: () {
     def test_shadowing_escapes_and_uncomparable_fields(self):
         self.compare(MODEL + """
 helper :: Data -> i32 { (m) => m.a }
-opaqueUse :: Data -> i32 { (m) => helper(m) }
+delegated :: Data -> i32 { (m) => helper(m) }
 title :: Data -> Text { (model) => model.name }
 callback :: Data -> Text { (m) => (m.fnc)(7) }
 shadow :: Data -> i32 {
@@ -89,9 +89,29 @@ main :: () {
     n := Data(12,33,false,false,"a",fn(x) { show(x + 2) });
     (run(@tracked(title),m,n), run(@tracked(callback),m,n),
      run(@tracked(fn(m) { (m.fnc)(7) }),m,n),
-     run(@tracked(opaqueUse),m,n), run(@tracked(shadow),m,n))
+     run(@tracked(delegated),m,n), run(@tracked(shadow),m,n))
 }
-""", '(("a", true), ("7", false), ("7", false), (12, false), (23, true))\n')
+""", '(("a", true), ("7", false), ("7", false), (12, true), (23, true))\n')
+
+    def test_helpers_follow_only_the_selected_branch(self):
+        self.compare(MODEL + """
+pick :: i32 -> Data -> i32 -> i32 {
+    (a, m, b) => a + match (m.x) { (true) => m.a, (false) => m.b } + b
+}
+middle :: Model -> i32 { (d) => pick(3, d.info, 4) }
+view :: Model -> i32 { (m) => middle(m) }
+method :: i32 -> Data -> i32 { (n, d) => pick(n, d, 4) }
+receiver :: Model -> i32 { (m) => m.info.method(3) }
+main :: () {
+    m := Model(Data(12,42,false,true,"a",show), 0);
+    n := Model(Data(99,42,false,false,"b",show), 5);
+    q := Model(Data(12,33,false,true,"c",show), 5);
+    r := Model(Data(12,33,true,false,"a",show), 5);
+    (run(@tracked(view),m,n), run(@tracked(view),m,q), run(@tracked(view),m,r),
+     run(@tracked(receiver),m,n), run(@tracked(receiver),m,q),
+     run(@tracked(fn(m) { middle(m) }),m,n))
+}
+""", "((49, true), (49, false), (49, false), (49, true), (49, false), (49, true))\n")
 
     def test_evaluation_order(self):
         self.compare("""
@@ -124,10 +144,83 @@ main :: () {
 }
 """, '100\ntrue\n8\n200\n1\n3\n5\n((100, 8, 200, 4), true, false, 6, false, "8", true, false)\n')
 
+    def test_dynamic_targets_recursion_and_shadowing(self):
+        self.compare(MODEL + """
+helper :: Data -> i32 { (m) => m.a }
+indirect :: Data -> i32 { (m) => { helper := fn(v) { v.b }; helper(m) } }
+format :: i32 -> i32 { (n) => n + 1 }
+formatted :: Data -> i32 { (m) => m.a.format() }
+method :: Data -> i32 {
+    (m) => {
+        helper: Data -> i32 = fn(d) { d.b };
+        m.helper()
+    }
+}
+loop :: i32 -> Data -> i32 {
+    (n, m) => match (n == 0) { (true) => m.a, (false) => loop(n - 1, m) }
+}
+recursive :: Data -> i32 { (m) => loop(2, m) }
+shadow :: Data -> i32 {
+    (m) => match (Some(m.b)) { (Some(m)) => m + 2, (None) => m.a }
+}
+shadowed :: Data -> i32 { (m) => shadow(m) }
+alias :: Data -> i32 { (m) => match (m.b) { (_ as m) => m + 1 } }
+aliased :: Data -> i32 { (m) => alias(m) }
+main :: () {
+    m := Data(12,42,false,true,"a",show);
+    n := m with { b = 35 };
+    helper: Data -> i32 = fn(v) { v.b };
+    format: i32 -> i32 = fn(n) { n + 9 };
+    (run(@tracked(indirect),m,n), run(@tracked(recursive),m,n),
+     run(@tracked(shadowed),m,n), run(@tracked(fn(v) { helper(v) }),m,n),
+     run(@tracked(aliased),m,n), run(@tracked(aliased),m,m with { a = 7 }),
+     run(@tracked(method),m,n), m.helper(), run(@tracked(fn(v) { v.helper() }),m,n),
+     run(@tracked(formatted),m,n), m.a.format())
+}
+""", "((42, false), (12, false), (44, false), (42, false), (43, false), (43, true), "
+     "(42, false), 42, (42, false), (13, true), 21)\n")
+
+    def test_inaccessible_helper_remains_at_its_definition_site(self):
+        self.compare("""
+Parts :: module {
+    pub Model :: union { Model(a: i32, b: i32) }
+    hidden :: i32 -> i32 { (v) => v + 1 }
+    pub read :: Model -> i32 { (m) => hidden(m.a) }
+    privateRead :: Model -> i32 { (m) => m.a }
+    pub view :: Model -> i32 { (m) => privateRead(m) }
+}
+main :: () {
+    first := Parts.Model(4,5);
+    next := Parts.Model(4,6);
+    (a, x) := @tracked(fn(d) { Parts.read(d) })(first);
+    (b, y) := @tracked(Parts.view)(first);
+    (a, x(next), b, y(next))
+}
+""", "(5, false, 4, false)\n")
+
+    def test_helper_arguments_execute_once_in_order(self):
+        self.compare(MODEL + """
+pick :: i32 -> Data -> i32 -> i32 { (x, m, y) => x + m.a + y }
+main :: () {
+    m := Data(12,42,false,true,"a",show);
+    (value, valid) := @tracked(fn(d) {
+        (trace(1), pick(trace(2), d, trace(3)), trace(4))
+    })(m);
+    (value, valid(m with { b = 7 }), valid(m with { a = 6 }))
+}
+""", "1\n2\n3\n4\n((1, 17, 4), true, false)\n")
+
     def test_incremental_named_dependency(self):
+        self.exercise_incremental(False)
+
+    def test_incremental_transitive_dependency(self):
+        self.exercise_incremental(True)
+
+    def exercise_incremental(self, transitive):
         (self.dir / "Eidos.toml").write_text(
             '[package]\nname="readers"\nversion="0.1.0"\nentry="main.eidos"\n'
-            '[modules]\nParts="parts.eidos"\n', encoding="utf-8")
+            '[modules]\nParts="parts.eidos"\n' +
+            ('Fields="fields.eidos"\n' if transitive else ''), encoding="utf-8")
         self.src.write_text("""
 main :: () -> (i32, bool) {
     () => {
@@ -144,9 +237,15 @@ main :: () -> (i32, bool) {
             timer.start()
             try:
                 for i, (field, expected) in enumerate([("left", "(3, true)"), ("rght", "(5, false)")]):
-                    (self.dir / "parts.eidos").write_text(
-                        "pub Model :: union { Model(left: i32, rght: i32) }\n"
-                        f"pub view :: Model -> i32 {{ (m) => m.{field} }}\n", encoding="utf-8")
+                    if not transitive or not i:
+                        expr = "Fields.middle(m)" if transitive else f"m.{field}"
+                        (self.dir / "parts.eidos").write_text(
+                            "pub Model :: union { Model(left: i32, rght: i32) }\n"
+                            f"pub view :: Model -> i32 {{ (m) => {expr} }}\n", encoding="utf-8")
+                    if transitive:
+                        (self.dir / "fields.eidos").write_text(
+                            "pub middle :: Parts.Model -> i32 { (m) => read(m) }\n"
+                            f"pub read :: Parts.Model -> i32 {{ (m) => m.{field} }}\n", encoding="utf-8")
                     proc.stdin.write(b"\n")
                     proc.stdin.flush()
                     row = json.loads(proc.stdout.readline())
@@ -160,7 +259,8 @@ main :: () -> (i32, bool) {
                     disk = self.invoke(*args, self.dir / "disk", "--explain-cache")
                     if i:
                         self.assertIn("main body or signature changed", disk.stderr)
-                        self.assertIn("Parts.view body or signature changed", disk.stderr)
+                        changed = "Fields.read" if transitive else "Parts.view"
+                        self.assertIn(f"{changed} body or signature changed", disk.stderr)
                 proc.stdin.close()
                 self.assertEqual(proc.wait(timeout=20), 0)
             finally:

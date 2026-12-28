@@ -82,6 +82,7 @@ pub Form :: union {
     Group,
     Raw,
     SyntaxError,
+    AliasPattern,
 }
 
 @derive(Binary)

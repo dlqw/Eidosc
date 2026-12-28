@@ -1,4 +1,4 @@
-# The Eidos 1.10.0 compiler
+# The Eidos compiler
 
 Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. The optional `--emit rust` backend still generates Rust source.
 
@@ -102,6 +102,30 @@ eidosc check . --offline --fix --json
 The first command leaves the sources intact. A diagnostic with a `fix` field carries a `title`, a half-open byte range `startByte` to `endByte`, the `replacement` text and an `automatic` flag. Use the range inside `fix` for the edit. The diagnostic itself can point to the next token.
 
 The second command edits the project's source files. It can insert a missing semicolon or close a delimiter at the end of input. It writes a file only if the entire result parses. It then checks the project again. The report includes `fixedFiles` when files changed. A remaining type error can still produce exit status 1. Review other suggestions, such as a spelling correction for an IO effect, before applying them. In VS Code, use a quick fix at the diagnostic or **Fix All Safe Syntax Errors** in the current document.
+
+#### Simplify patterns and field operations
+
+Starting with Eidos 1.11.0, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
+
+```sh
+eidosc simplify . --check
+eidosc simplify . --write
+```
+
+The first command leaves the sources intact. It exits with status 1 when it finds simplifications and 0 when the check passes with no changes.
+
+The second command checks both versions of the program. If either check fails or the inferred function signatures change, the compiler writes nothing. A successful run updates only the current project's sources and leaves dependencies untouched.
+
+| Original | Simplified |
+| --- | --- |
+| `third :: (_, _, item) => item;` | `third :: (2.., item) => item;` |
+| `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
+| `map(t => t.title, tracks)` | `map(.title, tracks)` |
+| `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+
+The compiler skips macro arguments and edits that would remove comments. It preserves both calls in `read() with { plays = read().plays + 1 }` because the two calls can return different values.
+
+To apply a single edit, select the code and open the refactoring menu in an editor connected to the Eidos language server. Suggestions use the current document. Run `eidosc check .` after applying an edit to check the whole project.
 
 ## Rebuild with Eidos
 
@@ -209,6 +233,22 @@ Inspect allocation decisions for two programs. Each build writes LLVM IR and rep
 eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
 ```
+
+## Measure large value copies and main-thread stack usage
+
+With Eidos 1.11.0 or later, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
+
+```sh
+eidosc run style.eidos --offline --runtime-metrics
+```
+
+The first line, `kind=dynamic`, combines counts from all threads. In this example, `recordUpdates=2` counts two record updates. The second update can reuse its input, so the report shows `recordCopies=1` and `recordBytes=32`. Change the final expression to `(original.x, first.x, last.x)` to keep `first` alive. The program now makes two copies totaling 64 bytes.
+
+`totalCopies` and `totalBytes` count executions of specific large value transfers in LLVM IR. These include record snapshots, shared heap object copies, field and return value copies, and contiguous ranges copied into array snapshots. A single append can copy several ranges. Each one counts separately in `arraySpanCopies`. The totals exclude reference counting and array growth. They do not measure the number of machine instructions executed.
+
+The second line, `kind=sampled`, reports the main thread's sample count (`samples`) and largest observed stack usage (`sampledPeakBytes`). The program measures from the stack pointer in `eidos_main` whenever execution reaches the first basic block of an Eidos function. A loop can revisit that block. Instrumentation can change the stack layout and miss peaks between samples, so the result cannot establish a safe stack size.
+
+Use `--runtime-metrics` with `build` or `run` for whole-program LLVM executables. Add `--memory-report` to see the compiler's static decisions. Omit `--incremental` and `--adaptive`. With `run`, also omit `--performance-json`.
 
 ## Share a compiler process
 

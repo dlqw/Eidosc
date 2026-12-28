@@ -38,6 +38,7 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
                 Items.concat(edges, Associated.targets(name)),
                 parts(node)
             ),
+            (Tree.FieldRead) if (size(parts(node)) == 4) => references(locals, edges, Kind.child(node, 3)),
             (Tree.Block) => {
                 (_, found) := fold(statement, (locals, edges), parts(node));
                 found

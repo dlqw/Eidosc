@@ -109,6 +109,7 @@ copyBytes :: Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
         (declared, layout) := Llvm.addressType(code, repr);
         next := Llvm.declare(declared, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         line(next, [
+            RuntimeMetrics.copy(next, "field", layout),
             "call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src,
             ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)"
         ])

@@ -95,6 +95,30 @@ main :: () {
 
 程序会返回 `(true, false)`。`is` 具有与 `==` 相同的优先级。因为判断结果只包含布尔值，所以编译器会拒绝 `value is Some(x)` 中的变量绑定。开发者需要读取 `x` 时可以使用 `match`。
 
+## 怎样保留匹配到的原值
+
+开发者可以在模式后写 `as 名字`。例如，`Receiving(key, pipe, 2..) as flow` 会把前两个字段分别绑定到 `key` 和 `pipe`，并且会用 `flow` 表示整个值。别名不会增加函数的参数个数。
+
+```eidos
+Flow :: union { Empty, Receiving(key: i32, pipe: Text, declared: i64, written: i64) }
+
+advance :: Flow -> i64 -> Flow {
+    (Receiving(4..) as flow, bytes) => flow with { written += bytes },
+    (flow, _) => flow
+}
+
+main :: () {
+    old := Receiving(7, "audio", 100, 20);
+    (advance(old, 5), old, advance(Empty, 5))
+}
+```
+
+程序会返回 `(Receiving(7, "audio", 100, 25), Receiving(7, "audio", 100, 20), Empty)`。因为第一个分支已经确认了构造器，所以它可以读取 `flow.written`，也可以用 `with` 更新这个字段。原值会保持不变。
+
+至于守卫，`(f) if (f is Receiving(4..) && f.written < f.declared)` 会让程序在 `&&` 的右侧和该分支的函数体中访问 `Receiving` 的字段。编译器只会对已经绑定的局部变量保留这个判断。重复调用同一个函数可能会得到不同的值。
+
+如果多个候选模式用 `|` 连接，那么每个候选模式都需要绑定相同的名字和类型。只有所有候选模式都为同一个别名确定了相同的构造器，分支才能通过这个别名访问构造器的字段。
+
 ## 怎样根据原值更新字段
 
 开发者可以在 `with` 中使用 `+=`、`-=`、`*=` 和 `/=` 更新数值字段。程序会保留原记录。

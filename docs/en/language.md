@@ -324,6 +324,30 @@ main :: () {
 
 The result is `(true, false)`. The precedence of `is` is the same as `==`. Patterns in a test cannot introduce bindings. To use the value inside `Some(x)`, use `match`.
 
+### Keep the matched value
+
+Add `as name` after a pattern. For example, `Receiving(key, pipe, 2..) as flow` binds the first two fields to `key` and `pipe` and the entire value to `flow`. The alias does not add another function parameter.
+
+```eidos
+Flow :: union { Empty, Receiving(key: i32, pipe: Text, declared: i64, written: i64) }
+
+advance :: Flow -> i64 -> Flow {
+    (Receiving(4..) as flow, bytes) => flow with { written += bytes },
+    (flow, _) => flow
+}
+
+main :: () {
+    old := Receiving(7, "audio", 100, 20);
+    (advance(old, 5), old, advance(Empty, 5))
+}
+```
+
+The result is `(Receiving(7, "audio", 100, 25), Receiving(7, "audio", 100, 20), Empty)`. The first branch has established the constructor, so it can read `flow.written` or use `with` to update it. The original value remains available.
+
+A guard such as `(f) if (f is Receiving(4..) && f.written < f.declared)` makes the fields available on the right of `&&` and in the branch body. This applies to a local variable. Calling the same function twice could yield different values.
+
+Alternatives separated by `|` must bind the same names at the same types. To access fields through an alias, each alternative must establish the same constructor for that alias.
+
 ### Update fields relative to their original values
 
 Use `+=`, `-=`, `*=` or `/=` inside `with` to compute a new record from the original one.

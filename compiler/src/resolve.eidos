@@ -54,6 +54,7 @@ builtin :: Names.Space -> Text -> bool {
             "Syntax.isLiteral",
             "Syntax.lambda",
             "Syntax.bindPattern",
+            "Syntax.matchPattern",
             "Syntax.parsePattern",
             "Syntax.parse",
             "Syntax.reflect",
@@ -328,7 +329,8 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
             (Tree.Let, Scope(index, d, _, _)) if (
                 Tree.anyWhere(
                     _ => true,
-                    x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern,
+                    x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern ||
+                        form(x) == Tree.AliasPattern || form(x) == Tree.Constructor || form(x) == Tree.PatternLiteral,
                     first(node)
                 )
             ) => {

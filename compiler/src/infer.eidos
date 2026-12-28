@@ -107,14 +107,36 @@ pub value :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
     (scope, state, node) => infer(scope, state, node, Ty.Hole),
 }
 
+// The generated fallback distinguishes an 'is' test from a user match.
+// Only a successful test on a local variable proves a constructor. An
+// arbitrary expression could evaluate to a different value on the next read.
+positive :: Typing.Scope -> Tree.Node -> Typing.Scope {
+    (scope, Tree.Node(Tree.Infix, _, _, "&&", [left, right])) => positive(positive(scope, left), right),
+    (scope, Tree.Node(Tree.Call, _, _, "match", [body, subject])) if (
+        form(subject) == Tree.Variable && form(body) == Tree.Lambda && size(parts(body)) == 2 &&
+        Tree.value(Kind.child(body, 1)) == "#isFallback"
+    ) => {
+        pat := Kind.child(Kind.child(Kind.child(body, 0), 0), 0);
+        match (form(pat)) {
+            (Tree.Constructor) => Typing.refine(scope, Tree.value(subject), [pat]),
+            (_) => scope,
+        }
+    },
+    (scope, _) => scope,
+}
+
 operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
 ) {
     (scope, state, node) => {
         (first, left) := value(scope, state, Kind.child(node, 0))?;
-        (second, right) := value(scope, first, Kind.child(node, 1))?;
         op := Tree.value(node);
+        rhs := match (op) {
+            ("&&") => positive(scope, Kind.child(node, 0)),
+            (_) => scope,
+        };
+        (second, right) := value(rhs, first, Kind.child(node, 1))?;
         match {
             ("orelse") => {
                 (fresh, item) := Typing.fresh(second);
@@ -593,7 +615,12 @@ binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
         }(Tree.value(node));
         (inner, bound) := Patterns.bind(scope, pending, node, [pattern], [t])?;
         prior := Typing.deferred(state);
-        Ok(generalize(scope, inner, bound, pattern, body, start, size(prior)))
+        (local, done) := generalize(scope, inner, bound, pattern, body, start, size(prior));
+        // Compound updates and nested paths capture the receiver in a let.
+        match (form(pattern), Typing.proven(scope, body)) {
+            (Tree.Bind, Some(sites)) => Ok((Typing.refine(local, Tree.value(pattern), sites), done)),
+            (_, _) => Ok((local, done)),
+        }
     },
 }
 
@@ -601,7 +628,7 @@ binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
 // is evaluated or inferred a second time and no field name selects a type.
 complete :: Typing.Scope -> Typing.State -> Typing.Pending -> Result(Driver.Failure, Typing.State) {
     (scope, state, Typing.PendingRead(n, receiver, result)) => {
-        (after, actual) := RecordFields.known(scope, state, n, resolve(state, receiver))?;
+        (after, actual) := RecordFields.known(scope, state, n, resolve(state, receiver), None)?;
         unify(scope, Kind.child(n, 1), after, actual, result)
     },
     (scope, state, Typing.PendingUpdate(n, receiver, fields)) => {
@@ -716,7 +743,11 @@ body :: Typing.Scope -> Array(Ty.Type) -> Ty.Type -> bool -> (
         checked := guard(inside, first, branch)?;
         expr := Kind.child(branch, size(parts(branch)) - 1);
         (_, start, _) := count(checked);
-        (next, t) := infer(inside, checked, expr, out)?;
+        selected := match (Kinds.head(branch, Tree.Guard)) {
+            (Some(condition)) => positive(inside, Kind.child(condition, 0)),
+            (_) => inside,
+        };
+        (next, t) := infer(selected, checked, expr, out)?;
         match {
             (Ty.Forall(_, _)) => Ok((universal(inside, expr, next, start, out, t)?, edges, prev)),
             (_) if (declared == false && prev == Ty.Hole) => Ok((next, edges, t)),

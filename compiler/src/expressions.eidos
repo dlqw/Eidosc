@@ -6,8 +6,27 @@ literal :: Tree.Cursor -> bool {
 
 pub pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
-        (first, rest) := nested(patternBody, p)?;
+        (first, rest) := nested(patternTerm, p)?;
         alternatives(p, rest, [first])
+    },
+}
+
+// An alias binds one complete alternative without changing its arity.
+patternTerm :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (pat, op) := patternBody(p)?;
+        match (peek(op)) {
+            ("as") => {
+                at := advance(op);
+                (name, rest) := Tree.identifier(at)?;
+                key := value(name);
+                match {
+                    (true) => Err(failure(at, "expected a lowercase binding after 'as'")),
+                    (_) => Ok((make(Tree.AliasPattern, p, rest, "", [pat, leaf(Tree.Bind, at)]), rest)),
+                }(Tree.upper(key) || key == "_" || key == "true" || key == "false")
+            },
+            (_) => Ok((pat, op)),
+        }
     },
 }
 
@@ -16,7 +35,7 @@ alternatives :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     (Tree.Node, Tree.Cursor)
 ) {
     (first, p, items) if (peek(p) == "|") => {
-        (item, rest) := nested(patternBody, advance(p))?;
+        (item, rest) := nested(patternTerm, advance(p))?;
         alternatives(first, rest, items.append(item))
     },
     (first, p, items) if (size(items) > 1) => Ok((make(Tree.Alternatives, first, p, "", items), p)),
@@ -211,14 +230,14 @@ block :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 // assignment. Commit only when the delimiter follows a complete pattern.
 namedStart :: Tree.Cursor -> bool {
     (p) if (Tree.upper(peek(p)) && (look(p) == "{" || look(p) == ".")) => match {
-        (Ok((_, rest))) => peek(rest) == "{",
+        (Ok((_, rest))) => peek(rest) == "{" || peek(rest) == "(" || peek(rest) == "as",
         (_) => false,
     }(path(p)),
     (_) => false,
 }
 
 binding :: Tree.Cursor -> Result(Tree.Fault, Option((Tree.Node, Tree.Cursor))) {
-    (p) if (namedStart(p) || peek(p) == "(" || peek(p) == "[" || look(p) == ":" || look(p) == ":=") => match {
+    (p) if (namedStart(p) || look(p) == "as" || (Tree.upper(peek(p)) && look(p) == "(") || peek(p) == "(" || peek(p) == "[" || look(p) == ":" || look(p) == ":=") => match {
         (Ok((pat, op))) if (peek(op) == ":" || peek(op) == ":=") => Ok(Some((pat, op))),
         (_) => Ok(None),
     }(pattern(p)),

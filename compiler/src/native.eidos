@@ -312,7 +312,8 @@ entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Ll
         start := emit(
             Llvm.refer(code, name, true),
             [
-                "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n  %result = call fastcc ",
+                "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n",
+                RuntimeMetrics.start(code), "  %result = call fastcc ",
                 repr,
                 " @",
                 name,
@@ -517,7 +518,8 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             Llvm.withTrace(Llvm.withDebug(begin(Llvm.modular(split)), debug), MemoryTrace.start(memory, m)),
             ["host_standalone.ll", "rc.ll"]
         );
-        runtime := Llvm.declare(init, "llvm.umul.with.overflow.i64", "{i64, i1}", "i64, i64");
+        runtime := RuntimeMetrics.enable(memory,
+            Llvm.declare(init, "llvm.umul.with.overflow.i64", "{i64, i1}", "i64, i64"));
         indexedAt := BuildTime.phase(before, "nativeOptimize");
         roots := match (mode == Program || mode == EntryOnly) {
             (true) => Some((key, mode == EntryOnly, budget)),
@@ -677,7 +679,7 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                     (true) => "nativeDemand",
                     (false) => "helpers",
                 });
-                final := snippet(all, rc);
+                final := RuntimeMetrics.install(target, snippet(all, rc));
                 Ok((final, needs, units, NativeMemo.Planned(proof, NativeMemo.capture(cache, final, units, table))))
             },
         }

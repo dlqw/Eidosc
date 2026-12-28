@@ -1,4 +1,4 @@
-# 如何使用 eidosc 1.10.0
+# 如何使用 eidosc
 
 独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
 
@@ -107,6 +107,30 @@ eidosc check . --offline --fix --json
 第一条命令会保留源码原样。如果编译器可以给出修复建议，诊断中就会包含 `fix`。其中的 `title` 会说明修改内容，`replacement` 会给出替换文本，`automatic` 会说明编译器是否可以自动修改。编辑器需要用 `fix` 内的 `startByte` 和 `endByte` 确定替换范围。这个范围会包含起点并且排除终点。诊断本身可能指向下一个词，所以两处范围可能不同。
 
 第二条命令会修改项目的源文件。编译器只会补上缺失的分号，或者在文件末尾补上缺失的右括号。编译器会先确认整个文件已经能够解析，再写入修改并重新检查项目。如果编译器修改了文件，报告就会在 `fixedFiles` 中列出这些文件。如果程序仍有类型错误，命令仍会返回退出码 1。对于 IO 效应名称的拼写等其他问题，开发者需要先审阅建议，再决定是否采用。我们还可以在 VS Code 的诊断位置选择快速修复，或者对当前文档运行 **Fix All Safe Syntax Errors**。
+
+#### 我们怎样简化模式和字段操作
+
+从 Eidos 1.11.0 起，我们可以先用 `--check` 查看当前项目中哪些文件可以简化，再用 `--write` 写入修改。我们也可以把 `.` 换成单个 `.eidos` 文件的路径。
+
+```sh
+eidosc simplify . --check
+eidosc simplify . --write
+```
+
+第一条命令会列出可以简化的文件，并且会保留源码原样。如果编译器发现了可以简化的写法，命令就会返回退出码 1。如果检查通过并且没有需要修改的文件，命令就会返回退出码 0。
+
+第二条命令会检查修改前后的程序。如果检查失败或者编译器推断出的函数签名发生了变化，编译器就不会写入修改。检查通过后，编译器只会更新当前项目的源码，并且会保留依赖包的源码原样。
+
+| 原来的写法 | 编译器简化后的写法 |
+| --- | --- |
+| `third :: (_, _, item) => item;` | `third :: (2.., item) => item;` |
+| `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
+| `map(t => t.title, tracks)` | `map(.title, tracks)` |
+| `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+
+编译器会跳过宏参数和可能丢失注释的改写。因为两次调用 `read()` 可能会得到不同的结果，所以编译器会保留 `read() with { plays = read().plays + 1 }` 中的两次调用。
+
+如果我们只想修改一处代码，就可以在支持 Eidos 语言服务器的编辑器中选中这段代码，然后查看重构建议。编辑器会根据当前文档提供建议。应用建议后，我们可以运行 `eidosc check .` 检查整个项目。
 
 ## 我们怎样用 Eidos 重建编译器
 
@@ -235,6 +259,22 @@ eidosc check . --offline --cache-stats
 eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
 ```
+
+## 我们怎样测量大型值的复制和主线程的栈用量
+
+从 Eidos 1.11.0 起，我们可以先把[大型记录示例](#我们怎样查看大型记录的传递和更新)保存为 `style.eidos`，再运行下面的命令。编译器默认会关闭运行时测量。启用 `--runtime-metrics` 后，程序会在正常退出时向标准错误流写入两行统计，标准输出仍会显示 `(10, 15)`。
+
+```sh
+eidosc run style.eidos --offline --runtime-metrics
+```
+
+第一行的 `kind=dynamic` 会汇总所有线程在运行时执行的复制操作。示例中的 `recordUpdates=2` 表示程序执行了两次记录更新。因为第二次更新可以复用输入的存储空间，所以报告会显示 `recordCopies=1` 和 `recordBytes=32`。如果我们把最后的表达式改为 `(original.x, first.x, last.x)`，程序就需要保留 `first` 的原值，因此会复制两次，共计 64 字节。
+
+`totalCopies` 和 `totalBytes` 只会统计编译器在 LLVM 中间表示中标记的大型值复制操作，包括记录快照、共享堆对象的复制、字段复制、返回值复制和写入数组快照时复制的连续区间。一次数组追加可能会复制多个区间，`arraySpanCopies` 会分别计数。报告不会统计引用计数操作、数组扩容或处理器实际执行的搬移指令。
+
+第二行的 `kind=sampled` 会报告主线程的采样次数 `samples` 和观测到的最大栈用量 `sampledPeakBytes`。程序会以 `eidos_main` 中的栈指针为基准，在进入 Eidos 函数的首个基本块时采样。循环可能会多次进入该基本块。因为采样会改变栈布局，并且可能遗漏两次采样之间的峰值，所以该数值不能用作线程栈容量的上限。
+
+`build` 和 `run` 只会在整程序构建 LLVM 可执行文件时接受 `--runtime-metrics`。开发者可以同时使用 `--memory-report` 查看编译阶段的静态判断。编译器会拒绝同时使用 `--incremental` 或 `--adaptive`，并且 `run` 还会拒绝同时使用 `--performance-json`。
 
 ## 编辑器和构建工具怎样共用编译器进程
 

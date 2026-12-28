@@ -1,0 +1,201 @@
+use Text.concat;
+
+// Only the instrumented executable owns these globals. No runtime object
+// changes or thread-local storage are needed, including with -nostdlib.
+pub enable :: MemoryTrace.Mode -> Llvm.Code -> Llvm.Code {
+    (MemoryTrace.Mode(_, _, true), code) => Llvm.define(code, "metrics.enabled", ""),
+    (_, code) => code,
+}
+
+enabled :: Llvm.Code -> bool {
+    (code) => Llvm.known(code, "metrics.enabled"),
+}
+
+// Count lowerings of explicit wide-value transfers, not retains, arbitrary
+// array buffer movement, or machine instructions after optimization.
+families :: () => ["record", "heap", "field", "result", "arraySpan"];
+
+pub update :: Llvm.Code -> Text -> Text {
+    (code, kind) if (enabled(code)) => concat([
+        "  atomicrmw add ptr @metrics.", kind, "Updates, i64 1 monotonic, align 8\n"
+    ]),
+    (_, _) => "",
+}
+
+pub span :: Llvm.Code -> Text -> Text -> Text {
+    (code, kind, bytes) if (enabled(code)) => concat([
+        "  call void @metrics.copy(ptr @metrics.", kind, "Copies, ptr @metrics.",
+        kind, "Bytes, i64 ", bytes, ")\n"
+    ]),
+    (_, _, _) => "",
+}
+
+pub copy :: Llvm.Code -> Text -> Text -> Text {
+    (code, kind, layout) if (enabled(code)) => span(code, kind, concat([
+        "ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64)"
+    ])),
+    (_, _, _) => "",
+}
+
+// A returned aggregate may already occupy the caller's destination.
+pub result :: Llvm.Code -> Text -> Text -> Text {
+    (code, src, layout) if (enabled(code)) => concat([
+        "  call void @metrics.result(ptr %out.value, ptr ", src,
+        ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64))\n"
+    ]),
+    (_, _, _) => "",
+}
+
+// Take the stack pointer in the caller, outside the measurement helper.
+// Re-entering bb0 on a loop may sample the same stack address many times.
+sample :: Llvm.Code -> bool -> Text {
+    (code, root) if (enabled(code)) => concat([
+        "  %metrics.sp = call ptr @llvm.stacksave.p0()\n",
+        "  notail call void @metrics.sample(ptr %metrics.sp, i1 ", show(root), ")\n"
+    ]),
+    (_, _) => "",
+}
+
+// Keep allocations in the user's entry point below the baseline even if
+// the optimizer inlines the entire Eidos program into its startup code.
+pub start :: Llvm.Code -> Text {
+    (code) if (enabled(code)) => concat([
+        sample(code, true),
+        "  %status = notail call i32 @metrics.run()\n",
+        "  call void @metrics.finish()\n  ret i32 %status\n}\n",
+        "define internal i32 @metrics.run() noinline {\n"
+    ]),
+    (_) => "",
+}
+
+pub probe :: Llvm.Code -> Llvm.Code {
+    (code) if (enabled(code)) => Llvm.emit(code, [sample(code, false)]),
+    (code) => code,
+}
+
+// A Linux standalone worker can share its parent's TLS register. Use
+// gettid on each sample so one thread's stack is never subtracted from
+// another's. The Windows system import is in the existing kernel32 link.
+thread :: Targets.Target -> Text {
+    (Targets.Windows) => "  %tid = call i32 @GetCurrentThreadId()\n",
+    (Targets.Arm) => concat([
+        "  %raw = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},~{memory},~{cc}\"(i64 178)\n",
+        "  %tid = trunc i64 %raw to i32\n"
+    ]),
+    (_) => concat([
+        "  %raw = call i64 asm sideeffect \"syscall\", \"={rax},0,~{rcx},~{r11},~{memory},~{cc}\"(i64 186)\n",
+        "  %tid = trunc i64 %raw to i32\n"
+    ]),
+}
+
+sampler :: Targets.Target -> Text {
+    (target) => concat([
+        "@metrics.thread = internal global i32 0, align 4\n",
+        "@metrics.base = internal global i64 0, align 8\n",
+        "define internal void @metrics.sample(ptr %sp, i1 %root) noinline {\n",
+        thread(target),
+        "  %here = ptrtoint ptr %sp to i64\n",
+        "  br i1 %root, label %start, label %check\n",
+        "start:\n  store i64 %here, ptr @metrics.base, align 8\n",
+        "  store atomic i32 %tid, ptr @metrics.thread release, align 4\n  ret void\n",
+        "check:\n  %owner = load atomic i32, ptr @metrics.thread acquire, align 4\n",
+        "  %main = icmp eq i32 %owner, %tid\n  br i1 %main, label %measure, label %exit\n",
+        "measure:\n  %base = load i64, ptr @metrics.base, align 8\n",
+        "  %below = icmp ult i64 %here, %base\n  %delta = sub i64 %base, %here\n",
+        "  %depth = select i1 %below, i64 %delta, i64 0\n",
+        "  atomicrmw umax ptr @metrics.sampledPeakBytes, i64 %depth monotonic, align 8\n",
+        "  atomicrmw add ptr @metrics.samples, i64 1 monotonic, align 8\n",
+        "  br label %exit\nexit:\n  ret void\n}\n"
+    ]),
+}
+
+counter :: Text -> Text {
+    (key) => concat(["@metrics.", key, " = internal global i64 0, align 8\n"]),
+}
+
+// Labels are fixed ASCII. Build one buffer and write it once to stderr.
+label :: Text -> Text -> (Text, Text) {
+    (name, s) => {
+        key := concat(["@metrics.label.", name]);
+        literal := concat([key, " = private constant [", show(Text.byteLength(s) + 1), " x i8] c\"", s, "\\00\"\n"]);
+        (literal, concat(["  call void @metrics.label(ptr %sink, ptr ", key, ")\n"]))
+    },
+}
+
+numbers :: Array(Text) -> (Text, Text) {
+    (fields) => {
+        (defs, writes) := Array.unzip(map(fn(key) {
+            (literal, before) := label(key, concat([" ", key, "="]));
+            (literal, concat([before, "  call void @write.digits(ptr %sink, i64 %", key, ")\n"]))
+        }, fields));
+        (concat(defs), concat(writes))
+    },
+}
+
+sum :: Text -> Text {
+    (suffix) => {
+        (lines, last) := fold(match {
+            ((out, prev), key) => {
+                name := concat(["%total.", key, suffix]);
+                (out.append(concat(["  ", name, " = add i64 ", prev, ", %", key, suffix, "\n"])), name)
+            },
+        }, ([], "0"), families());
+        concat([concat(lines), "  %total", suffix, " = add i64 ", last, ", 0\n"])
+    },
+}
+
+report :: () -> Text {
+    () => {
+        counts := Array.flatMap(key => [concat([key, "Copies"]), concat([key, "Bytes"])], families());
+        fields := Items.concat(["recordUpdates", "heapUpdates"], counts);
+        stack := ["samples", "sampledPeakBytes"];
+        all := Items.concat(fields, stack);
+        loads := map(k => concat(["  %", k, " = load atomic i64, ptr @metrics.", k, " monotonic, align 8\n"]), all);
+        (copies, detail) := numbers(Items.concat(["totalCopies", "totalBytes"], fields));
+        (samples, peak) := numbers(stack);
+        (dynamic, first) := label("dynamic", "runtime metrics kind=dynamic scope=wide-ir-copy-sites threads=all");
+        (sampled, second) := label("sampled", "runtime metrics kind=sampled scope=eidos-bb0 thread=main baseline=eidos_main");
+        newline := "  call void @write.byte(ptr %sink, i32 10)\n";
+        concat([
+            concat(map(counter, all)), copies, samples, dynamic, sampled,
+            "define internal void @metrics.copy(ptr %count, ptr %bytes, i64 %n) {\n",
+            "  %empty = icmp eq i64 %n, 0\n  br i1 %empty, label %exit, label %counted\n",
+            "counted:\n  atomicrmw add ptr %count, i64 1 monotonic, align 8\n",
+            "  atomicrmw add ptr %bytes, i64 %n monotonic, align 8\n",
+            "  br label %exit\nexit:\n  ret void\n}\n",
+            "define internal void @metrics.result(ptr %dst, ptr %src, i64 %size) {\n",
+            "  %same = icmp eq ptr %src, %dst\n  %n = select i1 %same, i64 0, i64 %size\n",
+            "  call void @metrics.copy(ptr @metrics.resultCopies, ptr @metrics.resultBytes, i64 %n)\n",
+            "  ret void\n}\n",
+            "define internal void @metrics.label(ptr %sink, ptr %s) noinline {\n",
+            "entry:\n  br label %loop\nloop:\n  %p = phi ptr [ %s, %entry ], [ %next, %write ]\n",
+            "  %v = load i8, ptr %p\n  %end = icmp eq i8 %v, 0\n",
+            "  br i1 %end, label %exit, label %write\nwrite:\n",
+            "  %b = zext i8 %v to i32\n  call void @write.byte(ptr %sink, i32 %b)\n",
+            "  %next = getelementptr i8, ptr %p, i64 1\n  br label %loop\nexit:\n  ret void\n}\n",
+            "define internal void @metrics.finish() noinline {\n",
+            "  %sink = alloca %builder\n  call void @write.start(ptr %sink)\n",
+            concat(loads), sum("Copies"), sum("Bytes"), first, detail, newline, second, peak, newline,
+            "  %buffer = load ptr, ptr %sink\n  %len = getelementptr %header, ptr %buffer, i64 1\n",
+            "  %n = load i64, ptr %len, align 1\n  %bytes = getelementptr i64, ptr %len, i64 1\n",
+            "  %err = call ptr @eidos_rt_stdio(i32 2)\n",
+            "  call i32 @eidos_rt_write(ptr %err, ptr %bytes, i64 %n)\n",
+            "  call void @host.free(ptr %buffer)\n  ret void\n}\n"
+        ])
+    },
+}
+
+pub install :: Targets.Target -> Llvm.Code -> Llvm.Code {
+    (target, code) if (enabled(code)) => {
+        init := fold(Llvm.snippet, code, ["writer.ll", "digits.ll"]);
+        sink := Llvm.declare(init, "eidos_rt_stdio", "ptr", "i32");
+        output := Llvm.declare(sink, "eidos_rt_write", "i32", "ptr, ptr, i64");
+        saved := Llvm.declare(output, "llvm.stacksave.p0", "ptr", "");
+        ready := match (target == Targets.Windows && !Llvm.known(saved, "GetCurrentThreadId")) {
+            (true) => Llvm.declare(saved, "GetCurrentThreadId", "i32", ""),
+            (false) => saved,
+        };
+        Llvm.define(ready, "metrics.runtime", concat([sampler(target), report()]))
+    },
+    (_, code) => code,
+}

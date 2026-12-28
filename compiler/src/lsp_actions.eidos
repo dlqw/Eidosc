@@ -76,6 +76,9 @@ pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(T
             (_) => None,
         }(Json.field("context", params));
         match {
+            (None) if (allows("refactor.rewrite.eidos", only)) => Ok(Rpc.array(
+                map(action(docs, id, doc, "refactor.rewrite.eidos"), Simplify.suggestions(src, span))
+            )),
             (None) => Ok("[]"),
             (Some(error)) => {
                 syntax := LspParse.recover(src);

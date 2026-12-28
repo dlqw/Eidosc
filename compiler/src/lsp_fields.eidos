@@ -93,7 +93,7 @@ collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Di
         match {
             (Some((d, _, v))) => labels(w, d, v, ty, out, Kind.child(n, 1)),
             (_) => out,
-        }(RecordFields.single(w, ty))
+        }(RecordFields.projection(w, ty, n))
     },
     (w, originals, def, out, n) if (
         form(n) == Tree.Constructor || form(n) == Tree.Block || form(n) == Tree.Update
@@ -126,7 +126,10 @@ collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Di
             match {
                 (Some((d, _, v))) => fold(labels(w, d, v, ty), out, Array.drop(1, parts(source))),
                 (_) => out,
-            }(RecordFields.single(w, ty))
+            }(RecordFields.variant(w, ty, match (value(n)) {
+                ("") => None,
+                (tag) => Some(tag),
+            }))
         },
         (_) => out,
     }(Dict.get(originals, start(n))),

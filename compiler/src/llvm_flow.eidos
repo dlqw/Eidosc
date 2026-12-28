@@ -454,7 +454,11 @@ block :: Set.Set(usize) -> Option((Array(Text), Array(Text))) -> DebugFlow.Plan 
             ("0") => fold(LlvmArrays.hint(Llvm.body(f)), reserved, params),
             (_) => reserved,
         };
-        declared := DebugFlow.start(plan, DebugFlow.blockKey(id), sized);
+        sampled := match (id) {
+            ("0") => RuntimeMetrics.probe(sized),
+            (_) => sized,
+        };
+        declared := DebugFlow.start(plan, DebugFlow.blockKey(id), sampled);
         marked := fold(DebugFlow.end(plan), declared, discard);
         live := tryFold(NativeRefs.release(f, Ir.start(Llvm.body(f))), marked, discard)?;
         before := DebugFlow.merge(plan, None, previous, live);

@@ -440,6 +440,7 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
         (declared, layout) := Llvm.addressType(code, Llvm.result(f));
         start := Llvm.declare(declared, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         line(start, [
+            RuntimeMetrics.result(start, address(Llvm.values(f), Ir.reg(v)), layout),
             "call void @llvm.memmove.p0.p0.i64(ptr %out.value, ptr ", address(Llvm.values(f), Ir.reg(v)),
             ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void"
         ])

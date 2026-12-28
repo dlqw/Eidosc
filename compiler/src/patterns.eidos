@@ -68,6 +68,18 @@ introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
         name := value(node);
         state := fact(initial, node, t);
         match {
+            (Tree.AliasPattern) => {
+                inner := Kind.child(node, 0);
+                alias := Kind.child(node, 1);
+                bound := introduce((Env(scope, state, seen), inner, t))?;
+                result := introduce((bound, alias, t))?;
+                match (Tree.form(inner), result) {
+                    (Tree.Constructor, Env(local, checked, keys)) => Ok(
+                        Env(Typing.refine(local, value(alias), [inner]), checked, keys)
+                    ),
+                    (_, _) => Ok(result),
+                }
+            },
             (Tree.Alternatives) => {
                 first := introduce((Env(scope, state, seen), Kind.child(node, 0), t))?;
                 Array.tryFold(another(scope, seen, t), first, drop(1, parts(node)))
@@ -133,10 +145,27 @@ compareBindings :: Env -> usize -> Tree.Node -> Env -> Result(Driver.Failure, En
             ),
             (true) => {
                 checked := Array.tryFold(sameType(left, right, p), next, expected)?;
-                Ok(Env(left, checked, names))
+                common := fold(intersect(right), left, expected);
+                Ok(Env(common, checked, names))
             },
         }(Array.sort(expected) == Array.sort(got))
     },
+}
+
+// Only a tag established by every alternative reaches the shared guard.
+intersect :: Typing.Scope -> Typing.Scope -> Text -> Typing.Scope {
+    (right, left, key) => match (Typing.local(left, key), Typing.local(right, key)) {
+        (Some(Typing.Refined(t, a)), Some(Typing.Refined(_, b))) if (
+            RecordFields.tag(a) == RecordFields.tag(b)
+        ) => Typing.define(left, key, Typing.Refined(t, Items.concat(a, b))),
+        (Some(Typing.Refined(t, _)), _) => Typing.define(left, key, Typing.Mono(t)),
+        (_, _) => left,
+    },
+}
+
+mono :: Option(Typing.Local) -> Option(Ty.Type) {
+    (Some(Typing.Mono(t)) | Some(Typing.Refined(t, _))) => Some(t),
+    (_) => None,
 }
 
 sameType :: Typing.Scope -> Typing.Scope -> Tree.Node -> Typing.State -> Text -> Result(
@@ -144,9 +173,9 @@ sameType :: Typing.Scope -> Typing.Scope -> Tree.Node -> Typing.State -> Text ->
     Typing.State
 ) {
     (left, right, p, state, name) => match {
-        (Some(Typing.Mono(a)), Some(Typing.Mono(b))) => unify(left, p, state, a, b),
+        (Some(a), Some(b)) => unify(left, p, state, a, b),
         (_, _) => Err(fail(left, p, "E103", Text.concat(["missing binding ", name]))),
-    }(Typing.local(left, name), Typing.local(right, name)),
+    }(mono(Typing.local(left, name)), mono(Typing.local(right, name))),
 }
 
 pub bind :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) -> Result(
@@ -311,12 +340,24 @@ uncovered :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Arr
     },
 }
 
+// A binding does not change the set of values covered by its pattern.
+erase :: Tree.Node -> Tree.Node {
+    (p) if (Tree.form(p) == Tree.AliasPattern) => erase(Kind.child(p, 0)),
+    (p) if (isEmpty(parts(p))) => p,
+    (p) => Quotes.children(p, map(erase, parts(p))),
+}
+
+coverageArgs :: Tree.Node -> Tree.Node {
+    (args) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.AliasPattern, args)) => erase(args),
+    (args) => args,
+}
+
 row :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(Tree.Node)) -> Tree.Node -> (
     Array(Array(Tree.Node)),
     Array(Tree.Node)
 ) {
     (world, types, (matrix, dead), branch) => {
-        query := parts(Kind.child(branch, 0));
+        query := parts(coverageArgs(Kind.child(branch, 0)));
         match {
             (None) => (matrix, dead.append(branch)),
             (_) if (Library.has(Tree.Guard, branch)) => (matrix, dead),
@@ -388,13 +429,13 @@ diagnose :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(T
         (next, skipped) := row(w, ts, (m, []), b);
         args := Kind.child(b, 0);
         match {
-            // A total 'is' pattern makes only its generated fallback dead.
+            // A total test or filter makes only its generated fallback dead.
             // Keep checking user-written alternatives and ordinary branches.
-            (false) if (value(b) == "#isFallback") => (next, dead),
+            (false) if (value(b) == "#isFallback" || value(b) == "#patternFallback") => (next, dead),
             (false) => (next, dead.append(b)),
             (true) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.Alternatives, args)) => (
                 next,
-                redundant(w, ts, m, parts, dead, args)
+                redundant(w, ts, m, parts, dead, coverageArgs(args))
             ),
             (_) => (next, dead),
         }(isEmpty(skipped))

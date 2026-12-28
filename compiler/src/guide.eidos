@@ -18,7 +18,8 @@ catalog :: () => [
             ("interpret", "Run without a native toolchain"),
             ("run", "Compile and run a native program"),
             ("build", "Write an executable or library"),
-            ("fmt", "Format source or check its layout")
+            ("fmt", "Format source or check its layout"),
+            ("simplify", "Find or apply shorter forms of patterns and field operations")
         ]
     ),
     Group(
@@ -152,6 +153,7 @@ spec :: Text -> Array((Text, Text)) {
     },
     ("package") => [("-o", "DIRECTORY"), ("--offline", "")],
     ("fmt") => [("--check", ""), ("--stdout", ""), ("--offline", "")],
+    ("simplify") => [("--check", ""), ("--write", ""), ("--locked", ""), ("--offline", "")],
     ("interpret" | "type") => [
         ("--entry", "NAME"),
         ("--timings", ""),
@@ -187,6 +189,7 @@ syntax :: Text -> Text {
     ("init") => "[PATH] [--bin | --lib | --entry FILE] [OPTIONS]",
     ("run" | "interpret") => "PROJECT [OPTIONS] [-- ARGS...]",
     ("fmt") => "FILE_OR_PROJECT [--check | --stdout] [--offline]",
+    ("simplify") => "FILE_OR_PROJECT (--check | --write) [--locked] [--offline]",
     ("package") => "PROJECT -o DIRECTORY [--offline]",
     ("tokens" | "parse" | "recover") => "FILE",
     ("doctor") => "[--check-native]",
@@ -247,6 +250,8 @@ explain :: Text -> Text -> Text {
     (_, "--") => "Treat the next argument as a path, even if it starts with -.",
     ("init", "--entry") => "Keep an existing relative .eidos file unchanged.",
     (_, "--entry") => "Select a declaration instead of main.",
+    ("simplify", "--check") => "List files with simplifications and exit with status 1 without writing.",
+    ("simplify", "--write") => "Check the revised program and update local source files. Dependencies stay unchanged.",
     (_, "--check") => "List files that need formatting and exit with status 1.",
     (_, "--stdout") => "Print the formatted entry file without modifying it.",
     ("package", "-o") => "Write the package and version index here.",
@@ -276,6 +281,7 @@ explain :: Text -> Text -> Text {
     (_, "--performance-json") => "Write static performance findings to stderr as one JSON object.",
     (_, "--function-report") => "Report LLVM emission time and IR bytes per definition, plus machine stack sizes from llc.",
     (_, "--memory-report") => "Show static allocation and ownership decisions before LLVM optimization.",
+    (_, "--runtime-metrics") => "Report executed wide-value copy sites and sampled main-thread stack usage on stderr at normal LLVM program exit.",
     (_, "--native") => "Optimize for the current CPU.",
     (_, "-g" | "--debug") => "Include debug information and disable optimization.",
     (_, key) => key,
@@ -309,6 +315,7 @@ examples :: Text -> Array(Text) {
     ("doctor") => ["doctor", "doctor --check-native", "--capabilities"],
     ("help") => ["help build", "check --help"],
     ("fmt") => ["fmt . --check", "fmt src/main.eidos --stdout"],
+    ("simplify") => ["simplify . --check", "simplify src/main.eidos --write"],
     ("check") => [
         "check .",
         "check . --locked --offline",

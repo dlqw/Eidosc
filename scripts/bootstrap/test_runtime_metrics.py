@@ -1,0 +1,221 @@
+"""Check dynamic wide-value transfers and stack samples in native executables."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+ROW = """Row :: union { Row(a: i64,b: i64,c: i64,d: i64,e: i64,f: i64,g: i64,h: i64) }
+make :: i64 -> Row { (n) => Row(n,2,3,4,5,6,7,8) }
+bump :: Row -> Row { (m) => m with { a += 1 } }
+"""
+COPIES = ROW + """main :: () {
+    orig := make(5);
+    next := bump(orig);
+    after := bump(next);
+    (orig, next, after)
+}"""
+OUTPUT = "(" + ", ".join(f"Row({i}, 2, 3, 4, 5, 6, 7, 8)" for i in (5, 6, 7)) + ")\n"
+HEAP = """Model :: union {
+    Model(a: Text, b: Text, ids: Array(i32), parent: Option(Model), c: Text, d: Text, e: Text, f: Text)
+}
+make :: i32 -> Model {
+    (n) => Model(show(n), show(n + 1), [n], None, "A", "B", "C", "D"),
+}
+swap :: Model -> Model {
+    (m) => m with { a = m.b, b = m.a, ids = Array.append(m.ids, 12) },
+}
+main :: () {
+    first := make(5);
+    next := swap(first);
+    (first, next, swap(make(9)))
+}"""
+
+
+class RuntimeMetrics(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="runtime metrics ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.src = self.root / "main.eidos"
+        self.exe = self.root / ("example.exe" if os.name == "nt" else "example")
+        self.env = dict(os.environ, EIDOS_SYSROOT=str(ROOT), EIDOS_RUNTIME_ROOT=str(self.runtime),
+                        XDG_CACHE_HOME=str(self.root), LOCALAPPDATA=str(self.root))
+
+    def invoke(self, *command, expected=0):
+        result = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True,
+                                timeout=180, encoding="utf-8", errors="replace")
+        self.assertEqual(result.returncode, expected, (command, result.stderr))
+        return result.stdout, result.stderr
+
+    def build(self, source, *flags):
+        self.src.write_text(source, encoding="utf-8")
+        return self.invoke(self.compiler, "build", self.src, "--offline", "--standalone",
+                           "--runtime-metrics", "--no-cache", *flags, "-o", self.exe)[1]
+
+    def report(self, stderr):
+        lines = stderr.splitlines()
+        self.assertEqual(len(lines), 2, stderr)
+        self.assertTrue(lines[0].startswith(
+            "runtime metrics kind=dynamic scope=wide-ir-copy-sites threads=all "), stderr)
+        self.assertTrue(lines[1].startswith(
+            "runtime metrics kind=sampled scope=eidos-bb0 thread=main baseline=eidos_main "), stderr)
+        values = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", stderr)}
+        self.assertGreater(values["samples"], 0)
+        for suffix in ("Copies", "Bytes"):
+            subtotal = sum(values[name + suffix] for name in ("record", "heap", "field", "result", "arraySpan"))
+            self.assertEqual(values["total" + suffix], subtotal)
+        return values
+
+    def test_static_and_dynamic_reports(self):
+        for flags in ((), ("--debug",), ("--opt-level", "0")):
+            with self.subTest(flags=flags):
+                static = self.build(COPIES, "--memory-report", *flags)
+                self.assertIn("static SSA sites before LLVM optimization", static)
+                self.assertIn("inPlaceCopies=0 distinctCopies=1 payloadBytes=64", static)
+                self.assertNotIn("runtime metrics kind=", static)
+                stdout, stderr = self.invoke(self.exe)
+                self.assertEqual(stdout, OUTPUT)
+                values = self.report(stderr)
+                self.assertEqual(values["recordUpdates"], 2)
+                self.assertEqual(values["recordCopies"], 2)
+                self.assertEqual(values["recordBytes"], 128)
+                self.assertGreater(values["sampledPeakBytes"], 0)
+
+    def test_shared_heap_snapshot_only(self):
+        static = self.build(HEAP, "--memory-report")
+        self.assertIn("uniqueCopies=0 sharedCopies=1", static)
+        size = int(re.search(r"sharedCopies=1 payloadBytes=(\d+)", static).group(1))
+        stdout, stderr = self.invoke(self.exe)
+        self.assertEqual(stdout, self.invoke(self.compiler, "interpret", self.src, "--offline")[0])
+        values = self.report(stderr)
+        self.assertEqual(values["heapUpdates"], 2)
+        self.assertEqual(values["heapCopies"], 1)
+        self.assertEqual(values["heapBytes"], size)
+
+    def test_in_place_loop_and_return_slot(self):
+        self.build(ROW + """@tailrec
+loop :: i32 -> Row -> Row {
+    (0,r) => r,
+    (n,r) => loop(n-1,r with { a += 2 }),
+}
+main :: () => loop(100, make(12));""")
+        stdout, stderr = self.invoke(self.exe)
+        self.assertEqual(stdout, "Row(212, 2, 3, 4, 5, 6, 7, 8)\n")
+        values = self.report(stderr)
+        self.assertEqual(values["recordUpdates"], 100)
+        self.assertEqual(values["recordCopies"], 1)
+        self.assertEqual(values["resultCopies"], 1)
+        self.assertEqual(values["totalBytes"], 128)
+
+    def test_field_and_array_transfers(self):
+        self.build(ROW + """
+Model :: union { Model(row: Row, more: Row, parent: Option(Model)) }
+makeModel :: i64 -> Model { (n) => Model(make(n), make(n+1), None) }
+getRow :: Model -> Row { (m) => m.row }
+main :: () { m := makeModel(4); (getRow(m),m) }""")
+        values = self.report(self.invoke(self.exe)[1])
+        self.assertEqual(values["fieldCopies"], 2)
+        self.assertEqual(values["fieldBytes"], 128)
+        self.build(ROW + """@tailrec
+loop :: i32 -> Row -> Array(Row) -> Array(Row) {
+    (0, r, out) => out,
+    (n, r, out) => loop(n-1, r with { c += 1 }, Array.append(out,r)),
+}
+main :: () => loop(3, make(1), []);""")
+        values = self.report(self.invoke(self.exe)[1])
+        # Two byte ranges surround the one updated 8-byte field.
+        self.assertEqual(values["arraySpanCopies"], 6)
+        self.assertEqual(values["arraySpanBytes"], 3 * (64 - 8))
+        self.assertEqual(values["recordCopies"], 0)
+
+    def test_stack_samples_grow_with_non_tail_recursion(self):
+        self.build("""depth :: i32 -> i32 {
+    (0) => 1,
+    (n) => n + depth(n - 1),
+}
+main :: () => depth(1 + Int.wrapCast(size(args())));""", "--debug")
+        small = self.report(self.invoke(self.exe)[1])
+        output, report = self.invoke(self.exe, *(["x"] * 40))
+        self.assertEqual(output, "862\n")
+        large = self.report(report)
+        self.assertGreater(large["samples"], small["samples"])
+        self.assertGreater(large["sampledPeakBytes"], small["sampledPeakBytes"])
+        self.assertEqual(large["totalCopies"], 0)
+
+    def test_parallel_copies_and_stack_isolation(self):
+        self.build(ROW + """job :: i64 -> (Row, Row) {
+    (n) => { r := make(n); (r, bump(r)) },
+}
+main :: () => Parallel.join(fn(){ job(3) }, fn(){ job(9) });""")
+        for _ in range(5):
+            values = self.report(self.invoke(self.exe)[1])
+            self.assertEqual(values["recordCopies"], 2)
+            self.assertEqual(values["recordBytes"], 128)
+            self.assertLess(values["sampledPeakBytes"], 1 << 20)
+
+    def test_disabled_cache_isolation_and_status(self):
+        self.src.write_text(COPIES, encoding="utf8")
+        flags = (self.compiler, "build", self.src, "--offline", "--standalone", "--cache-stats",
+                 "--cache-dir", self.root / "cache", "-o", self.exe)
+        for dynamic, hit in ((False, False), (True, False), (True, True), (False, True)):
+            with self.subTest(dynamic=dynamic, hit=hit):
+                options = ["--runtime-metrics"] if dynamic else []
+                _, build = self.invoke(*flags, *options)
+                self.assertIn("LLVM cache hit" if hit else "LLVM cache miss", build)
+                out, err = self.invoke(self.exe)
+                self.assertEqual(out, OUTPUT)
+                if dynamic:
+                    self.assertEqual(self.report(err)["totalCopies"], 2)
+                else:
+                    self.assertEqual(err, "")
+                    self.assertNotIn(b"runtime metrics kind=", self.exe.read_bytes())
+        self.build("main :: () => Process.status(7);")
+        out, err = self.invoke(self.exe, expected=7)
+        self.assertEqual(out, "")
+        self.assertEqual(self.report(err)["totalCopies"], 0)
+
+    def test_run_and_rejected_modes(self):
+        self.src.write_text(COPIES, encoding="utf8")
+        flags = (self.src, "--offline", "--no-cache", "--runtime-metrics")
+        out, err = self.invoke(self.compiler, "run", *flags, "--standalone")
+        self.assertEqual(out, OUTPUT)
+        self.assertEqual(self.report(err)["totalCopies"], 2)
+        for command, options in (("build", ("--emit", "llvm")), ("build", ("--incremental",)),
+                                 ("build", ("--adaptive",)), ("build", ("--backend", "rust")),
+                                 ("run", ("--performance-json",)), ("interpret", ())):
+            with self.subTest(command=command, options=options):
+                args = (self.src, "--offline", "--runtime-metrics")
+                _, err = self.invoke(self.compiler, command, *args, *options, expected=2)
+                self.assertIn("--runtime-metrics", err)
+
+    @unittest.skipUnless(shutil.which(os.getenv("LLVM_SPLIT", "llvm-split")), "llvm-split required")
+    def test_parallel_codegen(self):
+        self.build(COPIES, "--codegen-units", "2")
+        self.assertEqual(self.report(self.invoke(self.exe)[1])["totalBytes"], 128)
+
+    def test_linux_target_links(self):
+        targets = [arch + "-unknown-linux-gnu" for arch in ("x86_64", "aarch64")]
+        available = [t for t in targets
+                     if (self.runtime / "objects" / t / "standalone" / "eidos_format.o").is_file()]
+        if not available or not shutil.which(os.getenv("LD_LLD", "ld.lld")):
+            self.skipTest("Linux runtime objects and ld.lld required")
+        for target in available:
+            with self.subTest(target=target):
+                self.build(COPIES, "--target", target)
+                self.assertTrue(self.exe.read_bytes().startswith(b"\x7fELF"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("runtime", type=Path)
+    cli, remaining = parser.parse_known_args()
+    RuntimeMetrics.compiler = cli.compiler.resolve(strict=True)
+    RuntimeMetrics.runtime = cli.runtime.resolve(strict=True)
+    unittest.main(argv=[__file__, *remaining])

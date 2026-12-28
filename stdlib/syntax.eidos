@@ -58,7 +58,13 @@ Syntax :: module {
             values := Syntax.parse(source);
             acc := Syntax.fresh();
             item := Syntax.fresh();
-            project := Syntax.bindPattern(Syntax.parsePattern(name), comprehension(rest, acc));
+            body := comprehension(rest, acc);
+            // A bare identifier named case remains an ordinary generator.
+            project := match (Syntax.split(name, "case")) {
+                (Some((prefix, pat))) if (Syntax.isEmpty(prefix) && !Syntax.isEmpty(pat)) =>
+                    Syntax.matchPattern((Syntax.parsePattern(pat), body), acc),
+                (_) => Syntax.bindPattern(Syntax.parsePattern(name), body),
+            };
             args := Cons(acc, Cons(item, Nil));
             step := Syntax.cases(Cons((args, Syntax.apply(project, item)), Nil));
             quote { Collections.foldLeft($step, $output, $values) }

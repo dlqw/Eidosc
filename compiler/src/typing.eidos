@@ -10,6 +10,8 @@ pub Fact :: union {
     Explicit(Ty.Type, Ty.Type),
     Expansion(usize, Tree.Node, Expand.Budget),
     Selected(usize, Text),
+    Projection(usize, usize, Text, Tree.Node),
+    FieldBinding(usize, usize, Tree.Node),
     TrackedEquality(Tree.Node, Ty.Type),
     Rewrite(usize, Tree.Node)
 }
@@ -44,7 +46,7 @@ pub State :: union {
     )
 }
 
-pub Local :: union { Mono(Ty.Type), Poly(Catalog.Scheme, Array(usize)) }
+pub Local :: union { Mono(Ty.Type), Refined(Ty.Type, Array(Tree.Node)), Poly(Catalog.Scheme, Array(usize)) }
 
 pub Scope :: union {
     Scope(
@@ -117,6 +119,23 @@ pub names :: Scope -> Dict.Map(Text, Ty.Type) {
 
 pub local :: Scope -> Text -> Option(Local) {
     (Scope(_, _, env, _, _, _, _, _), n) => Dict.get(env, n),
+}
+
+// A constructor proof belongs to one immutable binding. Defining the
+// same name again replaces both the type and the proof in the new scope.
+pub proven :: Scope -> Tree.Node -> Option(Array(Tree.Node)) {
+    (scope, Tree.Node(Tree.Variable, _, _, name, _)) => match (local(scope, name)) {
+        (Some(Refined(_, sites))) => Some(sites),
+        (_) => None,
+    },
+    (_, _) => None,
+}
+
+pub refine :: Scope -> Text -> Array(Tree.Node) -> Scope {
+    (scope, name, sites) => match (local(scope, name)) {
+        (Some(Mono(t))) => define(scope, name, Refined(t, sites)),
+        (_) => scope,
+    },
 }
 
 pub output :: Scope -> Ty.Type {
@@ -271,7 +290,7 @@ pub fixed :: Scope -> State -> Array(usize) {
     (Scope(_, _, locals, names, _, _, _, _), state) => {
         vars := Array.flatMap(
             match {
-                (Mono(t)) => Ty.variables(resolve(state, t)),
+                (Mono(t) | Refined(t, _)) => Ty.variables(resolve(state, t)),
                 (Poly(_, frozen)) => frozen,
             },
             Dict.values(locals)
@@ -297,7 +316,7 @@ pub instantiate :: State -> Tree.Node -> Catalog.Scheme -> (State, Ty.Type) {
 
 pub lookup :: Scope -> Tree.Node -> State -> Text -> Result(Driver.Failure, (State, Ty.Type)) {
     (scope, node, state, key) => match {
-        (Some(Mono(t))) => Ok((state, resolve(state, t))),
+        (Some(Mono(t)) | Some(Refined(t, _))) => Ok((state, resolve(state, t))),
         (Some(Poly(Catalog.Scheme(t, bs), frozen))) => {
             (s, v, needs, env) := Solve.instantiate(solver(state), frozen, t, bs);
             next := Dict.foldLeft(fn(st, i, x) { note(st, Instance(i, x)) }, replace(state, s), env);

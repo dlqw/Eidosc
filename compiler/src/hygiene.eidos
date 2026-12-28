@@ -164,7 +164,7 @@ visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tre
             (kind) => {
                 key := match {
                     (Tree.Constructor | Tree.NamedPattern) => global(ctx, name),
-                    (Tree.MethodCall) => global(ctx, name),
+                    (Tree.MethodCall) => Dict.get(env, name) orelse global(ctx, name),
                     (Tree.MacroCall) if (name != "eval" && name != "typeName") => global(ctx, name),
                     (_) => name,
                 }(kind);
@@ -233,6 +233,11 @@ line :: (Dict.Map(Text, Text), Array(Tree.Node)) -> Tree.Node -> (
 rename :: Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
     (env, n) => match {
         (Tree.Variable) => Quotes.rename(n, Dict.get(env, value(n)) orelse value(n)),
+        // The callee of x.f(y) is stored on the call rather than in a
+        // Variable child. Rename it and continue through x and y as usual.
+        (Tree.MethodCall) => Quotes.update(
+            n, Dict.get(env, value(n)) orelse value(n), map(rename(env), Tree.parts(n))
+        ),
         (Tree.Bind) => Quotes.rename(n, Dict.get(env, value(n)) orelse value(n)),
         (Tree.Quote) => splices(env, n),
         (Tree.Group) => n,

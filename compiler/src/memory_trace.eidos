@@ -1,8 +1,8 @@
-// Events never enter the LLVM text or helper tables. Collect the
-// detailed memory trace and the source report independently.
-pub Mode :: union { Mode(bool, Performance.Style) }
+// Static events never enter the LLVM text. The third option enables
+// independent runtime probes, which need no compile-time event log.
+pub Mode :: union { Mode(bool, Performance.Style, bool) }
 pub enabled :: Mode -> bool {
-    (Mode(false, Performance.Silent)) => false,
+    (Mode(false, Performance.Silent, false)) => false,
     (_) => true,
 }
 
@@ -14,8 +14,8 @@ pub State :: union {
 }
 
 pub start :: Mode -> Ir.Module -> State {
-    (Mode(false, Performance.Silent), _) => Off,
-    (Mode(memory, style), m) => {
+    (Mode(false, Performance.Silent, _), _) => Off,
+    (Mode(memory, style, _), m) => {
         lines := match (memory) {
             (true) => Some(["memory report (static SSA sites before LLVM optimization)\n"]),
             (false) => None,

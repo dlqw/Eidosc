@@ -249,7 +249,7 @@ def main():
         syntax = library / "stdlib/syntax.eidos"
         derive = library / "stdlib/derive.eidos"
         if ("trace: a ->{IO} a" in table.splitlines() or not syntax.is_file() or
-                "Syntax.parsePattern" not in syntax.read_text(encoding="utf8") or
+                "Syntax.matchPattern" not in syntax.read_text(encoding="utf8") or
                 not derive.is_file() or "Syntax.jsonNames" not in derive.read_text(encoding="utf8")):
             verified = library_bridge(folder, metadata, library, verified, manifest)
     else:

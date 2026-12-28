@@ -34,6 +34,7 @@ pub spec :: () -> Array((Text, Text)) {
         ("--explain-cache", ""),
         ("--timings", ""),
         ("--memory-report", ""),
+        ("--runtime-metrics", ""),
         ("--function-report", ""),
         ("--performance-report", ""),
         ("--performance-json", ""),
@@ -235,7 +236,8 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 (_, _) => Ok(Performance.Silent),
             }?;
             profile := flags.contains("--function-report");
-            trace := MemoryTrace.Mode(flags.contains("--memory-report"), report);
+            metrics := flags.contains("--runtime-metrics");
+            trace := MemoryTrace.Mode(flags.contains("--memory-report"), report, metrics);
             sanitized := flags.contains("--sanitize");
             requested := flags.contains("--incremental") || flags.contains("--adaptive");
             units := Dict.get(flags, "--codegen-units") orelse "1";
@@ -246,6 +248,12 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
             }(Dict.get(flags, "--target"))?;
             match {
+                (_) if (metrics && (format != Toolchain.Executable || requested)) => Err(
+                    bad("--runtime-metrics requires a whole LLVM executable without --incremental or --adaptive")
+                ),
+                (_) if (metrics && run && flags.contains("--performance-json")) => Err(
+                    bad("run --runtime-metrics cannot share stderr with --performance-json")
+                ),
                 (_) if ((requested && flags.contains("--no-incremental")) ||
                     (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
                     bad("choose only one of --adaptive, --incremental and --no-incremental")
@@ -466,7 +474,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     mode,
                     entry,
                     info,
-                    MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport),
+                    MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport, metrics),
                     flags.contains("--no-node-reuse") == false,
                     budget,
                     level != "0" && flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(

@@ -196,8 +196,10 @@ pub apply :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Update -> Llvm.Code {
         same := temp(r, "same");
         start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         ready := line(start, [
+            RuntimeMetrics.update(start, "record"),
             same, " = icmp eq ptr ", src, ", ", target, "\n  br i1 ", same, ", label %edit", id,
             ", label %snapshot", id, "\nsnapshot", id, ":\n",
+            RuntimeMetrics.copy(start, "record", Llvm.repr(f, r)),
             "  call void @llvm.memmove.p0.p0.i64(ptr ", target, ", ptr ", src,
             ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)\n",
             "  br label %edit", id, "\nedit", id, ":"
@@ -287,6 +289,7 @@ pub rebuild :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Ope
         base := Llvm.reg(r);
         start := Llvm.declare(marked, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         shared := line(start, [
+            RuntimeMetrics.update(start, "heap"),
             dst, ".refs = call i64 @rc.count(ptr ", base, ")\n  ",
             dst, ".unique = icmp eq i64 ", dst, ".refs, 1\n  br i1 ", dst, ".unique, label %keep.", id,
             ", label %clone.", id, "\nkeep.", id, ":\n  br label %write.", id, "\nclone.", id, ":"
@@ -295,6 +298,7 @@ pub rebuild :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Ope
         cell := NativeRefs.reserveAs(shared, copy, payload, layout, "null");
         out := line(cell, [
             dst, ".old = getelementptr %header, ptr ", base, ", i64 1\n",
+            RuntimeMetrics.copy(cell, "heap", layout),
             "  call void @llvm.memcpy.p0.p0.i64(ptr ", copy, ".base, ptr ", dst,
             ".old, i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n",
             "  call void @", dup, "(ptr ", copy, ".base)\n  ", dst, ".dead = call ptr @rc.release(ptr ",

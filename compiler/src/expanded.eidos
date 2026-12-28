@@ -101,6 +101,7 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
         a := value(xs, 0);
         b := value(xs, 1);
         match {
+            (Tree.AliasPattern) => concat([a, " as ", b]),
             (Tree.Alternatives) => join(" | ", xs),
             (Tree.Constructor) => constructor(name, xs),
             (Tree.NamedPattern) => concat([name, group(" { ", xs, " }")]),

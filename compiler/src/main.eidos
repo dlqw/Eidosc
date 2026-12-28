@@ -338,6 +338,7 @@ route :: Terminal.Style -> Text -> Array(Text) -> Array(Text) ->{IO, FFI} Result
             ("emit", _) => Build.command(false, Items.concat(["--emit", "llvm"], rest)),
             ("build" | "run", _) => Build.command(cmd == "run", rest),
             ("fmt", _) => FormatProject.command(rest),
+            ("simplify", _) => Simplify.command(rest),
             ("interpret", _) => Interpret.command(rest),
             (_, _) => {
                 execute(style, Items.concat([cmd], rest))?;
