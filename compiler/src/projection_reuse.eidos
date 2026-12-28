@@ -1,0 +1,89 @@
+// Only lifted projections can share a body. The first register is the
+// sole argument: an extra register in the entry block would be a capture.
+// A projection chain consists of tag checks, projections and a return.
+// Ignore source offsets only after verifying this restricted shape.
+projection :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Project(Some(_), _), [_], false)) => true,
+    (_) => false,
+}
+
+step :: Ir.Block -> bool {
+    (Ir.Block(_, _, [], Ir.Fail)) => true,
+    (Ir.Block(_, _, ops, Ir.Branch(Ir.Tag(_), _, _, _))) => Array.all(projection, ops),
+    (Ir.Block(_, _, [op], Ir.Return(_))) => projection(op),
+    (_) => false,
+}
+
+pure :: Ty.Type -> bool {
+    (Ty.Arrow(_, Ty.Row([], []), _)) => true,
+    (_) => false,
+}
+
+identity :: Text -> Ir.Body -> Option(Text) {
+    (key, b) if (Ir.arity(b) == 1 && size(Ir.blocks(b)) >= 4 && size(Ir.types(b)) >= 2 &&
+        Text.contains("$lambda", key) && pure(Ir.signature(b))) => {
+        blocks := Ir.blocks(b);
+        first := blocks.at(0)?;
+        match (Ir.params(first) == [0] && Array.all(step, blocks)) {
+            (false) => None,
+            (true) => {
+                // Compare the complete canonical serialization, not a hash.
+                // This includes slot indices, types, tags and ownership modes.
+                Text.fromBytes(IrCodec.behavior([], b))
+            },
+        }
+    },
+    (_, _) => None,
+}
+
+Names :: alias Dict.Map(Text, Text);
+
+index :: (Names, Names) -> Text -> Ir.Body -> (Names, Names) {
+    ((owners, aliases), key, b) => match (identity(key, b)) {
+        (None) => (owners, aliases),
+        (Some(id)) => match (Dict.get(owners, id)) {
+            (None) => (Dict.insert(owners, id, key), aliases),
+            (Some(first)) => (owners, Dict.insert(aliases, key, first)),
+        },
+    },
+}
+
+// Option.map and similar consumers can already have turned the closure
+// into a direct invocation. Keep the caller's location and operands.
+target :: Names -> Ir.Instruction -> Option(Ir.Op) {
+    (aliases, Ir.Instruction(_, _, Ir.Closure(key), [], _)) =>
+        Some(Ir.Closure(Dict.get(aliases, key)?)),
+    (aliases, Ir.Instruction(_, _, Ir.Invoke(key, sig), [_], _)) =>
+        Some(Ir.Invoke(Dict.get(aliases, key)?, sig)),
+    (_, _) => None,
+}
+
+redirect :: Names -> Ir.Instruction -> Ir.Instruction {
+    (aliases, op) => match (target(aliases, op), op) {
+        (Some(next), Ir.Instruction(at, dst, _, args, unused)) => Ir.Instruction(at, dst, next, args, unused),
+        (_, _) => op,
+    },
+}
+
+rewrite :: Names -> Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Dict.Map(Text, Ir.Body) {
+    (aliases, out, key, _) if (Dict.contains(aliases, key)) => Dict.remove(out, key),
+    (aliases, out, key, b) if (Ir.anyInstruction(op => Option.isSome(target(aliases, op)), b)) => {
+        blocks := map(match {
+            (Ir.Block(params, drops, code, end)) => Ir.Block(params, drops, map(redirect(aliases), code), end),
+        }, Ir.blocks(b));
+        Dict.insert(out, key, Ir.replace(b, blocks))
+    },
+    (_, out, _, _) => out,
+}
+
+// Keep the cached, per-declaration IR independent. Select representatives
+// in dictionary order on each build, including after an incremental edit.
+pub optimize :: Ir.Module -> Ir.Module {
+    (Ir.Module(world, bodies)) => {
+        (_, aliases) := Dict.foldLeft(index, (Dict.empty(), Dict.empty()), bodies);
+        match (Dict.isEmpty(aliases)) {
+            (true) => Ir.Module(world, bodies),
+            (false) => Ir.Module(world, Dict.foldLeft(rewrite(aliases), bodies, bodies)),
+        }
+    },
+}

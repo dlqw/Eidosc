@@ -1,6 +1,7 @@
 """Check field projections, their input scope and editor spans."""
 import argparse
 import os
+import re
 from pathlib import Path
 import unittest
 
@@ -47,6 +48,75 @@ class Projections(unittest.TestCase):
             ("run", ["--debug", "--standalone", "--no-cache"]),
             ("run", ["--backend", "rust", "--no-cache"]),
         ])
+
+    def test_share_repeated_projections(self):
+        text = """Item :: union { Item(key: Text, id: i32) }
+Row :: union { Row(item: Item, id: i32) }
+one :: Option(Item) -> Option(Text) { (x) => Option.map(.key, x) }
+two :: Option(Item) -> Option(Text) { (x) => Option.map(.key, x) }
+main :: () {
+    i := Item("A", 2);
+    xs := [Row(i, 3)];
+    (one(Some(i)), two(Some(i)), map(.item.key, xs), map(.item.key, xs), map(.id, xs))
+}
+"""
+        expected = '(Some("A"), Some("A"), ["A"], ["A"], [3])'
+        source = self.source_text(text)
+        ir, _ = self.invoke("ir", source, "--optimized", "--offline")
+        names = re.findall(r"^fn (\S+\$lambda\d+) ::", ir, re.M)
+        self.assertEqual(len(names), 3, ir)
+        # Option.map calls the projection directly. Array.map keeps the closure.
+        for op, counts in [("Invoke", [2]), ("Closure", [1, 2])]:
+            targets = re.findall(op + r'\("([^"]+\$lambda\d+)"', ir)
+            self.assertTrue(set(targets) <= set(names), targets)
+            self.assertEqual(sorted(targets.count(k) for k in set(targets)), counts, ir)
+        for flags, count in [([], 3), (["--debug"], 5)]:
+            output, report = self.invoke("run", source, "--offline", "--standalone", "--no-cache",
+                                         "--function-report", *flags)
+            self.assertEqual(output, expected + "\n")
+            self.assertEqual(len(re.findall(r"^function \S+\$lambda\d+ @", report, re.M)), count, report)
+        self.assertEqual(self.invoke("run", source, "--offline", "--backend", "rust", "--no-cache"),
+                         (expected + "\n", ""))
+
+    def test_keep_distinct_slots_types_and_captures(self):
+        text = FIELDS + """
+Other :: union { Other(x: i32, y: i32, active: bool) }
+Box :: union(a) { Wrap(x: a) }
+main :: () {
+    rows := [Row(3, 8, false)];
+    a := 5;
+    b := 7;
+    (map(.x, rows), map(.x, rows), map(.y, rows), map(.x, [Other(4, 2, true)]),
+     map(.x, [Wrap("abc")]), map(.x, [Wrap(6)]), map((.x + a), rows), map((.x + b), rows))
+}
+"""
+        ir, _ = self.invoke("ir", self.source_text(text), "--optimized", "--offline")
+        targets = re.findall(r'Closure\("([^"]+\$lambda\d+)"', ir)
+        self.assertEqual(len(targets), 8, ir)
+        self.assertEqual(targets[0], targets[1])
+        self.assertEqual(len(set(targets)), 7, targets)
+        self.compare(text, '([3], [3], [8], [4], ["abc"], [6], [8], [10])')
+
+    def test_incremental_changes_to_shared_projection(self):
+        (self.root / "Eidos.toml").write_text(
+            '[package]\nname="projections"\nversion="0.1.0"\nentry="input.eidos"\n'
+            '[modules]\nData="data.eidos"\nFirst="first.eidos"\nSecond="second.eidos"\n',
+            encoding="utf8")
+        (self.root / "data.eidos").write_text("pub " + FIELDS, encoding="utf8")
+        self.source_text("""main :: () {
+    item := Some(Data.Row(3, 8, false));
+    (First.read(item), Second.read(item))
+}
+""")
+        for first, second, expected in [("x", "x", (3, 3)), ("y", "x", (8, 3)),
+                                        ("y", "y", (8, 8)), ("x", "x", (3, 3))]:
+            for module, field in [("first", first), ("second", second)]:
+                (self.root / (module + ".eidos")).write_text(
+                    "pub read :: Option(Data.Row) -> Option(i32) "
+                    f"{{ (x) => Option.map(.{field}, x) }}\n", encoding="utf8")
+            output, _ = self.invoke("run", self.root, "--standalone", "--offline", "--incremental",
+                                    "--cache-dir", self.root / "cache")
+            self.assertEqual(output, f"(Some({expected[0]}), Some({expected[1]}))\n")
 
     def test_one_receiver_across_groups_and_operators(self):
         self.compare(FIELDS + """

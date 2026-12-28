@@ -214,7 +214,8 @@ pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
     (reuse, narrow, original) => {
         layout := Layout.prepare(Ir.world(original));
         m := match (narrow) {
-            (true) => RecordDemand.optimize(layout, original),
+            // Debug builds keep each projection's own subprogram and line table.
+            (true) => RecordDemand.optimize(layout, ProjectionReuse.optimize(original)),
             (false) => Ok(original),
         }?;
         reuseNodes(reuse, layout, m)

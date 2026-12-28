@@ -290,6 +290,8 @@ main :: () {
 
 The result is `["Ada"]`. Both fields in the filter refer to one track. The callback passed to `map` has its own input. Arithmetic grouping keeps the same receiver, so `(.x * (.x + .y))` takes just one argument. If the receiver type is ambiguous, annotate the callback, for example `name: Track -> Text = .artist.name;`.
 
+Two uses of `.artist.name` on the same track type can share one compiled function. With `--debug`, each callback keeps its own function so you can set separate breakpoints.
+
 ### Leave arguments open in a call
 
 Each standalone `_` in the argument list introduces one parameter, in left-to-right order.
