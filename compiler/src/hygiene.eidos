@@ -124,6 +124,14 @@ pub parsed :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Tree.No
 }
 
 visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tree.Node) {
+    (ctx, env, n) if (form(n) == Tree.Lambda && value(n) == "#callHoles") => {
+        // An underscore in a quote belongs to the template's module.
+        // Spliced expressions retain the caller's own resolution.
+        index := match (ctx) { (Template(i, _, _, _, _)) => i };
+        key := Expand.key(global(ctx, "_"));
+        visible := Names.find(index, Names.Value, key) != None;
+        visit(ctx, env, Resolve.callHoles(visible, n))
+    },
     (Template(_, _, _, inputs, site), _, Tree.Node(Tree.Splice, _, _, name, _)) => Option.toResult(
         Eval.fail(site, "E502", "unknown syntax splice"),
         Dict.get(inputs, name)

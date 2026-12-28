@@ -200,7 +200,7 @@ walk :: Array(u8) -> Tree.Cursor -> usize -> usize -> Stack -> (Tree.Cursor, Arr
         next := accept(balance(state, p, first, col), p, col);
         match {
             (Tree.Word(Lexer.End, _, _, _)) => match {
-                (Stack(_, _, words, faults)) => (Tree.Cursor(words, 0, 0, true), faults),
+                (Stack(_, _, words, faults)) => (Tree.Cursor(words, 0, 0, true, false), faults),
             }(next),
             (Tree.Word(_, _, _, last)) => walk(bytes, advance(p), last, col, next),
         }(current(p))

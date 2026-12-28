@@ -43,6 +43,75 @@ main :: () {
 
 调用函数时，调用方仍然需要提供实参。数组模式中的 `[first, ..tail]` 和具名字段模式中的 `Line { text, .. }` 仍然会保留原有的含义。
 
+## 怎样用字段生成回调
+
+开发者可以用 `.artist.name` 表示 `t => t.artist.name`。同一个表达式中的多个字段会读取同一个参数。
+
+```eidos
+Artist :: union { Artist(name: Text) }
+Track :: union { Track(artist: Artist, available: bool, duration: i32) }
+
+main :: () {
+    tracks := [Track(Artist("Ada"), true, 30), Track(Artist("Lin"), false, 60)];
+    tracks.filter((.available && .duration > 0)).map(.artist.name)
+}
+```
+
+程序会返回 `["Ada"]`。筛选条件中的 `.available` 和 `.duration` 会读取同一首曲目的字段。`map` 会为自己的回调接收一个新参数。算术表达式中的括号不会改变参数的归属，因此 `(.x * (.x + .y))` 只会接收一个参数。
+
+如果编译器无法推断记录类型，开发者可以给回调加上类型，例如 `name: Track -> Text = .artist.name;`。
+
+## 怎样在调用中预留参数
+
+调用中的每个独立 `_` 都会预留一个参数。新函数会按照这些位置从左到右的顺序接收参数。
+
+```eidos
+divide :: i32 -> i32 -> i32 { (x, y) => x / y }
+digits :: (a, b, c) => a * 100 + b * 10 + c;
+
+main :: () {
+    half := divide(_, 2);
+    middle := digits(_, 5, _);
+    (half(18), middle(2)(7))
+}
+```
+
+程序会返回 `(9, 257)`。`digits(_, 5, _)` 相当于 `fn(a, c) { digits(a, 5, c) }`。内层调用会单独处理自己的占位符。如果当前作用域中已经有名为 `_` 的可见函数，编译器仍然会引用这个函数。
+
+程序会在补齐所有占位符后才执行调用，包括计算被调用的函数、方法接收者和其他实参。例如，`divide(_, trace(2))` 会在每次调用新函数时输出一次 `2`。如果只需要计算一次，开发者可以先写 `n := trace(2);`，再写 `divide(_, n)`。
+
+## 怎样判断一个值是否匹配模式
+
+`is` 会对左侧表达式求值一次，并且返回布尔值。右侧可以使用构造器、备选模式和计数弃元。
+
+```eidos
+State :: union { Ready, Loading(i32, Text), Retry }
+
+main :: () {
+    state := Loading(1, "cover");
+    (state is (Loading(2..) | Retry), state is Ready)
+}
+```
+
+程序会返回 `(true, false)`。`is` 具有与 `==` 相同的优先级。因为判断结果只包含布尔值，所以编译器会拒绝 `value is Some(x)` 中的变量绑定。开发者需要读取 `x` 时可以使用 `match`。
+
+## 怎样根据原值更新字段
+
+开发者可以在 `with` 中使用 `+=`、`-=`、`*=` 和 `/=` 更新数值字段。程序会保留原记录。
+
+```eidos
+Player :: union { Player(position: i32, volume: i32) }
+Model :: union { Model(player: Player) }
+
+main :: () {
+    m := Model(Player(20, 80));
+    next := m with { player.position += 5, player.volume /= 2 };
+    (m.player.position, next.player.position, next.player.volume)
+}
+```
+
+程序会返回 `(20, 25, 40)`。程序只会计算一次原记录，并且会按书写顺序计算每个右侧表达式。每项运算都会读取原记录中的字段。开发者不能在同一次更新中重复指定同一路径，也不能同时更新 `player` 和 `player.position`。
+
 ## 多个回调的效果怎样合并
 
 如果两个回调的效果分别是 `a` 和 `b`，那么 `->{..a, ..b}` 会允许两者的并集。程序也可以在这些变量前面写出固定的效果标签。例如，`->{IO, ..a, ..b}` 会额外允许输入输出。因为[解析器](../compiler/src/types.eidos)和[推断器](../compiler/src/infer.eidos)都按集合处理效果，所以调换变量顺序或重复同一个标签不会改变效果。

@@ -90,8 +90,10 @@ main :: () => (pick(Point(0,3)),pick(Point(1,4)),pick(Point(5,6)));
             with self.subTest(pattern=pattern):
                 self.reject(prefix + f"main :: () {{ Point {{ {pattern} }} := Point(1,2); 42 }}", reason)
         self.reject(prefix + "main :: () => Point(1,2).nope;", "unknown field nope")
-        self.reject(prefix + "readX :: (p) => p.x; main :: () => readX(Point(1,2));",
-                    "add a type annotation")
+        # A concrete call supplies the receiver type to a private field reader.
+        reader = prefix + "readX :: (p) => p.x; "
+        self.evaluate(reader + "main :: () => readX(Point(1,2));", "1")
+        self.reject(reader + "main :: () => readX;", "add a type annotation")
         self.reject("P :: union { P(a:Option(i32)) } "
                     "main :: () { P { a = Some(n) } := P(Some(1)); n }", "E102")
         self.reject("P :: union { P(x:i32, i32) } main :: () { P { x } := P(1,2); x }",

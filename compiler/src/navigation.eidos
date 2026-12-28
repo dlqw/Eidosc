@@ -35,7 +35,7 @@ declaration :: LspAnalysis.View -> LspFile.File -> usize -> LspSymbols.Symbol ->
                         src := Editor.source(unit);
                         tokens := Result.toOption(Lexer.scan(src))?;
                         match (Tree.cursor(src, tokens)) {
-                            (Tree.Cursor(words, _, _, _)) => Some(LspParse.anchor(words, node)),
+                            (Tree.Cursor(words, _, _, _, _)) => Some(LspParse.anchor(words, node)),
                         }
                     },
                 }?;

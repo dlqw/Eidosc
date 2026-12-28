@@ -40,11 +40,53 @@ deep :: Tree.Node -> bool {
     (n) => Tree.form(child(n)) == Tree.Assignment,
 }
 
-capture :: Text -> Tree.Node -> Tree.Node -> (Tree.Node, Tree.Node) {
-    (key, anchor, rhs) => {
-        bind := site(anchor, 2048, Tree.Bind, key, []);
-        letNode := site(anchor, 2048, Tree.Let, "", [bind, rhs]);
-        (letNode, site(anchor, 2048, Tree.Variable, key, []))
+capture :: usize -> Text -> Tree.Node -> Tree.Node -> (Tree.Node, Tree.Node) {
+    (slot, key, anchor, rhs) => {
+        bind := site(anchor, slot, Tree.Bind, key, []);
+        letNode := site(anchor, slot, Tree.Let, "", [bind, rhs]);
+        (letNode, site(anchor, slot, Tree.Variable, key, []))
+    },
+}
+
+compoundPath :: Tree.Node -> bool {
+    (edit) if (deep(edit)) => compoundPath(child(edit)),
+    (edit) => size(parts(edit)) == 3,
+}
+
+projection :: Tree.Node -> Tree.Node -> Tree.Node {
+    (base, label) => site(label, 3, Tree.FieldRead, value(label), [base, label]),
+}
+
+// Replace each compound leaf before grouping siblings. Its old value
+// comes from the original record, and its right operand stays in place.
+calculate :: Tree.Node -> Tree.Node -> Tree.Node {
+    (base, edit) if (deep(edit)) => {
+        label := site(edit, 0, Tree.Name, value(edit), []);
+        nested := calculate(projection(base, label), child(edit));
+        Quotes.children(edit, [nested])
+    },
+    (base, Tree.Node(Tree.Assignment, first, last, key, [rhs, label, op])) => {
+        symbol := Text.slice(value(op), 0, 1) orelse "";
+        expr := Tree.Node(Tree.Infix, start(op), last, symbol, [projection(base, label), rhs]);
+        Tree.Node(Tree.Assignment, first, last, key, [expr])
+    },
+    (_, edit) => edit,
+}
+
+// Expand before macros and tracking inspect the update. A lexical binding
+// protects effectful receivers and keeps nested updates independent.
+pub compound :: Tree.Node -> Tree.Node {
+    (node) => {
+        edits := Array.drop(1, parts(node));
+        match (Array.any(compoundPath, edits)) {
+            (false) => node,
+            (true) => {
+                (stmt, base) := capture(8192, "#update.source", node, child(node));
+                fields := map(calculate(base), edits);
+                updated := Quotes.children(node, Items.concat([base], fields));
+                site(node, 0, Tree.Block, "", [stmt, updated])
+            },
+        }
     },
 }
 
@@ -52,7 +94,7 @@ save :: usize -> Tree.Node -> (Tree.Node, Tree.Node) {
     (i, edit) => {
         (stmt, expr) := match (deep(edit)) {
             (true) => save(i, child(edit)),
-            (false) => capture(Text.concat(["#edit.", show(i)]), edit, child(edit)),
+            (false) => capture(2048, Text.concat(["#edit.", show(i)]), edit, child(edit)),
         };
         (stmt, Quotes.children(edit, [expr]))
     },
@@ -97,7 +139,7 @@ rebuild :: Library.Decl -> Tree.Node -> Tree.Node -> Array(Tree.Node) -> Result(
 
 pub paths :: Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
     (d, n) if (Array.any(deep, Array.drop(1, parts(n)))) => {
-        (base, read) := capture("#update.base", n, child(n));
+        (base, read) := capture(2048, "#update.base", n, child(n));
         (lets, edits) := Array.unzip(Array.mapIndexed(save, Array.drop(1, parts(n))));
         result := rebuild(d, n, read, edits)?;
         Ok(site(n, 4096, Tree.Block, "", Items.concat([base], lets).append(result)))

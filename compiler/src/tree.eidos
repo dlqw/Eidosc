@@ -4,7 +4,11 @@ use Text.{concat, slice};
 // starting position available for a different production or recovery.
 pub Word :: union { Word(Lexer.Kind, Text, usize, usize) }
 
-pub Cursor :: union { Cursor(Array(Word), usize, usize, bool) }
+// Projection is local to a single expression. Operator operands share
+// this bit, but parsing a call argument starts a new expression.
+pub Cursor :: union {
+    Cursor(words: Array(Word), index: usize, depth: usize, recovering: bool, projection: bool)
+}
 
 pub Fault :: union { Fault(usize, Text, Text) }
 
@@ -197,23 +201,23 @@ word :: Text -> Lexer.Token -> Word {
 }
 
 pub cursor :: Source.Buffer -> Array(Lexer.Token) -> Cursor {
-    (Source.Buffer(_, text, _, _), tokens) => Cursor(map(word(text), tokens), 0, 0, false),
+    (Source.Buffer(_, text, _, _), tokens) => Cursor(map(word(text), tokens), 0, 0, false, false),
 }
 
-pub index :: Cursor -> usize { (Cursor(_, i, _, _)) => i }
+pub index :: Cursor -> usize { (p) => p.index }
 
-pub depth :: Cursor -> usize { (Cursor(_, _, d, _)) => d }
+pub depth :: Cursor -> usize { (p) => p.depth }
 
-pub recovering :: Cursor -> bool { (Cursor(_, _, _, flag)) => flag }
+pub recovering :: Cursor -> bool { (p) => p.recovering }
 
 pub skip :: Cursor -> usize -> Cursor {
-    (Cursor(words, i, d, flag), n) => Cursor(words, i + n, d, flag),
+    (p, n) => p with { index = p.index + n },
 }
 
 pub advance :: Cursor -> Cursor { (p) => skip(p, 1) }
 
 pub current :: Cursor -> Word {
-    (Cursor(words, i, _, _)) => Array.get(words, i) orelse Word(Lexer.End, "", 0, 0),
+    (Cursor(words, i, _, _, _)) => Array.get(words, i) orelse Word(Lexer.End, "", 0, 0),
 }
 
 pub peek :: Cursor -> Text {
@@ -237,8 +241,8 @@ pub at :: Cursor -> usize {
 }
 
 previousEnd :: Cursor -> usize {
-    (Cursor(_, 0, _, _)) => 0,
-    (Cursor(words, i, _, _)) => match {
+    (Cursor(_, 0, _, _, _)) => 0,
+    (Cursor(words, i, _, _, _)) => match {
         (Some(Word(_, _, _, offset))) => offset,
         (None) => 0,
     }(Array.get(words, i - 1)),
@@ -335,9 +339,9 @@ pub path :: Cursor -> Result(Fault, (Node, Cursor)) {
 
 pub nested :: (Cursor -> Result(Fault, (Node, Cursor))) -> Cursor -> Result(Fault, (Node, Cursor)) {
     (_, p) if (depth(p) >= 128) => Err(Fault(at(p), "E004", "nesting limit exceeded")),
-    (read, Cursor(words, i, d, flag)) => {
-        (tree, rest) := read(Cursor(words, i, d + 1, flag))?;
-        Ok((tree, Cursor(words, index(rest), d, flag)))
+    (read, p) => {
+        (tree, rest) := read(p with { depth = p.depth + 1 })?;
+        Ok((tree, rest with { depth = p.depth }))
     },
 }
 

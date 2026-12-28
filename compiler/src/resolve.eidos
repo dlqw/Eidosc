@@ -256,7 +256,31 @@ syntaxName :: Tree.Node -> Tree.Node {
     ),
 }
 
+// A visible function named _ takes precedence over the shorthand. Restore
+// that reference only for the parameters of this particular generated
+// lambda. Consume the marker before a later resolution pass or expansion.
+pub callHoles :: bool -> Tree.Node -> Tree.Node {
+    (false, n) => Quotes.rename(n, ""),
+    (true, n) => {
+        arm := first(n);
+        names := Items.set(map(value, Tree.parts(first(arm))));
+        call := Kind.child(arm, 1);
+        items := map(match {
+            (arg) if (form(arg) == Tree.Variable && names.contains(value(arg))) => Quotes.rename(arg, "_"),
+            (arg) => arg,
+        }, Tree.parts(call));
+        Quotes.children(call, items)
+    },
+}
+
 visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (Scope(index, d, locals, api), node) if (form(node) == Tree.Lambda && value(node) == "#callHoles") => {
+        visible := match (meta(index, d, Names.Value, "_")) {
+            (Some((key, symbol))) => Result.toOption(Names.access(d, node, Names.Value, false, key, symbol)) != None,
+            (None) => false,
+        };
+        visit(Scope(index, d, locals, api), callHoles(visible, node))
+    },
     (_, node) if (syntaxType(node)) => Ok(
         Tree.Node(
             Tree.Applied,

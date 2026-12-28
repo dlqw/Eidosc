@@ -388,6 +388,9 @@ diagnose :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(T
         (next, skipped) := row(w, ts, (m, []), b);
         args := Kind.child(b, 0);
         match {
+            // A total 'is' pattern makes only its generated fallback dead.
+            // Keep checking user-written alternatives and ordinary branches.
+            (false) if (value(b) == "#isFallback") => (next, dead),
             (false) => (next, dead.append(b)),
             (true) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.Alternatives, args)) => (
                 next,

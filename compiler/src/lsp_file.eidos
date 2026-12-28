@@ -191,7 +191,7 @@ partial :: Array(Tree.Word) -> usize -> usize -> Option(Tree.Node) {
         (Some(Tree.Word(Lexer.Id, key, at, _))) if (
             at <= limit && LspParse.get(words, i + 1) == "::"
         ) => {
-            cursor := Tree.Cursor(words, i + 2, 0, false);
+            cursor := Tree.Cursor(words, i + 2, 0, false, false);
             next := Tree.peek(cursor);
             form := match {
                 ("alias") => Tree.Alias,

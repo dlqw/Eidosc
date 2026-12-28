@@ -34,6 +34,10 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     ("..", "}") => true,
+    (p, ".") if (contains(p, [
+        ",", "=", ":=", "=>", "&&", "||", "orelse", "==", "!=", ">", "<", ">=", "<=",
+        "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "{", ";"
+    ])) => true,
     (p, "..") if (p != "" && Array.all(c => c >= 48 && c <= 57, Text.bytes(p))) => false,
     (p, t) if (
         contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
@@ -55,7 +59,7 @@ spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, _, b, _, _)) => {
         unary := t == "!" || t == "-" && Option.isSome(@staticIndex{
             p; "", "(", "[", "{", ",", ";", ":=", "=", "=>", "<-", "orelse", "!", "&&", "||",
-            "+", "-", "*", "/", "%", "==", "!=", ">", "<", ">=", "<="
+            "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "==", "!=", ">", "<", ">=", "<="
         });
         dot := b && t == ".";
         Spacing(t, unary, t == "forall" || (b && dot == false), dot, end)
@@ -109,14 +113,18 @@ finishGroup :: Array(Piece) -> List(Open) -> usize -> Result(Text, Measure) {
 measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
     (Measure(parts, stack, col, afterEffect), t, newline, space) => {
         i := size(parts);
-        (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "("));
+        prev := before(parts, i, 1);
+        prior := before(parts, i, 2);
+        test := prev == "is" && (closing(prior) || prior == "?" || Text.endsWith("\"", prior) ||
+            (wordEnd(prior) && !contains(prior, ["if", "match", "orelse"])));
+        (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "(") ||
+            (test && (t == "(" || t == "[")));
         start := match {
             (true) => col + 1,
             (false) => col,
         }(pad);
         next := start + Text.scalarCount(t);
-        named := before(parts, i, 2) == "@";
-        prev := before(parts, i, 1);
+        named := prior == "@";
         piece := Piece(t, newline, pad && (named && t == "{") == false, None);
         xs := parts.append(piece);
         match {

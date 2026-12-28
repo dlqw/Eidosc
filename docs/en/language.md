@@ -274,6 +274,73 @@ Eidos evaluates the callee first, then arguments from left to right. Each comple
 
 Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the [memory report](compiler.md#closures-and-node-reuse).
 
+### Use fields as callbacks
+
+Write `.artist.name` for `t => t.artist.name`. All leading dots in a single expression refer to the same input.
+
+```eidos
+Artist :: union { Artist(name: Text) }
+Track :: union { Track(artist: Artist, available: bool, duration: i32) }
+
+main :: () {
+    tracks := [Track(Artist("Ada"), true, 30), Track(Artist("Lin"), false, 60)];
+    tracks.filter((.available && .duration > 0)).map(.artist.name)
+}
+```
+
+The result is `["Ada"]`. Both fields in the filter refer to one track. The callback passed to `map` has its own input. Arithmetic grouping keeps the same receiver, so `(.x * (.x + .y))` takes just one argument. If the receiver type is ambiguous, annotate the callback, for example `name: Track -> Text = .artist.name;`.
+
+### Leave arguments open in a call
+
+Each standalone `_` in the argument list introduces one parameter, in left-to-right order.
+
+```eidos
+divide :: i32 -> i32 -> i32 { (x, y) => x / y }
+digits :: (a, b, c) => a * 100 + b * 10 + c;
+
+main :: () {
+    half := divide(_, 2);
+    middle := digits(_, 5, _);
+    (half(18), middle(2)(7))
+}
+```
+
+The result is `(9, 257)`. The expression `digits(_, 5, _)` means `fn(a, c) { digits(a, 5, c) }`. Nested calls bind their own placeholders. If a function named `_` is already in scope, the reference keeps its original meaning.
+
+The callee, method receiver and fixed arguments are evaluated once per invocation, after all placeholders have been filled. For example, `divide(_, trace(2))` prints `2` each time you call the resulting function. To compute the value once, bind `n := trace(2);` first and use `divide(_, n)`.
+
+### Test a pattern
+
+The `is` operator evaluates its left operand once and returns a Boolean. Its right operand can include constructors, alternatives and counted discards.
+
+```eidos
+State :: union { Ready, Loading(i32, Text), Retry }
+
+main :: () {
+    state := Loading(1, "cover");
+    (state is (Loading(2..) | Retry), state is Ready)
+}
+```
+
+The result is `(true, false)`. The precedence of `is` is the same as `==`. Patterns in a test cannot introduce bindings. To use the value inside `Some(x)`, use `match`.
+
+### Update fields relative to their original values
+
+Use `+=`, `-=`, `*=` or `/=` inside `with` to compute a new record from the original one.
+
+```eidos
+Player :: union { Player(position: i32, volume: i32) }
+Model :: union { Model(player: Player) }
+
+main :: () {
+    m := Model(Player(20, 80));
+    next := m with { player.position += 5, player.volume /= 2 };
+    (m.player.position, next.player.position, next.player.volume)
+}
+```
+
+The result is `(20, 25, 40)`. The base is evaluated once. Right-hand sides run in source order, and each operation reads the original field. Repeated and overlapping paths such as `player` and `player.position` are errors.
+
 ### Argument order in `map`
 
 The [`Functor.map` signature](../../src/prelude.eidos) is `(a -> b) -> f(a) -> f(b)`. Partial application fixes the leftmost argument first. That makes `map(f)` a reusable transformation. In a chain, the receiver appears first in the source and still supplies the last parameter.

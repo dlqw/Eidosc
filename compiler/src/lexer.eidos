@@ -69,6 +69,7 @@ quotedEnd :: Array(u8) -> usize -> Option(usize) {
 pair :: u8 -> u8 -> bool {
     (58, b) => b == 58 || b == 61,
     (45, 62) => true,
+    (43 | 45 | 42 | 47, 61) => true,
     (61, b) => b == 62 || b == 61,
     (60, b) => b == 45 || b == 61,
     (33, 61) => true,

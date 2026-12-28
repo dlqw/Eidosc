@@ -95,7 +95,7 @@ pub parse :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> bool -> 
     (inv, state, site, group, asPattern) => {
         end := Tree.end(group);
         items := map(word, parts(group)).append(Tree.Word(Lexer.End, "", end, end));
-        cursor := Tree.Cursor(items, 0, 0, false);
+        cursor := Tree.Cursor(items, 0, 0, false, false);
         parsed := match (asPattern) {
             (true) => ExprSyntax.pattern(cursor),
             (false) => ExprSyntax.expression(cursor),

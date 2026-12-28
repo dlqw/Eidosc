@@ -46,6 +46,9 @@ pub pattern :: Eval.Site -> Tree.Node -> Result(Eval.Error, Tree.Node) {
         name := value(n);
         xs := Tree.parts(n);
         match {
+            // Syntax.cases accepts constructor calls as patterns. Direct
+            // underscores there are wildcards, including in nested tags.
+            (Tree.Lambda) if (name == "#callHoles") => pattern(site, Resolve.callHoles(true, n)),
             (Tree.Literal) => Ok(node(n, Tree.PatternLiteral, name, [])),
             (Tree.Variable) if (startsWith("::", name)) => Ok(node(n, Tree.Constructor, name, [])),
             (Tree.Variable) => Ok(node(n, Tree.Bind, name, [])),
