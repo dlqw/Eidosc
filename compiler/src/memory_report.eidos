@@ -260,6 +260,8 @@ value :: Llvm.Frame -> Llvm.Code -> usize -> Ir.Op -> Array(Ir.Operand) -> Llvm.
     (f, code, d, _, xs) => {
         p := Llvm.values(f);
         stored := match {
+            (_) if (p.stores.contains(d) && p.forwarded.contains(d)) => record(code, d, "value address",
+                "The final value is written directly into the caller's result slot."),
             (_) if (p.stores.contains(d)) => record(code, d, "value store",
                 "The compiler stores this value in a stack slot for use by a direct call."),
             (_) if (p.slots.views.contains(d)) => record(code, d, "value address",

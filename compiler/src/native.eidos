@@ -46,8 +46,8 @@ instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -
             (Ir.Pack(dict)) => LlvmDynamic.pack(f, code, at, d, x, dict),
             (Ir.Elements) => LlvmArrays.literal(f, code, d, xs),
             (Ir.Tuple) if (Llvm.values(f).stores.contains(d)) => {
-                // Fill a private slot first. The caller's result pointer
-                // may alias an input still needed for a later element.
+                // The ABI planner uses a private slot when the result
+                // pointer may alias an input needed for a later element.
                 slot := ValueAbi.address(Llvm.values(f), d);
                 fields := LlvmData.populate(f, code, reg(d), repr, slot, "", xs);
                 Ok(ValueAbi.localLoad(f, fields, d))
@@ -117,7 +117,7 @@ ordinary :: Llvm.Context -> Llvm.Code -> Text -> NativePlan.Definition -> Array(
         };
         lower := instruction(f, reducers, LlvmMath.divisors(f));
         done := LlvmFlow.function(plan, f, traced, cursor, json, reducers, lower)?;
-        Ok(Llvm.withTrace(done, MemoryTrace.leave(Llvm.trace(done))))
+        Ok(Llvm.withTrace(SharedCode.identical(f, item, done), MemoryTrace.leave(Llvm.trace(done))))
     },
 }
 

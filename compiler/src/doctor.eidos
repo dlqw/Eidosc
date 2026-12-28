@@ -88,7 +88,7 @@ probe :: () ->{IO} Result(Driver.Failure, ()) {
             Native.Program,
             "main",
             DebugMeta.empty(),
-            MemoryTrace.Mode(false, Performance.Silent, false),
+            MemoryTrace.Mode(false, Performance.Silent, false, false),
             true,
             4096,
             true,

@@ -195,11 +195,12 @@ pub apply :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Update -> Llvm.Code {
         id := show(r);
         same := temp(r, "same");
         start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-        ready := line(start, [
+        (tracked, tag) := RuntimeMetrics.origin(f, start, "record", r);
+        ready := line(tracked, [
             RuntimeMetrics.update(start, "record"),
             same, " = icmp eq ptr ", src, ", ", target, "\n  br i1 ", same, ", label %edit", id,
             ", label %snapshot", id, "\nsnapshot", id, ":\n",
-            RuntimeMetrics.copy(start, "record", Llvm.repr(f, r)),
+            RuntimeMetrics.copy(start, "record", Llvm.repr(f, r), tag),
             "  call void @llvm.memmove.p0.p0.i64(ptr ", target, ", ptr ", src,
             ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)\n",
             "  br label %edit", id, "\nedit", id, ":"
@@ -296,9 +297,10 @@ pub rebuild :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Ope
         ]);
         copy := concat([dst, ".copy"]);
         cell := NativeRefs.reserveAs(shared, copy, payload, layout, "null");
-        out := line(cell, [
+        (tracked, tag) := RuntimeMetrics.site(cell, "heap");
+        out := line(tracked, [
             dst, ".old = getelementptr %header, ptr ", base, ", i64 1\n",
-            RuntimeMetrics.copy(cell, "heap", layout),
+            RuntimeMetrics.copy(cell, "heap", layout, tag),
             "  call void @llvm.memcpy.p0.p0.i64(ptr ", copy, ".base, ptr ", dst,
             ".old, i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n",
             "  call void @", dup, "(ptr ", copy, ".base)\n  ", dst, ".dead = call ptr @rc.release(ptr ",

@@ -3,7 +3,13 @@ use Text.concat;
 // Only the instrumented executable owns these globals. No runtime object
 // changes or thread-local storage are needed, including with -nostdlib.
 pub enable :: MemoryTrace.Mode -> Llvm.Code -> Llvm.Code {
-    (MemoryTrace.Mode(_, _, true), code) => Llvm.define(code, "metrics.enabled", ""),
+    (MemoryTrace.Mode(_, _, true, sites), code) => {
+        next := Llvm.define(code, "metrics.enabled", "");
+        match (sites) {
+            (true) => Llvm.define(next, "metrics.sites", ""),
+            (false) => next,
+        }
+    },
     (_, code) => code,
 }
 
@@ -15,6 +21,65 @@ enabled :: Llvm.Code -> bool {
 // array buffer movement, or machine instructions after optimization.
 families :: () => ["record", "heap", "field", "result", "arraySpan"];
 
+// Shared array helpers take the source site's counters from their caller.
+pub parameter :: Llvm.Code -> Text {
+    (code) if (Llvm.known(code, "metrics.sites")) => ", ptr %metrics.site",
+    (_) => "",
+}
+
+location :: MemoryTrace.State -> Text {
+    (MemoryTrace.Active(_, file, key, _, at, _)) => {
+        (line, column) := Source.position(file, at);
+        path := match (file) { (Source.Buffer(s, _, _, _)) => s };
+        concat([" function=", Text.jsonString(key), " file=", Text.jsonString(path),
+            " line=", show(line), " column=", show(column)])
+    },
+    (_) => " function=\"<generated>\" file=\"<generated>\" line=0 column=0",
+}
+
+// Encode every byte, including quotes and path separators, as an LLVM
+// string escape. Merge specializations of a single source-level site.
+pub site :: Llvm.Code -> Text -> (Llvm.Code, Text) {
+    (code, kind) if (Llvm.known(code, "metrics.sites")) => {
+        text := concat(["runtime copy-site kind=", kind, location(Llvm.trace(code)), " copies="]);
+        name := concat(["@metrics.site.", RegistryFiles.digest(text)]);
+        next := match (Llvm.known(code, name)) {
+            (true) => code,
+            (false) => {
+                hex := Text.bytes("0123456789ABCDEF");
+                digit := fn(i) { Array.get(hex, Int.wrapCast(i)) orelse 0 };
+                data := Array.flatMap(x => [92, digit(x / 16), digit(x % 16)], Text.bytes(text));
+                Llvm.define(code, name, concat([
+                    name, " = internal global [2 x i64] zeroinitializer, align 8\n",
+                    name, ".label = private constant [", show(Text.byteLength(text) + 1),
+                    " x i8] c\"", Text.fromBytes(data) orelse "", "\\00\"\n"
+                ]))
+            },
+        };
+        (next, concat([", ptr ", name]))
+    },
+    (code, _) => (code, ""),
+}
+
+// The stores for a tail-loop patch and a result move can be emitted
+// after unrelated instructions. Charge the original defining expression.
+// A formal or a phi with no such expression belongs to the function.
+pub origin :: Llvm.Frame -> Llvm.Code -> Text -> usize -> (Llvm.Code, Text) {
+    (f, code, kind, r) if (Llvm.known(code, "metrics.sites")) => {
+        body := Llvm.body(f);
+        at := match (Array.find(match {
+            (Ir.Instruction(_, d, _, _, _)) => d == r,
+        }, TailCalls.code(body))) {
+            (Some(Ir.Instruction(i, _, _, _, _))) => i,
+            (None) => Ir.start(body),
+        };
+        saved := Llvm.trace(code);
+        (next, tag) := site(Llvm.withTrace(code, MemoryTrace.location(saved, at)), kind);
+        (Llvm.withTrace(next, saved), tag)
+    },
+    (_, code, _, _) => (code, ""),
+}
+
 pub update :: Llvm.Code -> Text -> Text {
     (code, kind) if (enabled(code)) => concat([
         "  atomicrmw add ptr @metrics.", kind, "Updates, i64 1 monotonic, align 8\n"
@@ -22,28 +87,28 @@ pub update :: Llvm.Code -> Text -> Text {
     (_, _) => "",
 }
 
-pub span :: Llvm.Code -> Text -> Text -> Text {
-    (code, kind, bytes) if (enabled(code)) => concat([
+pub span :: Llvm.Code -> Text -> Text -> Text -> Text {
+    (code, kind, bytes, tag) if (enabled(code)) => concat([
         "  call void @metrics.copy(ptr @metrics.", kind, "Copies, ptr @metrics.",
-        kind, "Bytes, i64 ", bytes, ")\n"
+        kind, "Bytes, i64 ", bytes, tag, ")\n"
     ]),
-    (_, _, _) => "",
+    (_, _, _, _) => "",
 }
 
-pub copy :: Llvm.Code -> Text -> Text -> Text {
-    (code, kind, layout) if (enabled(code)) => span(code, kind, concat([
+pub copy :: Llvm.Code -> Text -> Text -> Text -> Text {
+    (code, kind, layout, tag) if (enabled(code)) => span(code, kind, concat([
         "ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64)"
-    ])),
-    (_, _, _) => "",
+    ]), tag),
+    (_, _, _, _) => "",
 }
 
 // A returned aggregate may already occupy the caller's destination.
-pub result :: Llvm.Code -> Text -> Text -> Text {
-    (code, src, layout) if (enabled(code)) => concat([
+pub result :: Llvm.Code -> Text -> Text -> Text -> Text {
+    (code, src, layout, tag) if (enabled(code)) => concat([
         "  call void @metrics.result(ptr %out.value, ptr ", src,
-        ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64))\n"
+        ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64)", tag, ")\n"
     ]),
-    (_, _, _) => "",
+    (_, _, _, _) => "",
 }
 
 // Take the stack pointer in the caller, outside the measurement helper.
@@ -144,8 +209,39 @@ sum :: Text -> Text {
     },
 }
 
-report :: () -> Text {
-    () => {
+siteReport :: Llvm.Code -> (Text, Text, Text) {
+    (Llvm.Code(Llvm.Unit(defs, _, _, _, _, _), _)) if (defs.contains("metrics.sites")) => {
+        keys := filter(Text.startsWith("@metrics.site."), Dict.keys(defs));
+        (literal, before) := label("siteBytes", " bytes=");
+        increment := concat([
+            "  atomicrmw add ptr %metrics.site, i64 1 monotonic, align 8\n",
+            "  %site.bytes = getelementptr i64, ptr %metrics.site, i64 1\n",
+            "  atomicrmw add ptr %site.bytes, i64 %n monotonic, align 8\n"
+        ]);
+        helper := concat([
+            literal,
+            "define internal void @metrics.reportSite(ptr %sink, ptr %site, ptr %name) noinline {\n",
+            "  %count = load atomic i64, ptr %site monotonic, align 8\n",
+            "  %empty = icmp eq i64 %count, 0\n  br i1 %empty, label %exit, label %write\nwrite:\n",
+            "  %slot = getelementptr i64, ptr %site, i64 1\n",
+            "  %bytes = load atomic i64, ptr %slot monotonic, align 8\n",
+            "  call void @metrics.label(ptr %sink, ptr %name)\n",
+            "  call void @write.digits(ptr %sink, i64 %count)\n", before,
+            "  call void @write.digits(ptr %sink, i64 %bytes)\n",
+            "  call void @write.byte(ptr %sink, i32 10)\n  br label %exit\nexit:\n  ret void\n}\n"
+        ]);
+        writes := map(key => concat([
+            "  call void @metrics.reportSite(ptr %sink, ptr ", key, ", ptr ", key, ".label)\n"
+        ]), keys);
+        (increment, helper, concat(writes))
+    },
+    (_) => ("", "", ""),
+}
+
+report :: Llvm.Code -> Text {
+    (code) => {
+        (increment, helper, writes) := siteReport(code);
+        tag := parameter(code);
         counts := Array.flatMap(key => [concat([key, "Copies"]), concat([key, "Bytes"])], families());
         fields := Items.concat(["recordUpdates", "heapUpdates"], counts);
         stack := ["samples", "sampledPeakBytes"];
@@ -157,15 +253,15 @@ report :: () -> Text {
         (sampled, second) := label("sampled", "runtime metrics kind=sampled scope=eidos-bb0 thread=main baseline=eidos_main");
         newline := "  call void @write.byte(ptr %sink, i32 10)\n";
         concat([
-            concat(map(counter, all)), copies, samples, dynamic, sampled,
-            "define internal void @metrics.copy(ptr %count, ptr %bytes, i64 %n) {\n",
+            concat(map(counter, all)), copies, samples, dynamic, sampled, helper,
+            "define internal void @metrics.copy(ptr %count, ptr %bytes, i64 %n", tag, ") {\n",
             "  %empty = icmp eq i64 %n, 0\n  br i1 %empty, label %exit, label %counted\n",
             "counted:\n  atomicrmw add ptr %count, i64 1 monotonic, align 8\n",
-            "  atomicrmw add ptr %bytes, i64 %n monotonic, align 8\n",
+            "  atomicrmw add ptr %bytes, i64 %n monotonic, align 8\n", increment,
             "  br label %exit\nexit:\n  ret void\n}\n",
-            "define internal void @metrics.result(ptr %dst, ptr %src, i64 %size) {\n",
+            "define internal void @metrics.result(ptr %dst, ptr %src, i64 %size", tag, ") {\n",
             "  %same = icmp eq ptr %src, %dst\n  %n = select i1 %same, i64 0, i64 %size\n",
-            "  call void @metrics.copy(ptr @metrics.resultCopies, ptr @metrics.resultBytes, i64 %n)\n",
+            "  call void @metrics.copy(ptr @metrics.resultCopies, ptr @metrics.resultBytes, i64 %n", tag, ")\n",
             "  ret void\n}\n",
             "define internal void @metrics.label(ptr %sink, ptr %s) noinline {\n",
             "entry:\n  br label %loop\nloop:\n  %p = phi ptr [ %s, %entry ], [ %next, %write ]\n",
@@ -175,7 +271,7 @@ report :: () -> Text {
             "  %next = getelementptr i8, ptr %p, i64 1\n  br label %loop\nexit:\n  ret void\n}\n",
             "define internal void @metrics.finish() noinline {\n",
             "  %sink = alloca %builder\n  call void @write.start(ptr %sink)\n",
-            concat(loads), sum("Copies"), sum("Bytes"), first, detail, newline, second, peak, newline,
+            concat(loads), sum("Copies"), sum("Bytes"), first, detail, newline, second, peak, newline, writes,
             "  %buffer = load ptr, ptr %sink\n  %len = getelementptr %header, ptr %buffer, i64 1\n",
             "  %n = load i64, ptr %len, align 1\n  %bytes = getelementptr i64, ptr %len, i64 1\n",
             "  %err = call ptr @eidos_rt_stdio(i32 2)\n",
@@ -195,7 +291,7 @@ pub install :: Targets.Target -> Llvm.Code -> Llvm.Code {
             (true) => Llvm.declare(saved, "GetCurrentThreadId", "i32", ""),
             (false) => saved,
         };
-        Llvm.define(ready, "metrics.runtime", concat([sampler(target), report()]))
+        Llvm.define(ready, "metrics.runtime", concat([sampler(target), report(ready)]))
     },
     (_, code) => code,
 }

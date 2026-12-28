@@ -108,8 +108,9 @@ copyBytes :: Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
     (code, repr, dst, src) => {
         (declared, layout) := Llvm.addressType(code, repr);
         next := Llvm.declare(declared, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-        line(next, [
-            RuntimeMetrics.copy(next, "field", layout),
+        (tracked, tag) := RuntimeMetrics.site(next, "field");
+        line(tracked, [
+            RuntimeMetrics.copy(next, "field", layout, tag),
             "call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src,
             ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)"
         ])
@@ -234,7 +235,11 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                 n := Option.toResult(Ir.Invalid(at, "missing heap projection tag"), index)?;
                 (_, repr) := NativeLayout.heap(storage, at, t, n)?;
                 addr := temp(dst, "addr");
-                field := temp(dst, "field");
+                p := Llvm.values(f);
+                field := match (p.slots.views.contains(dst)) {
+                    (true) => ValueAbi.address(p, dst),
+                    (false) => temp(dst, "field"),
+                };
                 base := line(
                     code,
                     [addr, " = getelementptr %header, ", param(f, parent), ", i64 1"]
@@ -252,8 +257,8 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                         show(i)
                     ]
                 );
-                p := Llvm.values(f);
                 match (p.stores.contains(dst)) {
+                    (_) if (p.slots.views.contains(dst)) => Ok(ValueAbi.localLoad(f, next, dst)),
                     (true) => {
                         saved := copyBytes(next, Llvm.repr(f, dst), ValueAbi.address(p, dst), field);
                         Ok(ValueAbi.localLoad(f, saved, dst))

@@ -192,6 +192,24 @@ forward :: Set.Set(usize) -> Ir.Block -> Option(usize) {
     (_, _) => None,
 }
 
+// The caller may reuse a taken input for the result. With no address
+// inputs, a terminal aggregate can instead fill the output directly:
+// none of its fields can alias it, and no later operation can observe
+// the partially assembled result.
+terminal :: Set.Set(usize) -> Array(Text) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
+    (locals, abi, rs, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (
+        locals.contains(r) && !isEmpty(ops)
+    ) => match (ops.at(size(ops) - 1)) {
+        (Some(Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, false))) if (d == r) =>
+            Set.insert(rs, r),
+        (Some(Ir.Instruction(_, d, Ir.Project(_, _), [v], false))) if (
+            d == r && abi.at(Ir.reg(v)) == Some("ptr")
+        ) => Set.insert(rs, r),
+        (_) => rs,
+    },
+    (_, _, rs, _) => rs,
+}
+
 pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text -> Ir.Body -> Dict.Map(usize, Ir.Instruction) ->
     Array(Layout.Kind) -> Layout.Kind -> Array(Text) -> bool -> Plan {
     (ctx, loans, mask, symbol, key, b, reducers, types, out, abi, debug) if (
@@ -218,7 +236,7 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
         };
         first := empty() with { inputs = params, output = indirect(out), addresses = params, backs = backs };
         p := fold(callSite(ctx, loans, sites, reducers, large), first, TailCalls.code(b));
-        direct := match (p.output) {
+        forwarded := match (p.output) {
             (true) => Items.set(Array.filterMap(forward(p.calls), Ir.blocks(b))),
             (false) => Set.empty(),
         };
@@ -230,21 +248,40 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
             (true) => RecordPatch.plan(ctx, b, params),
             (false) => Dict.empty(),
         };
-        // An addressable constructor writes into a private slot. Unlike
-        // a call, its slot cannot overlap any live input or nested view.
+        // Materialize wide aggregates directly into their selected slots.
         locals := fold(match {
             (rs, Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, _)) if (
                 large.contains(d) && !patches.contains(d) && Text.byteLength(abi.at(d) orelse "") >= 128
             ) => Set.insert(rs, d),
-            // A heap projection cannot borrow its source address. The
-            // following drop or move can clear or free the parent.
+            // A projected value normally needs its own slot because the
+            // following drop or move may clear or free the parent.
             (rs, Ir.Instruction(_, d, Ir.Project(_, _), [v], false)) if (
                 large.contains(d) && abi.at(Ir.reg(v)) == Some("ptr") &&
                 Text.byteLength(abi.at(d) orelse "") >= 128
             ) => Set.insert(rs, d),
             (rs, _) => rs,
         }, p.addresses, TailCalls.code(b));
-        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, locals,
+        direct := match (p.output && !debug && Set.isEmpty(params) && Set.isEmpty(backs)) {
+            (true) => fold(terminal(locals, abi), forwarded, Ir.blocks(b)),
+            (false) => forwarded,
+        };
+        // Only formal heap loans keep the entire allocation alive for
+        // this call. An owned temporary can die at its last projection.
+        views := match (!debug && !isEmpty(mask) && Set.isEmpty(backs)) {
+            (true) => {
+                args := Ir.params(Ir.block(b, 0));
+                roots := Items.set(Array.filterMap(i => args.at(i), mask));
+                fold(match {
+                    (rs, Ir.Instruction(_, d, Ir.Project(_, _), [v], false)) if (
+                        locals.contains(d) && !direct.contains(d) && roots.contains(Ir.reg(v)) &&
+                        abi.at(Ir.reg(v)) == Some("ptr")
+                    ) => Set.insert(rs, d),
+                    (rs, _) => rs,
+                }, Set.empty(), TailCalls.code(b))
+            },
+            (false) => Set.empty(),
+        };
+        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, locals, views,
             patches, reducers);
         pending := match (debug || Set.isEmpty(backs)) {
             (true) => None,
@@ -439,8 +476,9 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
         // can also be a field or a pointer phi, so memcpy is not sufficient.
         (declared, layout) := Llvm.addressType(code, Llvm.result(f));
         start := Llvm.declare(declared, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-        line(start, [
-            RuntimeMetrics.result(start, address(Llvm.values(f), Ir.reg(v)), layout),
+        (tracked, tag) := RuntimeMetrics.origin(f, start, "result", Ir.reg(v));
+        line(tracked, [
+            RuntimeMetrics.result(start, address(Llvm.values(f), Ir.reg(v)), layout, tag),
             "call void @llvm.memmove.p0.p0.i64(ptr %out.value, ptr ", address(Llvm.values(f), Ir.reg(v)),
             ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void"
         ])

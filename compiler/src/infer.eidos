@@ -147,7 +147,7 @@ operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                 next := unify(scope, node, second, left, right)?;
                 t := resolve(next, left);
                 match {
-                    (_) if (op == "#trackedEq") => {
+                    (_) if (op == "#trackedEq" || op == "#trackedComparable") => {
                         // A lambda's receiver can remain pending until the
                         // surrounding application supplies its model type.
                         result := Ty.Name("bool");

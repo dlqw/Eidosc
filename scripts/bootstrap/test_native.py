@@ -173,6 +173,66 @@ define i32 @start() {
         src = (ROOT / "tests/fixtures/indexed_errors.eidos").read_text(encoding="utf8")
         self.compare(src, b'0\n1\n0\n1\n0\n1\n0\n1\n0\n1\n3\n4\n"file"\n17\ntrue\n')
 
+    def test_resource_task_ownership(self):
+        src = (ROOT / "tests/fixtures/async_resource_task.eidos").read_text(encoding="utf8")
+        expected = (b'(Ok((Ok(1), Err(Closed))), Ok(Err("early")), '
+                    b'Ok(Ok((Err(WouldBlock), true, false, Err(Cancelled)))), 6)\n')
+        self.compare(src, expected)
+        for iteration in range(12):
+            with self.subTest(iteration=iteration):
+                self.assertEqual(self.invoke(self.output), (expected, b""))
+
+    def test_single_consumer_resource_race(self):
+        src = """main :: () {
+    count := Async.atomic(0);
+    _ := Async.withResourceTask(
+        _ => 1,
+        fn(n) { _ := Async.fetchAdd(count, 100); () },
+        fn(job) {
+            take := fn() {
+                match (Async.takeResource(job, Async.Forever)) {
+                    (Ok(n)) => Async.fetchAdd(count, n),
+                    (_) => 0
+                }
+            };
+            Async.withTask(_ => take(), fn(other) {
+                _ := take();
+                Async.await(other, Async.Forever)
+            })
+        }
+    );
+    Async.load(count)
+}
+"""
+        self.compare(src, b"1\n")
+        for _ in range(12):
+            self.assertEqual(self.invoke(self.output), (b"1\n", b""))
+
+    def test_share_only_identical_direct_generic_instances(self):
+        src = """choose :: a -> a -> bool -> a {
+    (a, b, true) => a,
+    (a, b, false) => b,
+}
+less :: a -> a -> bool where Ordered(a) { (x, y) => x < y }
+main :: () {
+    x: i32 = 4;
+    y: u32 = 7;
+    z: i64 = 9;
+    (choose(x, 6, true), choose(y, 8, false), choose(z, 42, false), less(x, -1), less(y, 8))
+}
+"""
+        self.compare(src, b"(4, 8, 42, false, true)\n")
+        ir = self.dir / "generic.ll"
+        self.invoke(self.compiler, "build", self.source, "--emit", "llvm", "--no-cache",
+                    "--offline", "-o", ir)
+        text = ir.read_text(encoding="utf8")
+        aliases = re.findall(r"^@native\.\w+ = internal alias (.*), ptr @(native\.\w+)$", text, re.M)
+        self.assertEqual([t for t, _ in aliases], ["i32 (i32, i32, i1)"])
+        self.assertIn("define internal fastcc i32 @" + aliases[0][1] + "(", text)
+        self.assertIn("icmp slt i32", text)
+        self.assertIn("icmp ult i32", text)
+        self.assertIn("define internal fastcc i64 @native.", text)
+
     def test_waiter_generations(self):
         self.compare((ROOT / "tests/fixtures/async_generations.eidos").read_text(encoding="utf8"),
                      b"true\n")

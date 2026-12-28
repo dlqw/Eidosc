@@ -1,5 +1,6 @@
 """Check dynamic wide-value transfers and stack samples in native executables."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -36,6 +37,21 @@ main :: () {
     (first, next, swap(make(9)))
 }"""
 
+# Each field contains a managed reference. A borrowed heap projection
+# must remain valid while the flattened value passes through a worker.
+WIDE = "Row :: union { Row(" + ", ".join(f"f{i}: Text" for i in range(32)) + ") }\n"
+WIDE += "make :: i32 -> Row { (n) => Row(" + ", ".join(f"show(n+{i})" for i in range(32)) + ") }\n"
+WIDE += """Model :: union { Model(row: Row, more: Row, parent: Option(Model)) }
+model :: i32 -> Model { (n) => Model(make(n), make(n+1), None) }
+pick :: Row -> Text { (r) => r.f3 }
+view :: Model -> Text { (m) => pick(m.row) }
+getRow :: Model -> Row { (m) => m.row }
+"""
+SITE = re.compile(
+    r'runtime copy-site kind=(\w+) function=("(?:[^"\\]|\\.)*") file=("(?:[^"\\]|\\.)*") '
+    r'line=(\d+) column=(\d+) copies=(\d+) bytes=(\d+)'
+)
+
 
 class RuntimeMetrics(unittest.TestCase):
     def setUp(self):
@@ -71,6 +87,116 @@ class RuntimeMetrics(unittest.TestCase):
             subtotal = sum(values[name + suffix] for name in ("record", "heap", "field", "result", "arraySpan"))
             self.assertEqual(values["total" + suffix], subtotal)
         return values
+
+    def sites(self, stderr):
+        lines = stderr.splitlines()
+        totals = self.report("\n".join(lines[:2]))
+        sites = {}
+        for line in lines[2:]:
+            match = SITE.fullmatch(line)
+            self.assertIsNotNone(match, line)
+            kind, name, path, row, col, copies, size = match.groups()
+            self.assertEqual(Path(json.loads(path)).resolve(), self.src.resolve())
+            key = (kind, json.loads(name), int(row), int(col))
+            self.assertNotIn(key, sites)
+            self.assertGreater(int(copies), 0)
+            self.assertGreater(int(size), 0)
+            sites[key] = (int(copies), int(size))
+        for kind in ("record", "heap", "field", "result", "arraySpan"):
+            counts = [v for k, v in sites.items() if k[0] == kind]
+            self.assertEqual(totals[kind + "Copies"], sum(v[0] for v in counts))
+            self.assertEqual(totals[kind + "Bytes"], sum(v[1] for v in counts))
+        return totals, sites
+
+    def test_source_sites_are_opt_in(self):
+        self.src = self.root / "路径 with spaces.eidos"
+        self.src.write_text(COPIES, encoding="utf-8")
+        flags = (self.compiler, "build", self.src, "--offline", "--standalone", "--cache-stats",
+                 "--cache-dir", self.root / "cache", "-o", self.exe)
+        for flag, hit in (("--runtime-metrics", False), ("--runtime-copy-sites", False),
+                          ("--runtime-copy-sites", True), ("--runtime-metrics", True)):
+            with self.subTest(flag=flag, hit=hit):
+                _, build = self.invoke(*flags, flag)
+                self.assertIn("LLVM cache hit" if hit else "LLVM cache miss", build)
+                output, report = self.invoke(self.exe)
+                self.assertEqual(output, OUTPUT)
+                if flag == "--runtime-copy-sites":
+                    _, sites = self.sites(report)
+                    self.assertEqual(sites, {("record", "bump", 3, 31): (2, 128)})
+                else:
+                    self.assertEqual(self.report(report)["totalCopies"], 2)
+                    self.assertNotIn(b"runtime copy-site", self.exe.read_bytes())
+        self.build(HEAP, "--runtime-copy-sites")
+        totals, sites = self.sites(self.invoke(self.exe)[1])
+        self.assertEqual(totals["heapUpdates"], 2)
+        self.assertEqual(sites, {("heap", "swap", 8, 14): (1, totals["heapBytes"])})
+
+    def test_array_sites_identify_callers_of_shared_helper(self):
+        loop = """@tailrec
+FUNCTION :: i32 -> Row -> Array(Row) -> Array(Row) {
+    (0, r, out) => out,
+    (n, r, out) => FUNCTION(n-1, r with { c += 1 }, Array.append(out,r)),
+}
+"""
+        self.build(ROW + loop.replace("FUNCTION", "firstLoop") + loop.replace("FUNCTION", "secondLoop") +
+                   "main :: () => (firstLoop(3,make(1),[]), secondLoop(2,make(4),[]));",
+                   "--runtime-copy-sites")
+        _, sites = self.sites(self.invoke(self.exe)[1])
+        self.assertEqual(sites, {("arraySpan", "firstLoop", 7, 54): (6, 168),
+                                 ("arraySpan", "secondLoop", 12, 55): (4, 112)})
+
+    def test_deferred_patch_uses_its_defining_expression(self):
+        self.build(ROW + """@tailrec
+loop :: i32 -> Row -> Row {
+    (0,r) => r,
+    (n,r) => loop(n-1,
+                    r with { a += 2 }),
+}
+main :: () => loop(100, make(12));""", "--runtime-copy-sites", "--opt-level", "0")
+        output, report = self.invoke(self.exe)
+        self.assertEqual(output, "Row(212, 2, 3, 4, 5, 6, 7, 8)\n")
+        totals, sites = self.sites(report)
+        self.assertEqual(totals["recordUpdates"], 100)
+        self.assertEqual(sites, {("record", "loop", 8, 23): (1, 64),
+                                 ("result", "loop", 4, 1): (1, 64)})
+
+    def test_borrowed_and_owned_heap_fields(self):
+        source = WIDE + """main :: () {
+    m := model(7);
+    a := view(m);
+    b := view(model(11));
+    c := pick(getRow(m));
+    (a,b,c,m.row.f0)
+}"""
+        for flags in (("--opt-level", "0"), (), ("--debug",)):
+            with self.subTest(flags=flags):
+                static = self.build(source, "--memory-report", "--runtime-copy-sites", *flags)
+                output, report = self.invoke(self.exe)
+                self.assertEqual(output, '("10", "14", "10", "7")\n')
+                totals, sites = self.sites(report)
+                # view(m) can read its loan directly. view(model(11)) takes
+                # ownership and must protect its field before dropping it.
+                debug = "--debug" in flags
+                count = 2 if debug else 1
+                self.assertEqual(sites["field", "view", 6, 37], (count, count * 256))
+                self.assertEqual(sites["field", "getRow", 7, 33], (1, 256))
+                self.assertEqual(totals["resultCopies"], 5 if debug else 0)
+                if not debug:
+                    self.assertIn("written directly into the caller's result slot", static)
+                    self.assertIn("nested value uses its original address", static)
+
+    def test_return_slot_alias_preserves_both_elements(self):
+        self.build(WIDE + """swap :: (Row, Row) -> (Row, Row) { ((a,b)) => (b,a) }
+pair :: i32 -> (Row, Row) { (n) => (make(n), make(n+10)) }
+main :: () {
+    (a,b) := swap(pair(7));
+    (pick(a),pick(b))
+}""", "--runtime-copy-sites")
+        output, report = self.invoke(self.exe)
+        self.assertEqual(output, '("20", "10")\n')
+        totals, sites = self.sites(report)
+        self.assertEqual(totals["resultCopies"], 1)
+        self.assertEqual(sites["result", "swap", 8, 47], (1, 512))
 
     def test_static_and_dynamic_reports(self):
         for flags in ((), ("--debug",), ("--opt-level", "0")):
@@ -152,9 +278,10 @@ main :: () => depth(1 + Int.wrapCast(size(args())));""", "--debug")
         self.build(ROW + """job :: i64 -> (Row, Row) {
     (n) => { r := make(n); (r, bump(r)) },
 }
-main :: () => Parallel.join(fn(){ job(3) }, fn(){ job(9) });""")
+main :: () => Parallel.join(fn(){ job(3) }, fn(){ job(9) });""", "--runtime-copy-sites")
         for _ in range(5):
-            values = self.report(self.invoke(self.exe)[1])
+            values, sites = self.sites(self.invoke(self.exe)[1])
+            self.assertEqual(sites["record", "bump", 3, 31], (2, 128))
             self.assertEqual(values["recordCopies"], 2)
             self.assertEqual(values["recordBytes"], 128)
             self.assertLess(values["sampledPeakBytes"], 1 << 20)
@@ -189,15 +316,18 @@ main :: () => Parallel.join(fn(){ job(3) }, fn(){ job(9) });""")
         for command, options in (("build", ("--emit", "llvm")), ("build", ("--incremental",)),
                                  ("build", ("--adaptive",)), ("build", ("--backend", "rust")),
                                  ("run", ("--performance-json",)), ("interpret", ())):
-            with self.subTest(command=command, options=options):
-                args = (self.src, "--offline", "--runtime-metrics")
-                _, err = self.invoke(self.compiler, command, *args, *options, expected=2)
-                self.assertIn("--runtime-metrics", err)
+            for flag in ("--runtime-metrics", "--runtime-copy-sites"):
+                with self.subTest(command=command, options=options, flag=flag):
+                    args = (self.src, "--offline", flag)
+                    _, err = self.invoke(self.compiler, command, *args, *options, expected=2)
+                    self.assertIn(flag, err)
 
     @unittest.skipUnless(shutil.which(os.getenv("LLVM_SPLIT", "llvm-split")), "llvm-split required")
     def test_parallel_codegen(self):
-        self.build(COPIES, "--codegen-units", "2")
-        self.assertEqual(self.report(self.invoke(self.exe)[1])["totalBytes"], 128)
+        self.build(COPIES, "--codegen-units", "2", "--runtime-copy-sites")
+        totals, sites = self.sites(self.invoke(self.exe)[1])
+        self.assertEqual(totals["totalBytes"], 128)
+        self.assertEqual(sites, {("record", "bump", 3, 31): (2, 128)})
 
     def test_linux_target_links(self):
         targets = [arch + "-unknown-linux-gnu" for arch in ("x86_64", "aarch64")]
@@ -207,7 +337,7 @@ main :: () => Parallel.join(fn(){ job(3) }, fn(){ job(9) });""")
             self.skipTest("Linux runtime objects and ld.lld required")
         for target in available:
             with self.subTest(target=target):
-                self.build(COPIES, "--target", target)
+                self.build(COPIES, "--target", target, "--runtime-copy-sites")
                 self.assertTrue(self.exe.read_bytes().startswith(b"\x7fELF"))
 
 

@@ -127,8 +127,15 @@ eidosc simplify . --write
 | `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
 | `map(t => t.title, tracks)` | `map(.title, tracks)` |
 | `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+| `(Row(id, name)) => (id, Row(id, name))` | `(Row(id, name) as whole) => (id, whole)` |
+| `match (row) { (Row(_, _)) => true, (_) => false }` | `row is Row(2..)` |
+| `Array.filterMap(match { (Row(id, _)) => Some(id), (_) => None }, rows)` | `@collect{ case Row(id, _) <- rows; id }` |
+| `x => digits(1, x, 3)` | `digits(1, _, 3)` |
+| `p with { x = 4 } with { y = 5 }` | `p with { x = 4, y = 5 }` |
 
 编译器会跳过宏参数和可能丢失注释的改写。因为两次调用 `read()` 可能会得到不同的结果，所以编译器会保留 `read() with { plays = read().plays + 1 }` 中的两次调用。
+
+编译器会检查原有绑定和求值顺序。对于 `as`，工具只会改写当前模块中按原参数重建的非泛型构造器。对于连续更新，工具只会合并互不重叠的顶层字段。例如，如果后一次更新需要读取前一次更新的结果，开发者就需要保留两次更新。命令行工具会检查集合函数的来源，因此编辑器只分析单个文档时可能会少显示一些建议。
 
 如果我们只想修改一处代码，就可以在支持 Eidos 语言服务器的编辑器中选中这段代码，然后查看重构建议。编辑器会根据当前文档提供建议。应用建议后，我们可以运行 `eidosc check .` 检查整个项目。
 
@@ -275,6 +282,8 @@ eidosc run style.eidos --offline --runtime-metrics
 第二行的 `kind=sampled` 会报告主线程的采样次数 `samples` 和观测到的最大栈用量 `sampledPeakBytes`。程序会以 `eidos_main` 中的栈指针为基准，在进入 Eidos 函数的首个基本块时采样。循环可能会多次进入该基本块。因为采样会改变栈布局，并且可能遗漏两次采样之间的峰值，所以该数值不能用作线程栈容量的上限。
 
 `build` 和 `run` 只会在整程序构建 LLVM 可执行文件时接受 `--runtime-metrics`。开发者可以同时使用 `--memory-report` 查看编译阶段的静态判断。编译器会拒绝同时使用 `--incremental` 或 `--adaptive`，并且 `run` 还会拒绝同时使用 `--performance-json`。
+
+如果开发者需要定位复制开销，就可以运行 `eidosc run style.eidos --offline --runtime-copy-sites`。程序会在汇总后为执行过的复制操作输出 `runtime copy-site` 记录。开发者可以按 `bytes` 找到累计复制量最大的操作，再根据 `function`、`file`、`line` 和 `column` 定位源码。`copies` 会给出执行次数。因为报告会包含文件路径并且计数会增加运行开销，所以开发者可以在排查问题时单独启用这个选项。
 
 ## 编辑器和构建工具怎样共用编译器进程
 

@@ -6,7 +6,7 @@ use Repair.Fix;
 // Every spelling that disappears is checked against the original buffer.
 // Only horizontal whitespace can vary inside a removed fragment.
 Context :: union {
-    Context(src: Source.Buffer, words: Array(Tree.Word), locals: Array(Text))
+    Context(src: Source.Buffer, words: Array(Tree.Word), locals: Array(Text), variants: Array(Text), standard: bool)
 }
 
 piece :: Context -> usize -> usize -> Text {
@@ -184,15 +184,337 @@ updates :: Context -> Tree.Node -> Array(Repair.Fix) {
     },
 }
 
+// A constructor may have type parameters that its fields do not determine.
+// Returning the old value in such a branch could specialize the result.
+constructors :: Tree.Node -> Array(Text) {
+    (n) => Array.flatMap(match {
+        (item) if (form(item) == Tree.Union &&
+            Array.any(p => isEmpty(parts(p)), Tree.childrenOf(Tree.Parameter, item))) =>
+            map(value, Tree.variants(item)),
+        (_) => [],
+    }, parts(n)),
+}
+
+noComment :: Text -> bool { (s) => !Text.contains("//", s) }
+
+plain :: Tree.Node -> bool {
+    (n) => form(n) == Tree.Bind && value(n) != "_" && !Text.startsWith("#", value(n)),
+}
+
+one :: Tree.Node -> Tree.Node {
+    (Tree.Node(Tree.Block, _, _, _, [expr])) => expr,
+    (n) => n,
+}
+
+sameArguments :: Array(Text) -> Array(Tree.Node) -> bool {
+    (names, args) => Array.all(n => form(n) == Tree.Variable, args) && map(value, args) == names,
+}
+
+// Require one lexical scope and freshen the new binder against the entire
+// branch. A nested let, closure or macro could reinterpret a field name.
+rebuild :: Text -> Array(Text) -> Text -> Array(Repair.Fix) -> Tree.Node -> Array(Repair.Fix) {
+    (tag, names, key, out, Tree.Node(Tree.Call, a, b, "", [callee, ..args])) if (
+        form(callee) == Tree.Variable && value(callee) == tag && sameArguments(names, args)
+    ) => out.append(Fix(a, b, key, "", false)),
+    (_, _, _, out, _) => out,
+}
+
+alias :: Context -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, Tree.Node(Tree.Branch, a, b, "", [
+        Tree.Node(Tree.ArgumentList, _, _, _, [pat]), body
+    ])) if (
+        form(pat) == Tree.Constructor && contains(value(pat), ctx.variants) &&
+        !contains(value(pat), ctx.locals) &&
+        !isEmpty(parts(pat)) && Array.all(plain, parts(pat))
+    ) => {
+        forbidden := [Tree.Let, Tree.Lambda, Tree.MacroCall, Tree.TypedCall, Tree.Quote, Tree.Splice];
+        names := map(value, parts(pat));
+        key := Array.find(k => !contains(k, ctx.locals) &&
+            !Tree.anyWhere(_ => true, x => value(x) == k, body) && !contains(k, names),
+            ["whole", "original", "record"])?;
+        match (Tree.anyWhere(_ => true, x => contains(form(x), forbidden), body) ||
+            !noComment(piece(ctx, a, b))) {
+            (true) => None,
+            (false) => {
+                hits := Tree.foldPost(_ => true, rebuild(value(pat), names, key), [], body);
+                match (isEmpty(hits)) {
+                    (true) => None,
+                    (false) => {
+                        at := end(pat) - a;
+                        edits := [Fix(at, at, concat([" as ", key]), "", false)];
+                        shifted := map(match {
+                            (Fix(i, j, s, _, _)) => Fix(i - a, j - a, s, "", false),
+                        }, Array.sortBy(position, hits));
+                        result := apply(piece(ctx, a, b), Items.concat(edits, shifted));
+                        Some(Fix(a, b, result, "Bind the original value with as", false))
+                    },
+                }
+            },
+        }
+    },
+    (_, _) => None,
+}
+
+choice :: Tree.Node -> Option((Tree.Node, Tree.Node, Tree.Node)) {
+    (Tree.Node(Tree.Lambda, _, _, "", [
+        Tree.Node(Tree.Branch, _, _, "", [
+            Tree.Node(Tree.ArgumentList, _, _, _, [pat]), yes]),
+        Tree.Node(Tree.Branch, _, _, "", [
+            Tree.Node(Tree.ArgumentList, _, _, _, [Tree.Node(Tree.Bind, _, _, "_", _)]), no])
+    ])) => Some((pat, yes, no)),
+    (_) => None,
+}
+
+allText :: (Tree.Node -> Option(Text)) -> Array(Tree.Node) -> Option(Array(Text)) {
+    (f, nodes) => {
+        items := Array.filterMap(f, nodes);
+        match (size(items) == size(nodes)) {
+            (true) => Some(items),
+            (false) => None,
+        }
+    },
+}
+
+testText :: Context -> Tree.Node -> Option(Text) {
+    (ctx, Tree.Node(Tree.Alternatives, _, _, _, xs)) => {
+        choices := allText(testText(ctx), xs)?;
+        Some(concat(["(", Text.join(" | ", choices), ")"]))
+    },
+    (ctx, n) if (form(n) == Tree.Constructor) => {
+        args := parts(n);
+        match (size(args)) {
+            (0) => Some(value(n)),
+            (count) if (count > 1 && count <= 1024 && Array.all(x => form(x) == Tree.Bind, args)) =>
+                Some(concat([value(n), "(", show(count), "..)"])),
+            (_) => {
+                items := allText(match {
+                    (x) if (form(x) == Tree.Bind) => Some("_"),
+                    (x) if (form(x) == Tree.PatternLiteral) => Some(literal(ctx, x)),
+                    (x) => testText(ctx, x),
+                }, args)?;
+                Some(concat([value(n), "(", Text.join(", ", items), ")"]))
+            },
+        }
+    },
+    (_, _) => None,
+}
+
+booleanMatch :: Context -> bool -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, direct, Tree.Node(Tree.Call, a, b, _, [arms, subject])) if (
+        form(arms) == Tree.Lambda && Text.startsWith("match", piece(ctx, a, b)) &&
+        noComment(piece(ctx, a, b))
+    ) => {
+        (pat, yes, no) := choice(arms)?;
+        test := testText(ctx, pat)?;
+        match (form(yes) == Tree.Literal && form(no) == Tree.Literal &&
+            contains(value(yes), ["true", "false"]) && contains(value(no), ["true", "false"]) &&
+            value(yes) != value(no) &&
+            contains(form(subject), [Tree.Variable, Tree.FieldRead, Tree.Call, Tree.MethodCall])) {
+            (false) => None,
+            (true) => {
+                check := concat([literal(ctx, subject), " is ", test]);
+                text := match (value(yes), direct) {
+                    ("false", _) => concat(["!(", check, ")"]),
+                    (_, false) => concat(["(", check, ")"]),
+                    (_, true) => check,
+                };
+                Some(Fix(a, b, text, "Test the constructor with is", false))
+            },
+        }
+    },
+    (_, _, _) => None,
+}
+
+// The generated call must account for every binder exactly once and in
+// parameter order. Remaining arguments may only be literals or direct reads.
+hole :: Context -> Array(Text) -> (Array(Text), Array(Text)) -> Tree.Node ->
+    Option((Array(Text), Array(Text))) {
+    (_, names, (used, args), n) if (form(n) == Tree.Variable && contains(value(n), names)) =>
+        Some((used.append(value(n)), args.append("_"))),
+    (ctx, _, (used, args), n) if (form(n) == Tree.Literal) =>
+        Some((used, args.append(literal(ctx, n)))),
+    (ctx, names, (used, args), n) => {
+        (root, _) := access(n)?;
+        match (contains(root, names) || root == "_" || Text.startsWith("#", root)) {
+            (true) => None,
+            (false) => Some((used, args.append(literal(ctx, n)))),
+        }
+    },
+}
+
+partial :: Context -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, Tree.Node(Tree.Lambda, a, b, "", [
+        Tree.Node(Tree.Branch, _, _, "", [Tree.Node(Tree.ArgumentList, _, _, _, params), body])
+    ])) if (Array.all(plain, params) && !isEmpty(params) && noComment(piece(ctx, a, b))) => {
+        names := map(value, params);
+        match (one(body)) {
+            (Tree.Node(Tree.Call, _, _, "", [callee, ..args])) if (
+                form(callee) == Tree.Variable && !contains(value(callee), names) &&
+                !Text.startsWith("#", value(callee)) && size(args) > size(params)
+            ) => {
+                (used, items) := fold(fn(state, arg) { hole(ctx, names, state?, arg) }, Some(([], [])), args)?;
+                match (used == names) {
+                    (true) => Some(Fix(a, b, concat([value(callee), "(", Text.join(", ", items), ")"]),
+                        "Use argument placeholders", false)),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+// Also accept a callback that immediately matches its only argument.
+// No reference to that outer argument may escape into the generated body.
+collector :: Tree.Node -> Option((Tree.Node, Tree.Node, Tree.Node)) {
+    (Tree.Node(Tree.Lambda, _, _, "", [Tree.Node(Tree.Branch, _, _, "", [
+        Tree.Node(Tree.ArgumentList, _, _, _, [param]), body
+    ])])) if (plain(param)) => match (one(body)) {
+        (Tree.Node(Tree.Call, _, _, _, [arms, subject])) if (
+            form(subject) == Tree.Variable && value(subject) == value(param) &&
+            !Tree.anyWhere(_ => true, x => form(x) == Tree.Variable && value(x) == value(param), arms)
+        ) => choice(arms),
+        (_) => None,
+    },
+    (callback) => choice(callback),
+}
+
+collection :: Context -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, Tree.Node(Tree.Call, a, b, "", [callee, callback, xs])) if (
+        // A shorthand lambda can bind an uppercase name such as Some.
+        // A declaration lookup alone cannot distinguish that local call.
+        ctx.standard && !Items.overlap(ctx.locals, ["Some", "None", "collect", "Array"]) &&
+        form(callee) == Tree.Variable &&
+        contains(value(callee), ["Array.filterMap", "Array.flatMap"]) &&
+        form(xs) == Tree.Variable && noComment(piece(ctx, a, b))
+    ) => {
+        (pat, yes, no) := collector(callback)?;
+        item := match (value(callee), yes, no) {
+            ("Array.filterMap", Tree.Node(Tree.Call, _, _, "", [
+                Tree.Node(Tree.Variable, _, _, "Some", _), arg
+            ]), Tree.Node(Tree.Variable, _, _, "None", _)) => Some(arg),
+            ("Array.flatMap", Tree.Node(Tree.ArrayLiteral, _, _, _, [arg]),
+                Tree.Node(Tree.ArrayLiteral, _, _, _, [])) => Some(arg),
+            (_, _, _) => None,
+        }?;
+        (root, _) := access(item)?;
+        match (form(pat) == Tree.Constructor && contains(root, Groups.bound([], pat)) &&
+            !Text.startsWith("#", value(xs)) && root != "_") {
+            (true) => Some(Fix(a, b, concat(["@collect{ case ", literal(ctx, pat), " <- ",
+                literal(ctx, xs), "; ", literal(ctx, item), " }"]), "Collect matching values", false)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+// Joining adjacent updates is valid for disjoint top-level fields.
+// A shadowing second binding must not observe the intermediate record.
+independent :: Text -> Tree.Node -> bool {
+    (_, n) if (form(n) == Tree.Literal) => true,
+    (name, Tree.Node(Tree.Infix, _, _, _, [left, right])) => match (access(left)) {
+        (Some(("#update.source", _))) => independent(name, right),
+        (_) => false,
+    },
+    (name, n) => match (access(n)) {
+        (Some((root, _))) => name != root,
+        (_) => false,
+    },
+}
+
+gap :: Text -> Text {
+    (s) => compact(Text.replace("\r", "", Text.replace("\n", "", s))),
+}
+
+joinUpdates :: Context -> Text -> bool -> usize -> Tree.Node -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, name, tail, a, first, second) => {
+        (base, before) := record(first)?;
+        (receiver, after) := record(second)?;
+        left := before.at(size(before) - 1)?;
+        right := after.at(0)?;
+        from := end(left);
+        to := start(right);
+        // Claim both field lists, not just the separator. Otherwise a
+        // chain writing x, y, x could merge both gaps in a single pass.
+        firstField := start(before.at(0)?);
+        lastField := end(after.at(size(after) - 1)?);
+        between := gap(piece(ctx, from, to));
+        separator := match (name, tail) {
+            ("", _) => "with{",
+            (_, true) => concat([";", name, "with{"]),
+            (_, false) => concat([";", name, ":=", name, "with{"]),
+        };
+        localBase := form(base) == Tree.Variable && form(receiver) == Tree.Variable &&
+            value(base) == name && value(receiver) == name;
+        match ((name == "" || (localBase && Array.all(x => independent(name, Kind.child(x, 0)), after))) &&
+            !Items.overlap(map(value, before), map(value, after)) &&
+            Array.all(x => form(Kind.child(x, 0)) != Tree.Assignment, Items.concat(before, after)) &&
+            contains(between, [concat(["}", separator]), concat([",}", separator])])) {
+            (false) => None,
+            (true) if (tail) => {
+                prefix := piece(ctx, a, start(base));
+                match (gap(prefix) == concat([name, ":="])) {
+                    (true) => Some(Fix(a, lastField, concat([piece(ctx, start(base), from), ", ",
+                        piece(ctx, to, lastField)]),
+                        "Combine consecutive record updates", false)),
+                    (false) => None,
+                }
+            },
+            (true) => Some(Fix(firstField, lastField, concat([piece(ctx, firstField, from), ", ",
+                piece(ctx, to, lastField)]), "Combine consecutive record updates", false)),
+        }
+    },
+}
+
+adjacent :: Context -> Tree.Node -> Tree.Node -> Option(Repair.Fix) {
+    (ctx, Tree.Node(Tree.Let, a, _, "", [binder, first]), next) if (plain(binder)) => {
+        name := value(binder);
+        match (next) {
+            (Tree.Node(Tree.Let, _, _, "", [other, second])) if (
+                plain(other) && value(other) == name
+            ) => joinUpdates(ctx, name, false, a, first, second),
+            (_) => joinUpdates(ctx, name, true, a, first, next),
+        }
+    },
+    (_, _, _) => None,
+}
+
+consecutive :: Context -> Tree.Node -> Array(Repair.Fix) {
+    (ctx, n) => {
+        chain := match (record(n)) {
+            (Some((base, _))) => joinUpdates(ctx, "", false, 0, base, n),
+            (_) => None,
+        };
+        out := match (chain) { (Some(x)) => [x], (None) => [] };
+        match (form(n) == Tree.Block && size(parts(n)) > 1) {
+            (true) => {
+                xs := parts(n);
+                pairs := zip(xs, Array.drop(1, xs));
+                Items.concat(out, Array.filterMap(match { ((x, y)) => adjacent(ctx, x, y) }, pairs))
+            },
+            (false) => out,
+        }
+    },
+}
+
 local :: Context -> bool -> Array(Repair.Fix) -> Tree.Node -> Array(Repair.Fix) {
     (ctx, direct, out, n) => match (form(n)) {
         (Tree.TuplePattern | Tree.ArrayPattern | Tree.ArgumentList | Tree.Constructor) =>
             discards(ctx, parts(n), 0, 0, 0, out),
-        (Tree.Update | Tree.Block) => Items.concat(out, updates(ctx, n)),
+        (Tree.Update | Tree.Block) => Items.concat(Items.concat(out, consecutive(ctx, n)), updates(ctx, n)),
         (kind) => {
             fix := match (kind) {
                 (Tree.Assignment | Tree.FieldPattern) => shorthand(ctx, n),
-                (Tree.Lambda) if (direct) => projection(ctx, n),
+                (Tree.Branch) => alias(ctx, n),
+                (Tree.Call) => match (booleanMatch(ctx, direct, n)) {
+                    (None) => collection(ctx, n),
+                    (edit) => edit,
+                },
+                (Tree.Lambda) if (direct) => match (projection(ctx, n)) {
+                    (None) => partial(ctx, n),
+                    (edit) => edit,
+                },
                 (_) => None,
             };
             match (fix) {
@@ -224,6 +546,7 @@ visit :: Context -> bool -> Array(Repair.Fix) -> Tree.Node -> Array(Repair.Fix) 
         match (form(n)) {
             // Macros can observe exact syntax, including binding names.
             (Tree.Macro | Tree.Quote | Tree.MacroCall | Tree.TypedCall | Tree.Splice | Tree.Group) => out,
+            (Tree.Module) => fold(visit(ctx with { variants = constructors(n) }, false), found, xs),
             (Tree.Block) => {
                 (_, result) := fold(statement, (ctx, found), xs);
                 result
@@ -255,13 +578,13 @@ select :: (usize, Array(Repair.Fix)) -> Repair.Fix -> (usize, Array(Repair.Fix))
     (state, _) => state,
 }
 
-candidates :: Source.Buffer -> Result(Driver.Failure, Array(Repair.Fix)) {
-    (src) => {
+candidates :: bool -> Source.Buffer -> Result(Driver.Failure, Array(Repair.Fix)) {
+    (standard, src) => {
         cursor := Tree.cursor(src, Lexer.scan(src)?);
         root := Result.mapError(match {
             (Tree.Fault(i, code, message)) => Source.issue(src, i, code, message),
         }, DeclSyntax.file(cursor))?;
-        found := visit(Context(src, cursor.words, []), false, [], root);
+        found := visit(Context(src, cursor.words, [], constructors(root), standard), false, [], root);
         (_, edits) := fold(select, (0, []), Array.sortBy(position, found));
         Ok(edits)
     },
@@ -285,7 +608,7 @@ pub suggestions :: Source.Buffer -> (usize, usize) -> Array(Repair.Fix) {
             (Fix(i, j, _, _, _)) if (a == b) => i <= a && a <= j,
             (Fix(i, j, _, _, _)) => i < b && a < j,
         };
-        edits := filter(inside, Result.unwrapOr([], candidates(src)));
+        edits := filter(inside, Result.unwrapOr([], candidates(false, src)));
         match (isEmpty(edits) || Repair.first(Source.fromText(src.path, apply(src.text, edits))) == None) {
             (true) => edits,
             (false) => [],
@@ -294,25 +617,25 @@ pub suggestions :: Source.Buffer -> (usize, usize) -> Array(Repair.Fix) {
 }
 
 @tailrec
-simplify :: Source.Buffer -> Result(Driver.Failure, Text) {
-    (src) => {
-        edits := candidates(src)?;
+simplify :: bool -> Source.Buffer -> Result(Driver.Failure, Text) {
+    (standard, src) => {
+        edits := candidates(standard, src)?;
         match (isEmpty(edits)) {
             (true) => Ok(src.text),
-            (false) => simplify(Source.fromText(src.path, apply(src.text, edits))),
+            (false) => simplify(standard, Source.fromText(src.path, apply(src.text, edits))),
         }
     },
 }
 
-plan :: Dict.Map(Text, Text) -> Project.Unit -> Result(Driver.Failure, Dict.Map(Text, Text)) {
-    (out, Project.Unit(_, "", _, src, _)) => {
-        next := simplify(src)?;
+plan :: bool -> Dict.Map(Text, Text) -> Project.Unit -> Result(Driver.Failure, Dict.Map(Text, Text)) {
+    (standard, out, Project.Unit(_, "", _, src, _)) => {
+        next := simplify(standard, src)?;
         match (next == src.text) {
             (true) => Ok(out),
             (false) => Ok(Dict.insert(out, src.path, next)),
         }
     },
-    (out, _) => Ok(out),
+    (_, out, _) => Ok(out),
 }
 
 replace :: Dict.Map(Text, Text) -> Project.Unit -> Project.Unit {
@@ -330,9 +653,9 @@ revised :: Project.Loaded -> Dict.Map(Text, Text) -> Project.Loaded {
 
 // Resolve both snapshots without a disk cache. Recheck types, effects and
 // ownership before giving any file to the shared atomic writer.
-verify :: Project.Loaded ->{IO} Result(Driver.Failure, Array((Text, Text))) {
-    (input) => {
-        checked := Groups.checkProgram(Resolve.project(input)?, true)?;
+verify :: Resolve.Program -> Result(Driver.Failure, Array((Text, Text))) {
+    (program) => {
+        checked := Groups.checkProgram(program, true)?;
         _ := Lower.build(checked)?;
         match (checked) {
             (Groups.Checked(world, defs)) => Ok(Array.filterMap(match {
@@ -348,15 +671,38 @@ verify :: Project.Loaded ->{IO} Result(Driver.Failure, Array((Text, Text))) {
     },
 }
 
+// A source-only editor request cannot verify project imports. Introduce
+// the comprehension macro only after resolving the original program.
+standardName :: Names.Index -> Library.Decl -> Text -> bool {
+    (index, d, key) => match (Imports.lookup(index, Names.Value, d, key)) {
+        (Some((name, Names.Symbol(found, _, _)))) =>
+            name == key && Library.origin(found) != Library.User,
+        (_) => false,
+    },
+}
+
+standardCollections :: Resolve.Program -> bool {
+    (Resolve.Program(index, declarations, _)) => Array.all(match {
+        (d) if (Library.origin(d) == Library.User && form(Library.node(d)) == Tree.Function) =>
+            match (Imports.macroSymbol(index, d, "collect")) {
+                (Some(("#standard.collect", _))) => Array.all(standardName(index, d),
+                    ["Array.filterMap", "Array.flatMap", "Some", "None"]),
+                (_) => false,
+            },
+        (_) => true,
+    }, declarations),
+}
+
 run :: Project.Loaded -> bool ->{IO} Result(Driver.Failure, u8) {
     (input, write) => {
         units := Project.files(input);
-        changes := Array.tryFold(plan, Dict.empty(), units)?;
-        before := verify(input)?;
+        program := Resolve.project(input)?;
+        before := verify(program)?;
+        changes := Array.tryFold(plan(standardCollections(program)), Dict.empty(), units)?;
         match (isEmpty(Dict.keys(changes))) {
             (true) => Ok(0),
             (false) => {
-                after := verify(revised(input, changes))?;
+                after := verify(Resolve.project(revised(input, changes))?)?;
                 match (before == after) {
                     (false) => Err(Driver.Failure(1, "simplification changed inferred signatures")),
                     (true) => {

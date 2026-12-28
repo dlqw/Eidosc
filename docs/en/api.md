@@ -1055,6 +1055,10 @@ The [synchronization example](../../examples/standalone.eidos) uses an atomic co
 
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
 
+Use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
+
+For an unclaimed result, `release` runs once on the calling thread after the worker exits and before the scope returns. This includes an error returned by `body` and a result that arrives after `Async.cancelResource(task)` requests cancellation. Cancellation is cooperative. If starting the task fails, you receive `SpawnFailed` and none of the three callbacks runs.
+
 `Async.withChannel` creates a bounded FIFO channel. Zero capacity returns `InvalidCapacity`. `Async.close` rejects new sends and lets receivers drain pending values. Leaving the scope releases remaining values. The last argument to `Async.await`, `Async.send` and `Async.receive` selects the wait policy. See [tasks and channels](../../examples/async_tasks.eidos).
 
 ```text
@@ -1090,6 +1094,9 @@ Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())
 Async.withChannel :: usize -> (Async.Channel(a) ->{IO} b) ->{IO} Result(Async.Error, b)
 Async.withTask :: (Async.Token ->{IO} a) -> (Async.Task(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.withResourceTask :: (Async.Token ->{IO} a) -> (a ->{IO} ()) -> (Async.ResourceTask(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.takeResource :: Async.ResourceTask(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.cancelResource :: Async.ResourceTask(a) ->{IO.Shared} bool
 ```
 
 ## Locales and plural rules

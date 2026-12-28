@@ -1,8 +1,8 @@
-// Static events never enter the LLVM text. The third option enables
-// independent runtime probes, which need no compile-time event log.
-pub Mode :: union { Mode(bool, Performance.Style, bool) }
+// Runtime totals need no event log. Per-site counters additionally need
+// the source cursor, even when both static reports are disabled.
+pub Mode :: union { Mode(bool, Performance.Style, bool, bool) }
 pub enabled :: Mode -> bool {
-    (Mode(false, Performance.Silent, false)) => false,
+    (Mode(false, Performance.Silent, false, false)) => false,
     (_) => true,
 }
 
@@ -10,12 +10,12 @@ pub Output :: union { Output(Option(Array(Text)), Performance.Trace) }
 pub State :: union {
     Off,
     Ready(Output),
-    Active(Output, Source.Buffer, Text, usize, bool)
+    Active(Output, Source.Buffer, Text, Text, usize, bool)
 }
 
 pub start :: Mode -> Ir.Module -> State {
-    (Mode(false, Performance.Silent, _), _) => Off,
-    (Mode(memory, style, _), m) => {
+    (Mode(false, Performance.Silent, _, false), _) => Off,
+    (Mode(memory, style, _, _), m) => {
         lines := match (memory) {
             (true) => Some(["memory report (static SSA sites before LLVM optimization)\n"]),
             (false) => None,
@@ -33,30 +33,30 @@ pub enter :: State -> Source.Buffer -> Text -> Text -> Catalog.World -> Ir.Body 
     (Ready(Output(lines, report)), file, key, name, world, body) => {
         header := Option.map(xs => xs.append(Text.concat(["  ", key, " @", name, "\n"])), lines);
         next := Performance.enter(report, world, file, key, body);
-        Active(Output(header, next), file, "0", 0, false)
+        Active(Output(header, next), file, key, "0", 0, false)
     },
     (state, _, _, _, _, _) => state,
 }
 
 pub leave :: State -> State {
-    (Active(out, _, _, _, true)) => Ready(out),
-    (Active(Output(lines, report), _, _, _, false)) =>
+    (Active(out, _, _, _, _, true)) => Ready(out),
+    (Active(Output(lines, report), _, _, _, _, false)) =>
         Ready(Output(Option.map(xs => xs.append("    no recorded sites\n"), lines), report)),
     (state) => state,
 }
 
 pub block :: State -> Text -> usize -> State {
-    (Active(out, file, _, _, used), bb, at) => Active(out, file, bb, at, used),
+    (Active(out, file, key, _, _, used), bb, at) => Active(out, file, key, bb, at, used),
     (state, _, _) => state,
 }
 
 pub location :: State -> usize -> State {
-    (Active(out, file, bb, _, used), at) => Active(out, file, bb, at, used),
+    (Active(out, file, key, bb, _, used), at) => Active(out, file, key, bb, at, used),
     (state, _) => state,
 }
 
 pub record :: State -> usize -> Text -> Text -> State {
-    (Active(Output(lines, report), file, bb, at, _), r, action, detail) => {
+    (Active(Output(lines, report), file, key, bb, at, _), r, action, detail) => {
         next := match (lines) {
             (None) => None,
             (Some(xs)) => {
@@ -70,7 +70,7 @@ pub record :: State -> usize -> Text -> Text -> State {
             },
         };
         out := Output(next, Performance.record(report, file, at, action, detail));
-        Active(out, file, bb, at, true)
+        Active(out, file, key, bb, at, true)
     },
     (state, _, _, _) => state,
 }

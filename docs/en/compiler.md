@@ -122,6 +122,13 @@ The second command checks both versions of the program. If either check fails or
 | `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
 | `map(t => t.title, tracks)` | `map(.title, tracks)` |
 | `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+| `(Row(id, name)) => (id, Row(id, name))` | `(Row(id, name) as whole) => (id, whole)` |
+| `match (row) { (Row(_, _)) => true, (_) => false }` | `row is Row(2..)` |
+| `Array.filterMap(match { (Row(id, _)) => Some(id), (_) => None }, rows)` | `@collect{ case Row(id, _) <- rows; id }` |
+| `x => digits(1, x, 3)` | `digits(1, _, 3)` |
+| `p with { x = 4 } with { y = 5 }` | `p with { x = 4, y = 5 }` |
+
+The compiler checks bindings and evaluation order before suggesting these edits. The `as` rule applies to local, nongeneric constructors rebuilt with their original arguments. Consecutive updates can merge when they change disjoint top-level fields. Keep separate updates when the second needs the result of the first. The command line can verify which package provides a collection function, so it may offer more edits than an editor that sees a single document.
 
 The compiler skips macro arguments and edits that would remove comments. It preserves both calls in `read() with { plays = read().plays + 1 }` because the two calls can return different values.
 
@@ -249,6 +256,8 @@ The first line, `kind=dynamic`, combines counts from all threads. In this exampl
 The second line, `kind=sampled`, reports the main thread's sample count (`samples`) and largest observed stack usage (`sampledPeakBytes`). The program measures from the stack pointer in `eidos_main` whenever execution reaches the first basic block of an Eidos function. A loop can revisit that block. Instrumentation can change the stack layout and miss peaks between samples, so the result cannot establish a safe stack size.
 
 Use `--runtime-metrics` with `build` or `run` for whole-program LLVM executables. Add `--memory-report` to see the compiler's static decisions. Omit `--incremental` and `--adaptive`. With `run`, also omit `--performance-json`.
+
+Run `eidosc run style.eidos --offline --runtime-copy-sites` to locate copies. After the totals, each `runtime copy-site` line identifies an executed copy by `kind`, `function`, `file`, `line` and `column`. Sort by `bytes` to find the largest cumulative transfers and check `copies` for the execution count. Enable this option for diagnosis because it adds instrumentation and embeds source paths.
 
 ## Share a compiler process
 

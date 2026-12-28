@@ -132,6 +132,18 @@ class DebugIncrementalTest(unittest.TestCase):
     def test_native(self):
         self.exercise()
 
+    def test_changed_location_count_does_not_renumber_other_modules(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        for expr, result in [("n + 1", 5), ("n + 1 + 2 + 3", 10), ("n - 1", 3)]:
+            (self.dir / "changed.eidos").write_text(
+                f"pub make :: i64 -> i64 {{ (n) => {expr} }}", encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            if result != 5:
+                self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
+                self.assertRegex(stats, r"skippedExtractions=[1-9]\d*")
+            self.assertEqual(self.invoke(self.output).stdout, f"(24, {result})\n")
+            self.lines(self.output, os.name == "nt", 1)
+
     def test_local_name_only(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]
         for name, previous in [("alphaArg", "omegaArg"), ("omegaArg", "alphaArg")]:

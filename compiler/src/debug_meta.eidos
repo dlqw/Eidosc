@@ -10,15 +10,15 @@ pub Description :: union { Type(usize, usize, usize) }
 // The owner of a function-local node is its DISubprogram number. Zero
 // is reserved for the compilation unit and all shared nodes, including
 // types that another function can reference through the type cache.
-pub Nodes :: union { Nodes(usize, List((usize, Text)), Dict.Map(usize, Text), Dict.Map(usize, Text)) }
+pub Nodes :: union { Nodes(usize, List((usize, usize, Text)), Dict.Map(usize, Text), Dict.Map(usize, Text), usize, usize) }
 
 pub State :: union { State(Nodes, Dict.Map(Text, Description), bool) }
 
-pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty(), Dict.empty()), Dict.empty(), false) }
+pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Dict.empty(), false) }
 
 pub optimized :: State -> bool { (State(_, _, flag)) => flag }
 
-pub enabled :: State -> bool { (State(Nodes(count, _, _, _), _, _)) => count != 0 }
+pub enabled :: State -> bool { (State(Nodes(count, _, _, _, _, _), _, _)) => count != 0 }
 
 pub number :: Description -> usize { (Type(id, _, _)) => id }
 
@@ -38,14 +38,25 @@ pub node :: State -> Text -> (State, usize) {
     (state, value) => local(state, 0, value),
 }
 
+// A local edit must not renumber every later function's metadata.
+// Reserve one page at scope entry and another only when the page fills.
+// Unused IDs have no serialized nodes. Shared types use the global cursor
+// even while a scope is open. The exact emitted IDs remain in cache keys.
 pub local :: State -> usize -> Text -> (State, usize) {
-    (State(Nodes(i, xs, edits, owners), table, flag), owner, value) =>
-        (State(Nodes(i + 1, Cons((owner, value), xs), edits, owners), table, flag), i),
+    (State(Nodes(i, xs, edits, owners, cursor, limit), table, flag), owner, value) => {
+        (id, next, pos, end) := match {
+            (0, _) => (i, i + 1, cursor, limit),
+            (_, true) => (cursor, i, cursor + 1, limit),
+            (_, false) => (i, i + 64, i + 1, i + 64),
+        }(owner, cursor < limit);
+        nodes := Nodes(next, Cons((id, owner, value), xs), edits, owners, pos, end);
+        (State(nodes, table, flag), id)
+    },
 }
 
 pub replace :: State -> usize -> Text -> State {
-    (State(Nodes(n, xs, edits, owners), table, flag), i, value) =>
-        State(Nodes(n, xs, Dict.insert(edits, i, value), owners), table, flag),
+    (State(Nodes(n, xs, edits, owners, cursor, limit), table, flag), i, value) =>
+        State(Nodes(n, xs, Dict.insert(edits, i, value), owners, cursor, limit), table, flag),
 }
 
 pub escape :: Text -> Text {
@@ -100,18 +111,18 @@ pub start :: Text -> bool -> bool -> State {
                 file(path)
             ];
         fold(fn(st, item) { match (node(st, item)) { ((next, _)) => next } },
-            State(Nodes(0, Nil, Dict.empty(), Dict.empty()), Dict.empty(), opt), base)
+            State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Dict.empty(), opt), base)
     },
 }
 
 pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
-    (State(Nodes(i, xs, edits, owners), table, opt), name, symbol, source, line) => {
+    (State(Nodes(i, xs, edits, owners, _, _), table, opt), name, symbol, source, line) => {
         flags := match {
             (true) => " | DISPFlagOptimized",
             (false) => "",
         }(opt);
         local(
-            State(Nodes(i, xs, edits, Dict.insert(owners, i, symbol)), table, opt),
+            State(Nodes(i, xs, edits, Dict.insert(owners, i, symbol), 0, 0), table, opt),
             i,
             concat(
                 [
@@ -155,17 +166,17 @@ pub location :: State -> usize -> usize -> usize -> (State, usize) {
 }
 
 pub finish :: State -> bool -> (Text, Array((Text, Text))) {
-    (State(Nodes(0, _, _, _), _, _), _) => ("", []),
-    (State(Nodes(_, xs, edits, owners), _, _), split) => {
+    (State(Nodes(0, _, _, _, _, _), _, _), _) => ("", []),
+    (State(Nodes(_, xs, edits, owners, _, _), _, _), split) => {
         header := "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n";
         nodes := List.toArray(List.reverse(xs));
-        lines := Array.mapIndexed(match {
-            (i, (_, s)) => concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"]),
+        lines := map(match {
+            ((i, _, s)) => concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"]),
         }, nodes);
         hashes := match (split) {
             (true) => {
                 byScope := Array.groupBy(match { ((owner, _)) => owner }, Array.zip(
-                    map(match { ((owner, _)) => owner }, nodes), lines
+                    map(match { ((_, owner, _)) => owner }, nodes), lines
                 ));
                 map(match {
                     ((owner, entries)) => {

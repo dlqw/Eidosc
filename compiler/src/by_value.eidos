@@ -173,7 +173,7 @@ attach :: Dict.Map(usize, Tree.Node) -> usize -> Tree.Node -> Tree.Node {
 
 replace :: Dict.Map(usize, Tree.Node) -> Dict.Map(usize, Text) -> Slots -> Tree.Node -> Tree.Node {
     (items, names, tags, n) if (form(n) == Tree.TypedCall || form(n) == Tree.Update ||
-        (form(n) == Tree.Infix && value(n) == "#trackedEq")) => match {
+        (form(n) == Tree.Infix && (value(n) == "#trackedEq" || value(n) == "#trackedComparable"))) => match {
         (Some(block)) => replace(items, names, tags, block),
         (None) => n,
     }(Dict.get(items, start(n))),

@@ -213,6 +213,104 @@ main :: () {
     def test_incremental_named_dependency(self):
         self.exercise_incremental(False)
 
+    @staticmethod
+    def report(path, source, token, field, reason="changed"):
+        at = source.index(token)
+        line = source.count("\n", 0, at) + 1
+        column = at - source.rfind("\n", 0, at)
+        filename = json.dumps(str(path.resolve()), ensure_ascii=False)
+        return f'("{field}", "{reason}", {filename}, {line}, {column})'
+
+    def test_explain_active_reads_without_repeating_effects(self):
+        source = MODEL + """
+main :: () {
+    m := Model(Data(1,2,false,true,"x",show), 0);
+    n := Model(Data(3,2,false,false,"y",show), 1);
+    q := Model(Data(3,4,true,true,"x",show), 2);
+    (answer, changes) := @trackedExplain(fn(d) {
+        value := match (trace(d.info.x) && d.info.y) {
+            (true) => d.info.a,
+            (false) => d.info.b
+        };
+        value + d.ignored + d.ignored
+    })(m);
+    (answer, changes(m), changes(n), changes(q))
+}
+"""
+        # Each callback reports reads from the original render. An inactive
+        # right operand and the unselected branch have no effect.
+        x = self.report(self.src, source, "x) &&", "info.x")
+        b = self.report(self.src, source, "b\n        };", "info.b")
+        ignored = self.report(self.src, source, "ignored +", "ignored")
+        self.compare(source, f"false\n(2, [], [{ignored}], [{x}, {b}, {ignored}])\n")
+
+    def test_explain_helper_source_file_and_nested_path(self):
+        (self.dir / "Eidos.toml").write_text(
+            '[package]\nname="readers"\nversion="0.1.0"\nentry="main.eidos"\n'
+            '[modules]\nParts="parts.eidos"\n', encoding="utf-8")
+        helper = self.dir / "parts.eidos"
+        source = """pub Item :: union { Item(active: bool, title: Text, count: i32) }
+pub choose :: Item -> Text {
+    (row) => match (row.active) {
+        (true) => Text.concat(["歌曲", row.title]),
+        (false) => show(row.count)
+    }
+}
+"""
+        helper.write_text(source, encoding="utf-8")
+        self.src.write_text("""
+Model :: union { Model(item: Parts.Item) }
+view :: Model -> Text { (m) => Parts.choose(m.item) }
+main :: () {
+    m := Model(Parts.Item(true,"A",1));
+    (_, why) := @trackedExplain(view)(m);
+    (why(Model(Parts.Item(true,"A",9))), why(Model(Parts.Item(false,"B",9))))
+}
+""", encoding="utf-8")
+        active = self.report(helper, source, "active)", "item.active")
+        title = self.report(helper, source, "title]", "item.title")
+        expected = f"([], [{active}, {title}])\n"
+        self.assertEqual(self.invoke("interpret", self.dir).stdout, expected)
+        self.assertEqual(self.invoke("run", self.dir, "--standalone", "--entry-only",
+                                     "--no-cache").stdout, expected)
+
+    def test_explain_fallback_and_non_equatable_values(self):
+        source = MODEL + """
+callback :: Model -> Text { (m) => (m.info.fnc)(7) }
+loop :: i32 -> Model -> i32 {
+    (n,m) => match (n > 0) {
+        (true) => loop(n - 1,m),
+        (false) => m.info.a
+    }
+}
+main :: () {
+    m := Model(Data(1,2,true,false,"x",show), 0);
+    f := fn(v) { v.info.a };
+    (_, a) := @trackedExplain(callback)(m);
+    (_, b) := @trackedExplain(fn(d) { (d.info.fnc)(8) })(m);
+    (_, c) := @trackedExplain(fn(d) { loop(2,d) })(m);
+    (_, d) := @trackedExplain(f)(m);
+    (_, e) := @trackedExplain(fn(d) { 42 })(m);
+    (a(m), b(m), c(m), d(m), e(m))
+}
+"""
+        named = self.report(self.src, source, "fnc)(7)", "info.fnc", "field is not equatable")
+        inline = self.report(self.src, source, "fnc)(8)", "info.fnc", "field is not equatable")
+        loop = self.report(self.src, source, "loop(n - 1", "", "recursive helper")
+        dynamic = self.report(self.src, source, "f)(m)", "", "dynamic view")
+        self.compare(source, f"([{named}], [{inline}], [{loop}], [{dynamic}], [])\n")
+
+    def test_explain_keeps_user_macros_and_rejects_wrong_arity(self):
+        self.compare("""
+trackedExplain :: macro Syntax(Expr) -> Syntax(Expr) { (n) => n }
+main :: () { @trackedExplain(9) }
+""", "9\n")
+        self.src.write_text("main :: () { @trackedExplain(1, 2) }\n", encoding="utf-8")
+        proc = subprocess.run([self.compiler, "check", self.src, "--offline", "--no-cache"],
+                              cwd=self.dir, env=self.env, capture_output=True, encoding="utf-8", timeout=180)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("[E502] @trackedExplain expects one function or lambda", proc.stderr)
+
     def test_incremental_transitive_dependency(self):
         self.exercise_incremental(True)
 

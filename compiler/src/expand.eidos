@@ -334,7 +334,7 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
 ) {
     (_, _, _, budget, n) if (form(n) == Tree.Quote || form(n) == Tree.Group) => Ok((budget, n)),
     (Engine(index, m, world), d, depth, budget, n) if (
-        form(n) == Tree.MacroCall && value(n) == "#tracked"
+        form(n) == Tree.MacroCall && (value(n) == "#tracked" || value(n) == "#trackedExplain")
     ) => {
         // The referenced declaration may change without changing this
         // call. Always regenerate from this revision's resolved index.

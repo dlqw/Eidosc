@@ -194,9 +194,10 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                     ((i, x)) => Text.concat([", ", Llvm.repr(f, x), " ", RecordPatch.lane(value, i)]),
                 }, updates);
                 (ready, append) := require(code, Llvm.AppendSlot(Llvm.physical(f, value), fields));
-                Ok(Llvm.assign(ready, d, [
+                (tracked, tag) := RuntimeMetrics.site(ready, "arraySpan");
+                Ok(Llvm.assign(tracked, d, [
                     "call fastcc ptr @", append, "(", Llvm.param(f, array),
-                    ", ptr ", ValueAbi.address(Llvm.values(f), value), Text.concat(values), ")"
+                    ", ptr ", ValueAbi.address(Llvm.values(f), value), Text.concat(values), tag, ")"
                 ]))
             },
             (Ir.Direct(c)) if (LlvmFlow.borrow(op)) => {

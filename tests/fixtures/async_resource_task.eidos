@@ -1,0 +1,30 @@
+main :: () {
+    freed := Async.atomic(0);
+    release := fn(value) {
+        _ := Async.fetchAdd(freed, value);
+        ()
+    };
+    claimed := Async.withResourceTask(_ => 1, release, fn(job) {
+        first := Async.takeResource(job, Async.Forever);
+        second := Async.takeResource(job, Async.Forever);
+        (first, second)
+    });
+    unclaimed: Result(Async.Error, Result(Text, ())) = Async.withResourceTask(_ => 2, release, _ => Err("early"));
+    stopped := Async.withChannel(1, fn(done) {
+        Async.withResourceTask(
+            fn(_) {
+                _ := Async.receive(done, Async.Forever);
+                4
+            },
+            release,
+            fn(job) {
+                empty := Async.takeResource(job, Async.NoWait);
+                a := Async.cancelResource(job);
+                b := Async.cancelResource(job);
+                _ := Async.send(done, (), Async.Forever);
+                (empty, a, b, Async.takeResource(job, Async.Forever))
+            }
+        )
+    });
+    (claimed, unclaimed, stopped, Async.load(freed))
+}

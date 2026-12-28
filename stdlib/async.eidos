@@ -182,6 +182,37 @@ Async :: module {
             }
         ),
     }
+    // The worker publishes the resource before it signals completion.
+    // Cancelling a Task only discards its unit result. The mailbox survives
+    // until fork joins, including when cancellation won the race.
+    pub withResourceTask :: (Token ->{IO} a) -> (a ->{IO} ()) ->
+        (ResourceTask(a) ->{IO} b) ->{IO} Result(Error, b) {
+        (work, release, body) => {
+            slot := mutex(None);
+            result := withTask(
+                fn(token) {
+                    value := work(token);
+                    modify(slot, _ => (Some(value), ()))
+                },
+                task => body(ResourceJob(task, slot))
+            );
+            // Run user code on the owner thread, outside the mutex.
+            _ := match (modify(slot, value => (None, value))) {
+                (Some(value)) => release(value),
+                (None) => (),
+            };
+            result
+        },
+    }
+    pub cancelResource :: ResourceTask(a) ->{IO.Shared} bool {
+        (ResourceJob(task, _)) => cancel(task),
+    }
+    pub takeResource :: ResourceTask(a) -> Wait ->{IO} Result(Error, a) {
+        (ResourceJob(task, slot), wait) => {
+            _ := await(task, wait)?;
+            Option.toResult(Closed, modify(slot, value => (None, value)))
+        },
+    }
     pub runFor :: u64 -> (Token ->{IO} a) ->{IO} Result(Error, a) {
         (ms, work) => Result.flatten(withTask(work, task => await(task, ForMillis(ms)))),
     }

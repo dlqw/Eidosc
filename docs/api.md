@@ -1055,6 +1055,10 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, 
 
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
 
+当工作线程返回需要显式释放的资源时，开发者可以使用 `Async.withResourceTask(work, release, body)`。程序会把任务交给 `body`。只有一次 `Async.takeResource(task, wait)` 可以成功接管结果。接管成功后，调用方将负责释放资源。在作用域内再次接管同一个已完成的结果时，调用方会收到 `Closed`。等待超时后，调用方仍然可以重试。
+
+如果调用方没有接管资源，程序就会在工作线程退出后、作用域返回前，在调用线程上执行一次 `release`。即使 `body` 返回了错误，或者工作线程在 `Async.cancelResource(task)` 请求取消后才返回资源，这条规则仍然适用。取消需要工作线程配合。任务创建失败时，程序会返回 `SpawnFailed`，并且不会调用这三个回调。
+
 `Async.withChannel` 会创建指定容量的先进先出通道。容量为零时，程序会返回 `InvalidCapacity`。`Async.close` 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。`Async.await`、`Async.send` 和 `Async.receive` 的最后一个参数会决定等待方式。[并发示例](../examples/async_tasks.eidos)演示了任务与通道的组合。
 
 ```text
@@ -1090,6 +1094,9 @@ Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())
 Async.withChannel :: usize -> (Async.Channel(a) ->{IO} b) ->{IO} Result(Async.Error, b)
 Async.withTask :: (Async.Token ->{IO} a) -> (Async.Task(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.withResourceTask :: (Async.Token ->{IO} a) -> (a ->{IO} ()) -> (Async.ResourceTask(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.takeResource :: Async.ResourceTask(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.cancelResource :: Async.ResourceTask(a) ->{IO.Shared} bool
 ```
 
 ## 地区格式和复数规则

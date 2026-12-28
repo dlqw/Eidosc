@@ -99,6 +99,20 @@ Use a pure function of one argument or a lambda. In the example, replace `m.titl
 
 The compiler can follow fully applied calls to some visible, pure helpers. If recursion, dynamic dispatch or a field without equality prevents dependency tracking, the validator returns `false`. The view can still render again.
 
+### Find out why a view needs to render again
+
+Replace `main` in the example above to inspect which reads invalidated the previous result.
+
+```text
+main :: () {
+    first := Player(false, "Song", "Line", 3);
+    (_, explain) := @trackedExplain(view)(first);
+    (explain(first with { seconds = 4 }), explain(first with { title = "New" }))
+}
+```
+
+The first check returns an empty array, so you can reuse the result. The second reports a change to `title`. Each entry contains the field path, reason, source file and one-based line and column. If the compiler cannot track a dependency, the reason explains why the view must render again and the field path can be empty. Use `@tracked` when you only need a boolean and want to avoid embedding source paths in the report.
+
 ## Skip elements that do not match
 
 Use `case` in an `@collect` generator to filter by pattern.

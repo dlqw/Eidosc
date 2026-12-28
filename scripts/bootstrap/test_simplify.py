@@ -76,6 +76,160 @@ class SimplifyTests(unittest.TestCase):
         self.assertEqual(self.simplify(self.file, "--write"), (b"", b""))
         self.assertEqual(self.file.read_bytes(), new)
 
+    def test_pattern_collection_holes_and_record_sequences(self):
+        raw = """Row :: union { Row(id: i32, name: Text), Missing }
+Point :: union { Point(x: i32, y: i32, z: i32) }
+copy :: Row -> (i32, Row) {
+    (Row(id, name)) => (id, Row(id, name)),
+    (Missing) => (0, Missing)
+}
+test :: Row -> bool {
+    (row) => match (row) { (Row(_, _)) => true, (_) => false }
+}
+digits :: (x, y, z) => x * 100 + y * 10 + z;
+main :: () {
+    rows := [Row(7, "a"), Missing, Row(8, "b")];
+    ids := Array.filterMap(r => match (r) { (Row(id, _)) => Some(id), (_) => None }, rows);
+    names := Array.flatMap(match { (Row(_, name)) => [name], (_) => [] }, rows);
+    add := x => digits(1, x, 3);
+    both := fn(x, z) { digits(x, 2, z) };
+    m := Point(1, 2, 3);
+    m := m with { x = 4 };
+    m := m with { y = 5 };
+    a := m with { x += trace(1) } with { z = trace(2) };
+    b := { m := m with { x += 1 }; m with { y += 2 } };
+    (ids, names, map(copy, rows), map(test, rows), add(4), both(5, 6), a, b)
+}
+"""
+        self.file.write_bytes(raw.encode())
+        before, errors = self.invoke("interpret", self.file, "--offline")
+        self.assertEqual(errors, b"")
+        self.assertTrue(before.startswith(b"1\n2\n"))
+        report, _ = self.simplify(self.file, "--check", status=1)
+        self.assertIn(b"main.eidos", report)
+        self.assertEqual(self.file.read_bytes(), raw.encode())
+        self.simplify(self.file, "--write")
+        new = self.file.read_text(encoding="utf8")
+        for expected in (
+            "(Row(id, name) as whole) => (id, whole)",
+            "row is Row(2..)",
+            "@collect{ case Row(id, _) <- rows; id }",
+            "@collect{ case Row(_, name) <- rows; name }",
+            "digits(1, _, 3)", "digits(_, 2, _)",
+            "m := m with { x = 4, y = 5 };",
+            "m with { x += trace(1), z = trace(2) }",
+            "{ m with { x += 1, y += 2 } }",
+        ):
+            self.assertIn(expected, new)
+        self.assertEqual(self.invoke("interpret", self.file, "--offline"), (before, b""))
+        self.assertEqual(self.invoke("run", self.file, "--standalone", "--offline", "--no-cache"),
+                         (before, b""))
+        self.assertEqual(self.simplify(self.file, "--check"), (b"", b""))
+
+    def test_dependent_updates_captures_and_guards(self):
+        raw = """pub Box :: union(a) { Box(a) }
+pub keep :: Box(a) -> Box(a) { (Box(x)) => Box(x) }
+Row :: union { Row(id: i32, name: Text), Missing }
+Point :: union { Point(x: i32, y: i32) }
+copy :: Row -> Row {
+    (Row(id, name)) => { id := id + 1; Row(id, name) },
+    (Missing) => Missing
+}
+test :: Row -> bool {
+    (row) => match (row) { (Row(id, _)) if (id > 0) => true, (_) => false }
+}
+digits :: (x, y, z) => x * 100 + y * 10 + z;
+main :: () {
+    rows := [Row(7, "a"), Missing];
+    ids := Array.filterMap(match { (Row(id, _)) => Some(trace(id)), (_) => None }, rows);
+    commented := x => digits(1, // retain this comment
+                             x, 3);
+    add := x => digits(1, x, x);
+    both := fn(x, z) { digits(z, 2, x) };
+    side := x => digits(1, x, trace(3));
+    m := Point(1, 2);
+    m := m with { x = 4 };
+    m := m with { y = m.x };
+    a := m with { x = 1 } with { x = 2 };
+    (ids, map(copy, rows), map(test, rows), add(4), both(5, 6), side(3), commented(4), a)
+}
+"""
+        self.file.write_bytes(raw.encode())
+        self.assertEqual(self.simplify(self.file, "--write"), (b"", b""))
+        self.assertEqual(self.file.read_bytes(), raw.encode())
+
+    def test_shadowed_macro_and_fresh_pattern_alias(self):
+        raw = """Row :: union { Row(n: i32), Missing }
+collect :: macro Syntax(Tokens) -> Syntax(Expr) { (_) => quote { [99] } }
+copy :: i32 -> Row -> (i32, Row) {
+    (whole, row) => match (row) { (Row(n)) => (whole, Row(n)), (Missing) => (whole, Missing) }
+}
+main :: () {
+    rows := [Row(1), Missing];
+    a := Array.filterMap(match { (Row(n)) => Some(n), (_) => None }, rows);
+    b := match (trace(Row(3))) { (Row(_)) => false, (_) => true };
+    (a, b, copy(4, Row(5)))
+}
+"""
+        self.file.write_bytes(raw.encode())
+        before = self.invoke("interpret", self.file, "--offline")
+        self.simplify(self.file, "--write")
+        result = self.file.read_text(encoding="utf8")
+        self.assertIn("Array.filterMap(match", result)
+        self.assertIn("(Row(n) as original) => (whole, original)", result)
+        self.assertIn("!(trace(Row(3)) is Row(_))", result)
+        self.assertEqual(self.invoke("interpret", self.file, "--offline"), before)
+
+    def test_local_constructor_names_are_not_global_symbols(self):
+        text = """Item :: union { Hit(i32), No }
+main :: () {
+    xs := [Hit(2), No];
+    pick := Some => Array.filterMap(match { (Hit(x)) => Some(x), (_) => None }, xs);
+    miss := None => Array.filterMap(match { (Hit(x)) => Some(x), (_) => None }, xs);
+    make := Hit => match (Hit(2)) { (Hit(n)) => Hit(n), (_) => No };
+    (pick(x => Some(x + 10)), miss(Some(90)), make(x => Hit(x + 1)))
+}
+"""
+        self.file.write_bytes(text.encode())
+        self.assertEqual(self.simplify(self.file, "--write"), (b"", b""))
+        self.assertEqual(self.file.read_bytes(), text.encode())
+        self.assertEqual(self.invoke("interpret", self.file, "--offline"),
+                         (b"([12], [2, 90], Hit(4))\n", b""))
+        # The editor sees only source syntax and cannot rely on signature
+        # validation to distinguish a local call from a constructor.
+        uri = self.file.as_uri()
+        doc = {"uri": uri, "version": 1, "text": text, "languageId": "eidos"}
+        data = rpc("initialize", {"capabilities": {}}, 0)
+        data += rpc("textDocument/didOpen", {"textDocument": doc})
+        data += rpc("textDocument/codeAction", {"textDocument": {"uri": uri},
+                    "range": {"start": {"line": 0, "character": 0},
+                              "end": {"line": len(text.splitlines()) - 1, "character": 1}},
+                    "context": {"diagnostics": [], "only": ["refactor"]}}, 1)
+        raw, _ = self.invoke("lsp", data=data + rpc("shutdown", number=2) + rpc("exit"))
+        messages = [json.loads(m) for m in re.split(rb"Content-Length: \d+\r\n\r\n", raw) if m]
+        reply = next(msg for msg in messages if msg.get("id") == 1)
+        self.assertEqual(reply["result"], [])
+
+    def test_overlapping_update_windows(self):
+        raw = """Point :: union { Point(x: i32, y: i32) }
+main :: () {
+    p := Point(0, 0);
+    a := p with { x = 1 } with { y = 2 } with { x = 3 };
+    p := p with { x = 4 };
+    p := p with { y = 5 };
+    p := p with { x = 6 };
+    (a, p)
+}
+"""
+        self.file.write_bytes(raw.encode())
+        self.simplify(self.file, "--write")
+        new = self.file.read_text(encoding="utf8")
+        self.assertIn("p with { x = 1, y = 2 } with { x = 3 }", new)
+        self.assertIn("p := p with { x = 4, y = 5 };", new)
+        self.assertIn("p := p with { x = 6 };", new)
+        self.assertEqual(self.invoke("interpret", self.file, "--offline")[0],
+                         b"(Point(3, 2), Point(6, 5))\n")
+
     def test_scope_comments_and_observable_receivers(self):
         raw = b"""Point :: union { Point(x: i32, y: i32) }
 create :: () => Point(trace(1), 0);

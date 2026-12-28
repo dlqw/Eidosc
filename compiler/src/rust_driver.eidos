@@ -130,8 +130,8 @@ validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -
             (_) if (flags.contains("--function-report")) => invalid(
                 "--function-report requires the LLVM backend"
             ),
-            (_) if (flags.contains("--runtime-metrics")) => invalid(
-                "--runtime-metrics requires an LLVM executable"
+            (_) if (flags.contains("--runtime-metrics") || flags.contains("--runtime-copy-sites")) => invalid(
+                "--runtime-metrics or --runtime-copy-sites requires an LLVM executable"
             ),
             (_) if (Dict.contains(flags, "--memory-report")) => invalid(
                 "--memory-report requires build, run or emit with the LLVM backend"

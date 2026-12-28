@@ -3,8 +3,8 @@ use Dict.{get, insert};
 
 // Every block in a body precedes its successors in the loan analysis.
 // A field can use its parent's slot, and a join can select the incoming
-// pointer provided every edge has one. No address into a heap node is
-// taken here. Such a node could be released immediately after a read.
+// pointer provided every edge has one. Heap views are preselected by
+// the ABI planner only for owners borrowed for the entire call.
 pub Plan :: union {
     Plan(views: Set.Set(usize), joins: Set.Set(usize), reuse: Dict.Map(usize, usize), whole: Set.Set(usize))
 }
@@ -80,7 +80,7 @@ instruction :: Set.Set(usize) -> Ranges -> Ir.Instruction -> Ranges {
         };
         state := s with { index = i, last = fold(fn(xs, v) { live(xs, reg(v)) }, next, vs) };
         match (op, vs) {
-            (Ir.Project(_, _), [v]) if (large.contains(d) && s.addresses.contains(reg(v))) =>
+            (Ir.Project(_, _), [v]) if (large.contains(d) && (s.addresses.contains(reg(v)) || s.views.contains(d))) =>
                 define(state with { views = Set.insert(s.views, d) }, d, [reg(v)]),
             (_, _) => define(state, d, []),
         }
@@ -231,11 +231,11 @@ whole :: Ir.Body -> Array(Text) -> Ranges -> Set.Set(usize) -> Dict.Map(usize, R
 }
 
 pub plan :: Ir.Body -> Array(usize) -> Array(Text) -> bool -> Set.Set(usize) -> Set.Set(usize) ->
-    Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
+    Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> Set.Set(usize) -> Dict.Map(usize, RecordPatch.Update) ->
     Dict.Map(usize, Ir.Instruction) -> (Set.Set(usize), Plan) {
-    (_, _, _, _, _, _, _, _, places, _, _) if (Set.isEmpty(places)) => (places, empty()),
-    (b, order, abi, debug, large, inputs, outputs, calls, places, patches, reducers) => {
-        initial := Ranges(0, places, Set.empty(), Set.empty(), Dict.empty(), Nil, Dict.empty());
+    (_, _, _, _, _, _, _, _, places, _, _, _) if (Set.isEmpty(places)) => (places, empty()),
+    (b, order, abi, debug, large, inputs, outputs, calls, places, views, patches, reducers) => {
+        initial := Ranges(0, places, views, Set.empty(), Dict.empty(), Nil, Dict.empty());
         s := fold(visit(b, large), initial, order);
         // Keep source bindings stable in the debugger. Compiler temporaries
         // with disjoint live ranges are reusable in either build mode.
