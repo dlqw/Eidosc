@@ -264,7 +264,7 @@ explain :: Text -> Text -> Text {
     (_, "--sanitize") => "Instrument hosted code with an LLVM sanitizer.",
     (_, "--entry-only") => "Compile only code reachable from the entry point.",
     (_, "--opt-level") => "Set the LLVM optimization level from 0 to 3 (default 3). Excludes --debug.",
-    (_, "--codegen-units") => "Split optimized machine code generation across 1 to 16 workers or use auto (default 1).",
+    (_, "--codegen-units") => "Use 1 to 16 LLVM workers or auto (default 1). Large O3 builds can optimize in parallel.",
     (_, "--specialization-budget") => "Limit specializations (default 4096).",
     (_, "--cache-dir") => "Store reusable objects in this directory.",
     (_, "--no-cache") => "Disable the native object cache.",

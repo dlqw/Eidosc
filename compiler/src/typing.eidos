@@ -10,6 +10,7 @@ pub Fact :: union {
     Explicit(Ty.Type, Ty.Type),
     Expansion(usize, Tree.Node, Expand.Budget),
     Selected(usize, Text),
+    TrackedEquality(Tree.Node, Ty.Type),
     Rewrite(usize, Tree.Node)
 }
 

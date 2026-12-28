@@ -81,7 +81,7 @@ arrayItem :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 
 patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) if (peek(p) == "[") => {
-        (items, rest) := list(arrayItem, "]", advance(p))?;
+        (items, rest) := Tree.patterns(arrayItem, "]", advance(p))?;
         match (Array.find(x => Tree.form(x) == Tree.RestPattern, items)) {
             (None) => Ok((make(Tree.ArrayPattern, p, rest, "", items), rest)),
             (Some(tail)) if (items.at(size(items) - 1) == Some(tail)) => {
@@ -94,7 +94,7 @@ patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         }
     },
     (p) if (peek(p) == "(") => {
-        (items, rest) := list(pattern, ")", advance(p))?;
+        (items, rest) := Tree.patterns(pattern, ")", advance(p))?;
         Ok((make(Tree.TuplePattern, p, rest, "", items), rest))
     },
     (p) if (peek(p) == "-") => {
@@ -114,7 +114,7 @@ patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         match {
             (true) if (peek(after) == "{") => namedPattern(p, label, after),
             (true) if (peek(after) == "(") => {
-                (fields, rest) := list(pattern, ")", advance(after))?;
+                (fields, rest) := Tree.patterns(pattern, ")", advance(after))?;
                 Ok((make(Tree.Constructor, p, rest, label, fields), rest))
             },
             (true) => Ok((make(Tree.Constructor, p, after, label, []), after)),
@@ -136,7 +136,7 @@ arguments :: (Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor))) -> Tr
 ) {
     (read, p) => {
         after := expect(p, "(")?;
-        (args, rest) := list(read, ")", after)?;
+        (args, rest) := Tree.patterns(read, ")", after)?;
         items := match {
             (0) => [make(Tree.TuplePattern, p, rest, "", [])],
             (_) => args,

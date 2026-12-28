@@ -341,17 +341,50 @@ pub nested :: (Cursor -> Result(Fault, (Node, Cursor))) -> Cursor -> Result(Faul
     },
 }
 
+// A counted discard consumes an exact number of pattern slots. Expand it
+// before arity checks, including for curried functions. The generated binds
+// share the source span just like omitted fields in a named pattern.
 @tailrec
-more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Node) -> Result(
+discards :: Array(Node) -> Node -> usize -> Array(Node) {
+    (items, _, 0) => items,
+    (items, n, left) => discards(items.append(n), n, left - 1),
+}
+
+slots :: Cursor -> Array(Node) -> Result(Fault, (Array(Node), Cursor)) {
+    (p, items) => {
+        error := failure(p, "expected a positive decimal integer before '..'");
+        count: usize = Result.mapError(_ => error, Int.parse(peek(p)))?;
+        after := skip(p, 2);
+        match {
+            (0) => Err(error),
+            // Bound the expansion before allocating nodes for an untrusted count.
+            (_) if (count > 1024 || size(items) > 1024 - count) => Err(
+                Fault(at(p), "E004", "counted discards cannot expand past position 1024")
+            ),
+            (_) => Ok((discards(items, make(Bind, p, after, "_", []), count), after)),
+        }(count)
+    },
+}
+
+@tailrec
+more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Node) -> bool -> Result(
     Fault,
     (Array(Node), Cursor)
 ) {
-    (_, close, p, items) if (peek(p) == close) => Ok((items, advance(p))),
-    (read, close, p, items) => {
-        (item, after) := read(p)?;
-        next := items.append(item);
+    (_, close, p, items, _) if (peek(p) == close) => Ok((items, advance(p))),
+    (read, close, p, items, positional) => {
+        (next, after) := match (positional) {
+            (true) if (kind(p) == Lexer.Number && look(p) == "..") => slots(p, items),
+            (true) if (close != "]" && peek(p) == "..") => Err(
+                failure(p, "positional discards need a count, e.g. '2..'")
+            ),
+            (_) => {
+                (item, rest) := read(p)?;
+                Ok((items.append(item), rest))
+            },
+        }?;
         match {
-            (",") => more(read, close, advance(after), next),
+            (",") => more(read, close, advance(after), next, positional),
             (_) => {
                 rest := expect(after, close)?;
                 Ok((next, rest))
@@ -364,7 +397,14 @@ pub list :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Resul
     Fault,
     (Array(Node), Cursor)
 ) {
-    (read, close, p) => more(read, close, p, []),
+    (read, close, p) => more(read, close, p, [], false),
+}
+
+pub patterns :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Result(
+    Fault,
+    (Array(Node), Cursor)
+) {
+    (read, close, p) => more(read, close, p, [], true),
 }
 
 pub dump :: Node -> Text {

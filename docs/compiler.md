@@ -326,9 +326,9 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 `--opt-level 0` 会关闭常规优化，并且不会生成调试信息。如果我们需要设置断点，就应该单独使用 `--debug` 或 `-g`。调试构建和 Rust 后端都不接受 `--opt-level`。并行生成机器码至少需要级别 `1`，向量化报告至少需要级别 `2`。
 
-整程序构建可执行文件时，`--timings` 会在执行可达性分析后报告编译器移除的内部函数数量和 LLVM IR 字节数。`--function-report` 会统计裁剪前生成的定义。因为后端只会报告实际生成了机器码的函数，所以两份统计中的函数数量可能不同。
+整程序构建可执行文件时，开发者可以用 `--timings` 查看编译器省略了哪些工作。`LLVM early` 会报告跳过的函数体和包装函数数量。`LLVM unreachable` 会报告生成 LLVM IR 后才移除的定义数量和字节数。因为 `--function-report` 需要统计全部定义，所以这个选项会关闭提前裁剪。
 
-我们可以用 `eidosc build . --codegen-units auto --timings` 并行生成机器码。编译器会先完成全程序优化，再调用同一套 LLVM 工具中的 `llvm-split` 拆分位码。我们可以通过 `LLVM_SPLIT` 指定工具路径。默认值 `1` 会保留串行构建。`auto` 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。
+我们可以用 `eidosc build . --codegen-units auto --timings` 并行生成机器码。当优化级别为 `3`、LLVM IR 至少为 8 MiB，并且没有强制 SIMD 检查时，编译器会先在整个程序上优化全局定义并内联函数，再调用 `llvm-split` 拆分位码。多个进程随后会分别优化各个部分并生成机器码。计时报告会分别列出 `llvmPreOpt`、`llvmSplit` 和 `llvmOpt`。其他并行构建仍然会先完成全部优化，再拆分位码。我们可以通过 `LLVM_SPLIT` 指定工具路径。默认值 `1` 会保留串行构建。`auto` 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。
 
 并行构建只支持经过优化的 LLVM 可执行文件，并且不能与 `--incremental`、`--adaptive`、`--sanitize`、`--function-report` 或 `--vector-report` 同时使用。
 

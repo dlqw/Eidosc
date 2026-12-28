@@ -1,4 +1,4 @@
-"""Exercise optimized post-opt code generation against a selected compiler."""
+"""Exercise parallel LLVM optimization and code generation against a selected compiler."""
 import argparse
 import json
 import os
@@ -107,6 +107,29 @@ class ParallelCodegenTest(unittest.TestCase):
                     self.assertLess(phases.index("llvmOpt"), phases.index("llvmSplit"))
                     self.assertLess(phases.index("llvmSplit"), phases.index("llc"))
         self.assertFalse(self.artifacts())
+
+    def test_large_executable_optimizes_the_partitions(self):
+        # The emitter writes each byte as a three-byte LLVM escape. A
+        # retained literal crosses the large-module threshold without
+        # generating thousands of otherwise irrelevant declarations.
+        count = 3 * 1024 * 1024
+        self.source.write_text('main :: () => Text.byteLength("' + "x" * count + '");',
+                               encoding="utf8")
+        cold = self.build(2, "--entry-only")
+        self.assertIn("LLVM cache miss", cold)
+        phases = re.findall(r"^build (\w+) [0-9]+ ns$", cold, re.M)
+        for phase in ("llvmPreOpt", "llvmSplit", "llvmOpt", "llc"):
+            self.assertEqual(phases.count(phase), 1, cold)
+        self.assertLess(phases.index("llvmPreOpt"), phases.index("llvmSplit"))
+        self.assertLess(phases.index("llvmSplit"), phases.index("llvmOpt"))
+        self.assertLess(phases.index("llvmOpt"), phases.index("llc"))
+        self.assert_program(str(count).encode() + b"\n")
+        self.assertEqual(len(self.artifacts()), 2)
+        hit = self.build(2, "--entry-only")
+        self.assertIn("LLVM cache hit", hit)
+        self.assertNotIn("build llvmPreOpt ", hit)
+        self.assertNotIn("build llvmOpt ", hit)
+        self.assert_program(str(count).encode() + b"\n")
 
     def test_whole_receipt_requires_every_partition(self):
         first = self.build(3)

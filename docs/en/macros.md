@@ -70,6 +70,33 @@ An expression macro receives unevaluated syntax. For a literal, `duplicate` emit
 
 [Hygienic expansion](../../compiler/src/expand.eidos) keeps the generated `saved` distinct from a caller's variable with the same spelling.
 
+## Reuse a view after a model change
+
+`@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
+
+```text
+Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
+
+view :: Player -> Text {
+    (m) => match (m.lyrics) {
+        (true) => m.line,
+        (false) => m.title,
+    },
+}
+
+main :: () {
+    render := @tracked(view);
+    first := Player(false, "Song", "Line", 3);
+    (title, valid) := render(first);
+    next := first with { line = "Next", seconds = 4 };
+    (title, valid(next), valid(next with { lyrics = true }))
+}
+```
+
+This returns `("Song", true, false)`. The first render reads only `lyrics` and `title`. Changing the line or playback time leaves the title valid. Switching to lyrics invalidates it. Call `render` again and replace both the result and the validator. Subsequent checks then use the fields read by the lyrics branch.
+
+Use a pure function of one argument or a lambda. If a helper receives the whole model, a field cannot be compared, or the compiler cannot establish the dependencies, the validator conservatively returns `false`. Rendering still works.
+
 ## Local syntax
 
 The [parser](../../compiler/src/lexer.eidos) balances delimiters and preserves source positions inside `@name{...}`. A macro taking `Syntax(Tokens)` must produce `Syntax(Expr)`.

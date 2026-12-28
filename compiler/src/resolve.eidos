@@ -110,6 +110,8 @@ resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failur
     (Scope(index, decl, locals, api), node, space, called) => {
         name := value(node);
         match {
+            (Names.Value) if (form(node) == Tree.MacroCall && name == "tracked" &&
+                Imports.macroSymbol(index, decl, name) == None) => Ok("#tracked"),
             (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) => {
                 (key, symbol) := Option.toResultElse(
                     fn() { fault(decl, node, "E200", Text.concat(["unknown name ", name])) },
@@ -216,6 +218,11 @@ statement :: (Scope, Array(Tree.Node)) -> Tree.Node -> Result(
 }
 
 macroArgs :: Scope -> Text -> Array(Tree.Node) -> Result(Driver.Failure, Array(Tree.Node)) {
+    (Scope(index, decl, locals, api), "#tracked", [arg]) if (form(arg) == Tree.Variable &&
+        !contains(value(arg), locals)) => {
+        name := lookup(Scope(index, decl, locals, api), arg, Names.Value)?;
+        Ok([Quotes.rename(arg, Text.concat(["::", name]))])
+    },
     (scope, "pack", items) if (size(items) == 2) => {
         target := items.at(0) orelse Tree.Node(Tree.Variable, 0, 0, "", []);
         resolved := lookup(scope, target, Names.Protocol)?;

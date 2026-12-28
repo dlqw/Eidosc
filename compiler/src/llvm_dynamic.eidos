@@ -72,7 +72,7 @@ method :: Llvm.Context -> Ty.Type -> Text -> (Llvm.Code, Text, (Text, Ir.Callee)
         arg := Text.concat([repr, " %x0"]);
         body := match {
             (1) => Ok(
-                Llvm.line(recv, ["%result = tail call fastcc ", abi, " @", target, "(", arg, ")"])
+                Llvm.line(Llvm.refer(recv, target, true), ["%result = tail call fastcc ", abi, " @", target, "(", arg, ")"])
             ),
             (_) => LlvmCalls.capture(ctx, 0, recv, "%result", target, result, [t], [arg], arity - 1),
         }(arity)?;

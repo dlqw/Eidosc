@@ -300,9 +300,9 @@ For frequent edits, try `eidosc build . --opt-level 1 --timings`. The `--opt-lev
 
 `--opt-level 0` disables regular optimization without generating debug information. Use `--debug` or `-g` alone for breakpoints. Debug builds and the Rust backend reject `--opt-level`. Parallel code generation requires level `1` or higher. Vectorization reports require level `2` or higher.
 
-When a whole-program executable build runs reachability analysis, `--timings` reports the number of internal functions and bytes of LLVM IR removed. `--function-report` counts definitions before this step. The backend reports frames only for functions that reach machine code, so the counts can differ.
+Use `--timings` on whole-program executables to distinguish skipped work from later removal. `LLVM early` counts bodies and wrappers skipped before emission. `LLVM unreachable` counts emitted definitions and IR bytes removed later. `--function-report` disables early pruning to measure all definitions.
 
-Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel after whole-program optimization. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
+Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel. At level `3`, with at least 8 MiB of LLVM IR and no required SIMD checks, the compiler performs global cleanup and inlining first. It then partitions the bitcode and runs optimization and code generation on the partitions in parallel. Timings separate `llvmPreOpt`, `llvmSplit` and `llvmOpt`. Other parallel builds complete optimization before splitting. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
 
 Parallel code generation requires an optimized LLVM executable. It excludes `--incremental`, `--adaptive`, `--sanitize`, `--function-report` and `--vector-report`.
 

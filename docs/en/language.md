@@ -104,6 +104,25 @@ firstOr :: match {
 
 `::` binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, `match` lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.
 
+Use `2..` in a positional pattern to discard exactly two slots, just like `_, _`. The count is mandatory because a curried function can return a function.
+
+```text
+keep :: (2.., value, 3..) => value;
+
+later :: i32 -> bool -> Text -> Text {
+    (2..) => fn(text) { text },
+}
+
+main :: () {
+    read := later(1, true);
+    (keep(1, 2, "song", 3, 4, 5), read("title"))
+}
+```
+
+This returns `("song", "title")`. The first function takes six arguments and returns the third. The second takes two and returns a function. Callers still supply and evaluate each argument in order.
+
+Use a positive decimal count in parameter lists, match arms, constructors, tuples or array patterns. To bound expansion, a counted discard cannot extend past position 1,024 of its list. A single `_` still ignores one position. Array tails such as `[first, ..tail]` and named patterns such as `Line { text, .. }` keep their existing meaning.
+
 Once all arguments are available, the program tries branches in source order and patterns from left to right. An optional guard runs only after all patterns in its row match. It must return `bool` and have no effects. The first successful row wins. Bind each name once per row. Use a guard such as `if (x == y)` for equality.
 
 A function that only binds arguments can place the parameter names directly after `::`. These three forms share the same core rule.

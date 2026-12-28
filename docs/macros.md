@@ -70,6 +70,33 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 
 [宏展开器](../compiler/src/expand.eidos)会为模板引入的每个局部绑定分配独立的标识，并且会在定义模块中解析自由名称。插入的 `$x` 会保留调用方的作用域。因此，示例中的两个 `saved` 会分别指向模板的局部绑定和调用方的局部绑定。
 
+## 视图怎样判断上次的结果能否复用
+
+`@tracked(view)` 会根据视图读取的字段生成一个检查函数。我们先用原模型计算视图，再把新模型传给检查函数。
+
+```text
+Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
+
+view :: Player -> Text {
+    (m) => match (m.lyrics) {
+        (true) => m.line,
+        (false) => m.title,
+    },
+}
+
+main :: () {
+    render := @tracked(view);
+    first := Player(false, "Song", "Line", 3);
+    (title, valid) := render(first);
+    next := first with { line = "Next", seconds = 4 };
+    (title, valid(next), valid(next with { lyrics = true }))
+}
+```
+
+这段程序会返回 `("Song", true, false)`。因为第一次调用只读取了 `lyrics` 和 `title`，所以更新歌词和进度后，标题仍然可以复用。程序切换到歌词时，检查函数会返回 `false`。应用需要重新调用 `render`，并且同时保存新的结果和检查函数。下一次检查就会使用歌词分支读取的字段。
+
+开发者可以传入单参数的纯函数或匿名函数。当视图把整个模型交给其他函数、读取了无法比较的字段，或者编译器无法确定依赖时，检查函数会保守地返回 `false`。应用仍然可以正常计算视图。
+
 ## 如何扩展局部语法
 
 [解析器](../compiler/src/lexer.eidos)会检查 `@name{...}` 中的分隔符是否配对，并且会保留词法单元的源码位置。宏会通过 `Syntax(Tokens)` 接收这段输入，并且必须返回 `Syntax(Expr)`。下表列出了[示例](../examples/syntax.eidos)和[标准库](../stdlib/syntax.eidos)可以使用的操作。

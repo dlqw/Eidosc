@@ -159,7 +159,8 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
 }
 
 replace :: Dict.Map(usize, Tree.Node) -> Dict.Map(usize, Text) -> Tree.Node -> Tree.Node {
-    (items, names, n) if (form(n) == Tree.TypedCall || form(n) == Tree.Update) => match {
+    (items, names, n) if (form(n) == Tree.TypedCall || form(n) == Tree.Update ||
+        (form(n) == Tree.Infix && value(n) == "#trackedEq")) => match {
         (Some(block)) => replace(items, names, block),
         (None) => n,
     }(Dict.get(items, start(n))),
@@ -185,11 +186,13 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (world, d, Typing.State(_, _, _, _, facts, _), n) => {
+    (world, d, Typing.State(solver, _, _, _, facts, _), n) => {
         (items, names) := fold(
             match {
                 ((m, ns), Typing.Expansion(at, x, _)) => (Dict.insert(m, at, x), ns),
                 ((m, ns), Typing.Rewrite(at, x)) => (Dict.insert(m, at, x), ns),
+                ((m, ns), Typing.TrackedEquality(expr, ty)) =>
+                    (Dict.insert(m, start(expr), Tracked.equality(world, Solve.resolve(solver, ty), expr)), ns),
                 ((m, ns), Typing.Selected(end, key)) => (m, Dict.insert(ns, end, key)),
                 (m, _) => m,
             },

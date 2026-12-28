@@ -29,6 +29,15 @@ class ApplicationReport(unittest.TestCase):
         self.assertEqual(report["buildNs"], dict(llvmOpt=12, llvmSplit=2, llc=6, objects=21))
         self.assertEqual(report["largestFrames"], [])
 
+    def test_skipped_emission_is_not_late_removal(self):
+        report = summarize(["LLVM early skippedBodies=72 skippedWrappers=12",
+                            "build nativeDemand 21 ns", "LLVM unreachable definitions=2 bytes=16",
+                            "build llvmPreOpt 16 ns", "build llvmSplit 2 ns", "build llvmOpt 24 ns"])
+        self.assertEqual(report["early"], dict(skippedBodies=72, skippedWrappers=12))
+        self.assertEqual(report["unreachable"], dict(definitions=2, irBytes=16))
+        self.assertEqual(report["buildNs"], dict(nativeDemand=21, llvmPreOpt=16, llvmSplit=2, llvmOpt=24))
+        self.assertIsNone(summarize(["LLVM cache hit"])["early"])
+
     def test_generated_definitions_and_omitted_ir_are_distinct(self):
         report = summarize(["function App.view @native.1 irBytes=700 emitNs=3",
                             "build reachability 23 ns",

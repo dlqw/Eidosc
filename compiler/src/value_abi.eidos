@@ -452,24 +452,46 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
 
 // Only the public or address-taken entry needs to materialize incoming
 // register values. Direct Eidos calls target the pointer entry itself.
-pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
-    (f, code, linkage, params, suffix) if (worker(Llvm.values(f))) => {
-        p := Llvm.values(f);
-        rs := Ir.params(Ir.block(body(f), 0));
-        out := Llvm.result(f);
-        start := emit(code, [linkage, out, " @", Llvm.name(f), "(", params, ") {\n"]);
-        saved := fold(fn(c, r) {
-            place := address(p, r);
-            line(c, [place, " = alloca ", repr(f, r), "\n  store ", param(f, r), ", ptr ", place])
-        }, start, Set.toArray(p.inputs));
-        (ready, slot) := match (p.output) {
+pub wrapper :: Llvm.Code -> Text -> Text -> Text -> Array((usize, Text, Text)) -> bool -> Llvm.Code {
+    (code, linkage, name, out, fields, output) => {
+        params := map(match { ((r, t, _)) => concat([t, " ", reg(r)]) }, fields);
+        start := emit(code, [linkage, out, " @", name, "(", join(", ", params), ") {\n"]);
+        saved := fold(match {
+            (c, (_, _, "")) => c,
+            (c, (r, t, place)) => line(c, [
+                place, " = alloca ", t, "\n  store ", t, " ", reg(r), ", ptr ", place
+            ]),
+        }, start, fields);
+        (ready, slot) := match (output) {
             (true) => (line(saved, ["%out.value = alloca ", out]), "%out.value"),
             (false) => (saved, ""),
         };
-        called := invoke(ready, Llvm.name(f), out, "%result", slot, args(f, p.inputs, rs));
-        done := match (p.output) {
+        actual := map(match {
+            ((param, (_, _, ""))) => param,
+            ((_, (_, _, address))) => concat(["ptr ", address]),
+        }, Array.zip(params, fields));
+        called := invoke(ready, name, out, "%result", slot, actual);
+        done := match (output) {
             (true) => line(called, ["%result = load ", out, ", ptr %out.value"]),
             (false) => called,
+        };
+        emit(done, ["  ret ", out, " %result\n}\n"])
+    },
+}
+
+pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (f, code, linkage, _, suffix) if (worker(Llvm.values(f))) => {
+        p := Llvm.values(f);
+        rs := Ir.params(Ir.block(body(f), 0));
+        name := Llvm.name(f);
+        out := Llvm.result(f);
+        fields := map(fn(r) {
+            slot := match (p.inputs.contains(r)) { (true) => address(p, r), (false) => "" };
+            (r, repr(f, r), slot)
+        }, rs);
+        done := match (Llvm.deferred(code, name)) {
+            (true) => Llvm.postpone(code, name, EmitLog.Value(name, out, fields, p.output)),
+            (false) => wrapper(code, linkage, name, out, fields, p.output),
         };
         // A worker with both large inputs and a large result can receive
         // overlapping pointers. It writes only at return, or delegates
@@ -493,7 +515,7 @@ pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
             (false) => (out, inputs),
         };
         emit(done, [
-            "  ret ", out, " %result\n}\ndefine internal fastcc ", t, " @", symbol(f), "(",
+            "define internal fastcc ", t, " @", symbol(f), "(",
             join(", ", entries), ")", suffix, " {\n"
         ])
     },

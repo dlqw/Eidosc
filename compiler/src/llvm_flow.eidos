@@ -513,7 +513,10 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> bool -> bool -> Dic
         b := Llvm.body(f);
         indexed := Array.mapIndexed(fn(i, v) { (show(i), v) }, Ir.blocks(b));
         joins := fold(gather(Llvm.values(f), b), Dict.empty(), indexed);
-        params := join(", ", map(param(f), Ir.params(Ir.block(b, 0))));
+        params := match (ValueAbi.worker(Llvm.values(f))) {
+            (true) => "",
+            (false) => join(", ", map(param(f), Ir.params(Ir.block(b, 0)))),
+        };
         linkage := match {
             (true) => "define fastcc ",
             (false) => "define internal fastcc ",

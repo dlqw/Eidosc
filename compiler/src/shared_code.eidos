@@ -98,9 +98,10 @@ slot :: Llvm.Frame -> (Llvm.Code, Dict.Map(usize, (usize, bool)), Array(Text)) -
             (false) => "ptr @",
         }(tail);
         entry := concat([prefix, target]);
+        marked := Llvm.refer(next, target, !tail);
         match {
-            (true) => (next, Dict.insert(slots, r, (0, true)), values),
-            (false) => (next, Dict.insert(slots, r, (size(values) + 1, tail)), values.append(entry)),
+            (true) => (marked, Dict.insert(slots, r, (0, true)), values),
+            (false) => (marked, Dict.insert(slots, r, (size(values) + 1, tail)), values.append(entry)),
         }(tail && target == Llvm.name(f))
     },
 }
@@ -236,42 +237,25 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> DebugFlow.
             );
             (next, worker, implText) := intern(shape, wanted, definition, unit);
             values := Items.concat([concat(["ptr @", worker])], targets);
-            emit(
-                Llvm.Code(next, saved),
-                [
-                    implText,
-                    "@dict.",
-                    name,
-                    " = private constant [",
-                    show(size(values)),
-                    " x ptr] [",
-                    join(", ", values),
-                    "]\n",
-                    linkage,
-                    result,
-                    " @",
-                    name,
-                    "(",
-                    params,
-                    ") {\n",
-                    "  %output = alloca ",
-                    result,
-                    "\n  call void @",
-                    worker,
-                    "(ptr @dict.",
-                    name,
-                    ", ptr %output, ",
-                    params,
-                    ")\n",
-                    "  %value = load ",
-                    result,
-                    ", ptr %output\n  ret ",
-                    result,
-                    " %value\n}\n"
-                ]
-            )
+            table := emit(Llvm.Code(next, saved), [
+                implText, "@dict.", name, " = private constant [", show(size(values)),
+                " x ptr] [", join(", ", values), "]\n"
+            ]);
+            match (Llvm.deferred(table, name)) {
+                (true) => Llvm.postpone(table, name, EmitLog.Shared(name, worker, result, params)),
+                (false) => wrapper(table, linkage, name, worker, result, params),
+            }
         },
     }(dispatch(f)),
+}
+
+pub wrapper :: Llvm.Code -> Text -> Text -> Text -> Text -> Text -> Llvm.Code {
+    (code, linkage, name, worker, result, params) => emit(code, [
+        linkage, result, " @", name, "(", params, ") {\n",
+        "  %output = alloca ", result, "\n  call void @", worker,
+        "(ptr @dict.", name, ", ptr %output, ", params, ")\n",
+        "  %value = load ", result, ", ptr %output\n  ret ", result, " %value\n}\n"
+    ]),
 }
 
 // Stack slots for aggregate debug values must dominate every iteration.

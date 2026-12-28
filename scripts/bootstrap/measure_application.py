@@ -21,7 +21,7 @@ import tempfile
 
 def summarize(lines):
     phases, functions, frames = {}, {}, {}
-    cache = units = unreachable = None
+    cache = units = unreachable = early = None
     for line in lines:
         if match := re.match(r"build (\w+) (\d+) ns", line):
             phases[match[1]] = int(match[2])
@@ -32,6 +32,8 @@ def summarize(lines):
             frames[match[2]] = int(match[1])
         elif match := re.match(r"codegen units=(\d+)", line):
             units = int(match[1])
+        elif match := re.match(r"LLVM early skippedBodies=(\d+) skippedWrappers=(\d+)", line):
+            early = {"skippedBodies": int(match[1]), "skippedWrappers": int(match[2])}
         elif match := re.match(r"LLVM unreachable definitions=(\d+) bytes=(\d+)", line):
             unreachable = {"definitions": int(match[1]), "irBytes": int(match[2])}
         elif line.startswith("LLVM cache "):
@@ -59,7 +61,7 @@ def summarize(lines):
         "buildNs": phases, "cache": cache, "codegenUnits": units,
         "cacheCounts": {key: int(value) for key, value in
                         re.findall(r"\b(\w+)=(\d+)\b", cache or "")},
-        "unreachable": unreachable, "reportedDefinitions": len(functions),
+        "early": early, "unreachable": unreachable, "reportedDefinitions": len(functions),
         "reportedFrames": len(frames),
         "largestFrames": [
             {"name": owner(key), "symbol": key, "stackBytes": frames[key]}

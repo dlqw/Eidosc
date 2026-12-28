@@ -209,6 +209,52 @@ pub modular :: bool -> Unit {
     (false) => empty(),
 }
 
+// Public monomorphic definitions are externally callable even without
+// a reference from main. Keep their original external fastcc entries.
+pub demand :: Code -> Array(NativePlan.Definition) -> Code {
+    (Code(Unit(d, n, t, info, state, _), xs), definitions) => {
+        (roots, pending) := fold(match {
+            ((seen, work), NativePlan.Definition(name, _, _)) if (Text.startsWith("ed_", name)) =>
+                (Set.insert(seen, name), Cons(name, work)),
+            (acc, _) => acc,
+        }, (Set.empty(), Nil), definitions);
+        log := EmitLog.Live(EmitLog.Demand(roots, Set.empty(), pending, Nil));
+        Code(Unit(d, n, t, info, state, log), xs)
+    },
+}
+
+// Only concrete native definitions need a separate work list. Requests
+// for helpers, including every distinct loan mask, are already interned.
+// Record ordinary entry uses independently from pointer or dictionary uses.
+pub refer :: Code -> Text -> bool -> Code {
+    (Code(Unit(d, n, t, info, state, EmitLog.Live(EmitLog.Demand(seen, entries, todo, wrappers))), xs), name, plain) => {
+        (known, pending) := match (Text.startsWith("native.", name) && !seen.contains(name)) {
+            (true) => (Set.insert(seen, name), Cons(name, todo)),
+            (false) => (seen, todo),
+        };
+        wanted := match (plain) {
+            (true) => Set.insert(entries, name),
+            (false) => entries,
+        };
+        log := EmitLog.Live(EmitLog.Demand(known, wanted, pending, wrappers));
+        Code(Unit(d, n, t, info, state, log), xs)
+    },
+    (code, _, _) => code,
+}
+
+pub deferred :: Code -> Text -> bool {
+    (Code(Unit(_, _, _, _, _, EmitLog.Live(_)), _), name) => !Text.startsWith("ed_", name),
+    (_, _) => false,
+}
+
+pub postpone :: Code -> Text -> EmitLog.Wrapper -> Code {
+    (Code(Unit(d, n, t, info, state, EmitLog.Live(EmitLog.Demand(seen, entries, todo, wrappers))), xs), name, wrapper) => {
+        log := EmitLog.Live(EmitLog.Demand(seen, entries, todo, Cons((name, wrapper), wrappers)));
+        Code(Unit(d, n, t, info, state, log), xs)
+    },
+    (code, _, _) => code,
+}
+
 pub recordCode :: Code -> Code {
     (Code(Unit(d, n, t, info, state, log), xs)) =>
         Code(Unit(d, n, t, info, state, EmitLog.start(log)), xs),

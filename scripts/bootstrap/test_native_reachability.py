@@ -178,11 +178,18 @@ class NativeReachabilityTest(unittest.TestCase):
         project = self.work if "Eidos.toml" in inputs else self.work / "main.eidos"
         self.stage.unlink(missing_ok=True)
         entry = ["--entry-only"] if entry_only else []
-        self.invoke(self.compiler, "build", project, "--standalone", "--offline",
-                    "--no-cache", *entry, *extra, "-o", self.output)
+        result = self.execute(self.compiler, "build", project, "--standalone", "--offline",
+                              "--no-cache", "--timings", *entry, *extra, "-o", self.output)
+        self.stats = result.stderr
         ir = self.stage.read_text(encoding="utf8")
         self.assertIn("define i32 @eidos_main(", ir)
         return ir
+
+    def early_skips(self):
+        found = re.search(rb"LLVM early skippedBodies=(\d+) skippedWrappers=(\d+)", self.stats)
+        self.assertIsNotNone(found, self.stats)
+        self.assertIn(b"build nativeDemand ", self.stats)
+        return tuple(int(n) for n in found.groups())
 
     def test_optimization_levels_and_object_cache(self):
         (self.work / "main.eidos").write_text(DIRECT, encoding="utf8")
@@ -246,6 +253,35 @@ class NativeReachabilityTest(unittest.TestCase):
                 called = set(re.findall(r"call fastcc [^@\n]+@(value\.native\.\d+)\(", ir))
                 self.assertEqual(called, workers)
                 self.assertFalse({name.removeprefix("value.") for name in workers} & funcs.keys())
+                if "--debug" in flags:
+                    self.assertNotIn(b"LLVM early ", self.stats)
+                else:
+                    self.assertEqual(self.early_skips()[1], 2)
+
+    def test_public_entries_are_roots_without_entry_only(self):
+        # The executable also exposes monomorphic fastcc functions. The
+        # external value wrapper must survive, even with no callers.
+        src = "pub " + WIDE + r"""pub unused :: Text -> Wide { (s) => make(s) }
+@tailrec pub left :: i32 -> Wide -> Wide {
+    (0, v) => v,
+    (n, v) => right(n - 1, v),
+}
+@tailrec pub right :: i32 -> Wide -> Wide {
+    (0, v) => v,
+    (n, v) => left(n - 1, v),
+}
+pub main :: () -> Wide { () => left(10000, ("last", 1, 2, 3, 4, 5, 6, 7)) }"""
+        ir = self.compile(src, entry_only=False)
+        self.assertEqual(self.invoke(self.output), b'("last", 1, 2, 3, 4, 5, 6, 7)\n')
+        self.early_skips()
+        funcs = definitions(ir)
+        for name in ("left", "right", "unused", "main"):
+            self.assertRegex(ir, rf"(?m)^define fastcc [^@\n]+@ed_{name}\(")
+        self.assertIn("@value.ed_unused(", funcs["ed_unused"])
+        self.assertNotRegex(ir, r"call [^@\n]+@ed_unused\(")
+        for name in ("left", "right"):
+            self.assertIn("@dict.ed_" + name, funcs["ed_" + name])
+            self.assertIn("musttail call void", funcs["worker.ed_" + name])
 
     def test_exported_entry_retains_its_private_callees(self):
         src = WIDE + r"""@export pub probe :: i32 -> i32 { (n) => direct(make(show(n))) }
@@ -258,6 +294,30 @@ main :: () => 42;"""
         self.assertNotIn("@" + targets[0] + "(", funcs["eidos_main"])
         self.assertEqual(funcs[targets[0]].count("@value.native."), 2)
 
+    def test_callback_address_uses_the_external_pointer_abi(self):
+        src = r"""@repr(C) pub Row :: union { Row(i64,i64,i64,i64,i64,i64,i64,i64) }
+@export pub reverse :: Row -> Row {
+    (Row(a,b,c,d,e,f,g,h)) => Row(h,g,f,e,d,c,b,a),
+}
+@callbackAddress(reverse)
+address :: () ->{IO} Memory.FunctionAddress(Row -> Row);
+@indirect extern "C" call: usize -> Row ->{FFI} Row;
+main :: () => unsafe {
+    p := Memory.functionValue(address());
+    match (call(p, Row(1,2,3,4,5,6,7,8))) {
+        (Row(a,b,c,d,e,f,g,h)) => (a,b,c,d,e,f,g,h),
+    }
+};"""
+        ir = self.compile(src)
+        self.assertEqual(self.invoke(self.output), b'(8, 7, 6, 5, 4, 3, 2, 1)\n')
+        self.assertIn("ptrtoint (ptr @ed_reverse to i64)", ir)
+        funcs = definitions(ir)
+        worker = re.findall(r"call fastcc void @(value\.native\.\d+)\(", funcs["ed_reverse"])
+        self.assertEqual(len(worker), 1)
+        self.assertIn(worker[0], funcs)
+        self.assertNotIn(worker[0].removeprefix("value."), funcs)
+        self.assertGreaterEqual(self.early_skips()[1], 1)
+
     def assert_original_entries(self, ir):
         funcs = definitions(ir)
         workers = {n for n in funcs if n.startswith("value.native.")}
@@ -267,6 +327,7 @@ main :: () => 42;"""
 
     def test_simd_verification_preserves_the_original_entries(self):
         self.assert_original_entries(self.compile(SIMD))
+        self.assertNotIn(b"LLVM early ", self.stats)
         self.assertEqual(self.invoke(self.output), b"(33, [7.0, 7.0, 7.0, 7.0])\n")
 
     def test_explicit_ir_keeps_the_entry(self):
@@ -275,6 +336,31 @@ main :: () => 42;"""
         self.invoke(self.compiler, "build", src, "--emit", "llvm", "--offline",
                     "--no-cache", "-o", self.stage)
         self.assert_original_entries(self.stage.read_text(encoding="utf8"))
+
+    def test_late_adapter_requests_existing_worker(self):
+        # The initial direct call needs only the pointer ABI. A later
+        # adapter calls exactly the same function through its value ABI.
+        src = INDIRECT.replace("chosen(item)", '(direct(make("abc")), chosen(item))')
+        ir = self.compile(src)
+        self.assertEqual(self.invoke(self.output), b"(31, 37)\n")
+        self.assertEqual(self.invoke(self.output, "other"), b"(31, 19)\n")
+        funcs = definitions(ir)
+        direct = re.findall(r"call fastcc i32 @value\.(native\.\d+)\(", ir)
+        common = {n for n in direct if direct.count(n) == 2}
+        self.assertEqual(len(common), 1)
+        for name in common:
+            self.assertIn("@value." + name + "(", funcs[name])
+            self.assertEqual(ir.count("define internal fastcc i32 @value." + name + "("), 1)
+        self.assertGreaterEqual(self.early_skips()[1], 1)
+
+    def test_diagnostics_keep_the_full_emission_pass(self):
+        for flag, marker in (("--function-report", b"function direct @"),
+                             ("--memory-report", b"memory report")):
+            with self.subTest(flag=flag):
+                self.compile(DIRECT, flag)
+                self.assertEqual(self.invoke(self.output), b"37\n")
+                self.assertNotIn(b"LLVM early ", self.stats)
+                self.assertIn(marker, self.stats)
 
     def test_indirect_calls_need_both_adapters_and_wrappers(self):
         ir = self.compile(INDIRECT)
@@ -331,6 +417,28 @@ main :: () => 42;"""
             # It has a slot in the table but no direct caller.
             self.assertNotRegex(ir, r"\bcall [^@\n]*@" + re.escape(name) + r"\(")
 
+    def test_tail_call_keeps_the_dictionary_without_an_ordinary_entry(self):
+        src = WIDE + r"""@tailrec left :: i32 -> Wide -> Wide {
+    (0, v) => v,
+    (n, v) => right(n - 1, v),
+}
+@tailrec right :: i32 -> Wide -> Wide {
+    (0, v) => v,
+    (n, v) => left(n - 1, v),
+}
+main :: () => left(10000, ("last", 1, 2, 3, 4, 5, 6, 7));"""
+        ir = self.compile(src)
+        self.assertEqual(self.invoke(self.output), b'("last", 1, 2, 3, 4, 5, 6, 7)\n')
+        # Only left has a normal caller. Both workers must remain callable
+        # through the other one's dictionary, including on the back edge.
+        names = set(re.findall(r"ptr @dict\.(native\.\d+)\]", ir))
+        self.assertEqual(len(names), 2)
+        funcs = definitions(ir)
+        self.assertEqual(len(names & funcs.keys()), 1)
+        for name in names:
+            self.assertIn("musttail call void", funcs["worker." + name])
+        self.assertEqual(self.early_skips()[1], 1)
+
     def test_borrowed_shared_workers(self):
         ir = self.compile(BORROWED_WORKERS, "--specialization-budget", "0")
         self.assertEqual(self.invoke(self.output), b'(6, 5, "north!", "east?")\n')
@@ -366,6 +474,8 @@ main :: () => 42;"""
         # retain one argument. The caller in main retains both.
         borrowed = [("0",), ("1",), ()]
         self.assertCountEqual(self.release_masks(ir), borrowed)
+        skipped = self.early_skips()[0]
+        self.assertGreaterEqual(skipped, 1)
 
         # A fourth call consumes its arguments and must keep the base
         # version alongside all three borrowed variants.
@@ -376,6 +486,7 @@ main :: () => 42;"""
         self.assertEqual(self.invoke(self.output),
                          b'((54, "blue!"), (54, "red."), 67, "north!", "south?x", 23)\n')
         self.assertCountEqual(self.release_masks(ir), borrowed + [("0", "1")])
+        self.assertEqual(self.early_skips()[0], skipped - 1)
 
 
 if __name__ == "__main__":

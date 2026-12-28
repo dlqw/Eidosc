@@ -239,6 +239,13 @@ profiled :: Llvm.Context -> Llvm.Code -> NativePlan.Definition ->{IO} Result(Ir.
 prepare :: bool -> Llvm.Context -> Llvm.Code -> Option(List((Text, Llvm.Request))) -> Partitions ->{IO} Result(
     Ir.Error, (Llvm.Code, Partitions)
 ) {
+    (profile, ctx, Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace,
+        EmitLog.Live(EmitLog.Demand(seen, entries, Cons(target, rest), wrappers))), out), pending, units) => {
+        log := EmitLog.Live(EmitLog.Demand(seen, entries, rest, wrappers));
+        unit := Llvm.Unit(defs, names, todo, debug, trace, log);
+        (next, text) := Llvm.finish(body(ctx, begin(unit), target, target, [])?);
+        prepare(profile, ctx, Llvm.Code(next, out.append(text)), pending, units)
+    },
     (profile, ctx, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), Some(later), units) => prepare(
         profile, ctx, Llvm.Code(Llvm.Unit(defs, names, later, debug, trace, log), out), None, units
     ),
@@ -263,6 +270,39 @@ prepare :: bool -> Llvm.Context -> Llvm.Code -> Option(List((Text, Llvm.Request)
     },
 }
 
+// Routes discovered in adapters and later loaned callers are now complete.
+// Only materialize an ordinary ABI entry if it actually has a caller.
+finishDemand :: Llvm.Code -> usize -> bool ->{IO} Llvm.Code {
+    (Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace,
+        EmitLog.Live(EmitLog.Demand(seen, entries, _, wrappers))), out), total, timed) => {
+        unit := Llvm.Unit(defs, names, todo, debug, trace, EmitLog.Off);
+        linkage := "define internal fastcc ";
+        (chunks, omitted) := fold(match {
+            ((xs, n), (name, _)) if (!entries.contains(name)) => (xs, n + 1),
+            ((xs, n), (_, request)) => {
+                start := begin(Llvm.empty());
+                block := match (request) {
+                    (EmitLog.Value(name, t, fields, output)) =>
+                        ValueAbi.wrapper(start, linkage, name, t, fields, output),
+                    (EmitLog.Shared(name, worker, t, params)) =>
+                        SharedCode.wrapper(start, linkage, name, worker, t, params),
+                };
+                (_, text) := Llvm.finish(block);
+                (xs.append(text), n)
+            },
+        }, (out, 0), List.toArray(List.reverse(wrappers)));
+        _ := match (timed) {
+            (true) => Console.errorText(Text.concat([
+                "LLVM early skippedBodies=", show(total - Set.size(seen)),
+                " skippedWrappers=", show(omitted), "\n"
+            ])),
+            (false) => true,
+        };
+        Llvm.Code(unit, chunks)
+    },
+    (code, _, _) => code,
+}
+
 entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, NativePlan.Instance(key, sig, env)) => {
         name := NativePlan.symbol(Llvm.plan(ctx), 0, NativePlan.Instance(key, sig, env))?;
@@ -270,7 +310,7 @@ entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Ll
         t := Storage.physical(Llvm.storage(ctx), Adapters.empty(), out);
         repr := ty(ctx, 0, t)?;
         start := emit(
-            code,
+            Llvm.refer(code, name, true),
             [
                 "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n  %result = call fastcc ",
                 repr,
@@ -585,15 +625,26 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                     (NativeMemo.Disabled) => runtime,
                     (_) => Llvm.recordCode(runtime),
                 };
+                // A closed executable has no unseen module consumers. Debug,
+                // SIMD and diagnostic modes still require the full definition set.
+                early := match (cache, Llvm.trace(initial)) {
+                    (NativeMemo.Disabled, MemoryTrace.Off) =>
+                        executable && !split && !profile && !DebugMeta.enabled(debug) && isEmpty(needs),
+                    (_, _) => false,
+                };
                 (code, table) := match (profile) {
                     (true) => Ok((Array.tryFold(profiled(ctx), initial, NativePlan.definitions(plan))?, NativeFragments.empty())),
+                    (_) if (early) => Ok((Llvm.demand(initial, NativePlan.definitions(plan)), NativeFragments.empty())),
                     (false) => NativeFragments.generate(store, cache, ctx, initial, definition(ctx)),
                 }?;
                 partitions := match (split) {
                     (true) => groups(plan, code),
                     (false) => Whole,
                 };
-                helpersAt := BuildTime.phase(emitAt, "functions");
+                helpersAt := match (early) {
+                    (true) => emitAt,
+                    (false) => BuildTime.phase(emitAt, "functions"),
+                };
                 wrappers := Array.tryFold(exported(mode, ctx), code, NativePlan.exports(m))?;
                 provided := Array.tryFold(LlvmHost.provide(ctx), wrappers, services)?;
                 start := match {
@@ -612,7 +663,8 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                 marked := match (start) {
                     (Llvm.Code(u, out)) => Llvm.Code(Llvm.mark(u, size(out), "", "", []), out),
                 };
-                (all, prepared) := prepare(profile, ctx, marked, Some(Nil), partitions)?;
+                (rendered, prepared) := prepare(profile, ctx, marked, Some(Nil), partitions)?;
+                all := finishDemand(rendered, size(NativePlan.definitions(plan)), before != None);
                 units := match (prepared) {
                     (Whole) => [],
                     (Modules(table)) => LlvmParts.partition(Dict.values(table), all),
@@ -621,7 +673,10 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                     (true) => "rc_parallel.ll",
                     (false) => "rc_local.ll",
                 }(Llvm.known(all, "async.used"));
-                _ := BuildTime.phase(helpersAt, "helpers");
+                _ := BuildTime.phase(helpersAt, match (early) {
+                    (true) => "nativeDemand",
+                    (false) => "helpers",
+                });
                 final := snippet(all, rc);
                 Ok((final, needs, units, NativeMemo.Planned(proof, NativeMemo.capture(cache, final, units, table))))
             },

@@ -334,6 +334,20 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
 ) {
     (_, _, _, budget, n) if (form(n) == Tree.Quote || form(n) == Tree.Group) => Ok((budget, n)),
     (Engine(index, m, world), d, depth, budget, n) if (
+        form(n) == Tree.MacroCall && value(n) == "#tracked"
+    ) => {
+        // The referenced declaration may change without changing this
+        // call. Always regenerate from this revision's resolved index.
+        match (depth >= 48) {
+            (true) => Err(fault(d, n, "E503", "macro expansion depth exceeds 48")),
+            (false) => {
+                output := Tracked.expand(index, world, d, n)?;
+                (next, item) := generated(d, n, budget, output)?;
+                visit(Engine(index, m, world), d, depth + 1, next, item)
+            },
+        }
+    },
+    (Engine(index, m, world), d, depth, budget, n) if (
         form(n) == Tree.MacroCall && ordinary(value(n)) == false
     ) => {
         name := key(value(n));

@@ -1,8 +1,9 @@
 use Result.mapError;
 use Text.concat;
 
-// A single opt invocation retains whole-program optimization. Only the
-// optimized bitcode is partitioned, and the linker always sees index order.
+// Small programs and explicit SIMD checks use the whole pipeline before
+// splitting. Large O3 executables get global cleanup and inlining before
+// running the expensive function passes in parallel. Preserve link order.
 Plan :: union { Serial, Split(Text, Text, i32) }
 
 available :: Text -> i32 {
@@ -94,12 +95,45 @@ parallel :: Text -> Array(Text) -> Array((Text, Text)) ->{IO} Result(Driver.Fail
     },
 }
 
-compile :: ModuleBuild.Tools -> Plan -> Array(Text) -> Text -> bool -> bool -> Option(u64) ->{IO} Result(Driver.Failure, ()) {
-    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), mode, outputs, source, vector, skip, before) => {
+// Limit the instruction window considered by SLP in very large basic
+// blocks, without disabling loop or straight-line vectorization. Probe
+// the installed tool: the scheduling knob is not part of the stable CLI.
+budget :: Text -> Text -> Array(Text) ->{IO} Array(Text) {
+    (dir, opt, switches) => match (Artifact.capture(opt, ["--help-hidden"], concat([dir, "/version"]))) {
+        (Ok(help)) if (Text.contains("--slp-schedule-budget=", help)) =>
+            switches.append("-slp-schedule-budget=512"),
+        (_) => switches,
+    },
+}
+
+prepass :: Text -> Text {
+    ("-passes=default<O3>") => Text.concat([
+        "-passes=globaldce,function(sroa,early-cse,simplifycfg),",
+        "ipsccp,globalopt,always-inline,cgscc(inline),globaldce"
+    ]),
+    (other) => other,
+}
+
+compile :: ModuleBuild.Tools -> Plan -> Array(Text) -> Text -> bool -> bool -> bool -> Option(u64) ->{IO}
+    Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), mode, outputs, source, vector, skip, eligible, before) => {
         mapError(e => Driver.Failure(1, Location.error(ll, show(e))), File.writeAllText(ll, source))?;
         written := BuildTime.phase(before, "llvmWrite");
-        Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
-        optimized := BuildTime.phase(written, "llvmOpt");
+        large := eligible && Text.byteLength(source) >= 8388608 && contains("-passes=default<O3>", switches);
+        staged := large && size(outputs) > 1;
+        local := match (large) {
+            (true) => budget(dir, opt, switches),
+            (false) => switches,
+        };
+        whole := match (staged) {
+            (true) => map(prepass, switches),
+            (false) => local,
+        };
+        Driver.tool(opt, Items.concat(whole, [ll, "-o", bc]))?;
+        optimized := BuildTime.phase(written, match (staged) {
+            (true) => "llvmPreOpt",
+            (false) => "llvmOpt",
+        });
         match (vector) {
             (true) => Remarks.write(concat([bc, ".yaml"])),
             (false) => Ok(()),
@@ -116,8 +150,16 @@ compile :: ModuleBuild.Tools -> Plan -> Array(Text) -> Text -> bool -> bool -> O
                 Driver.tool(split, ["-j", show(count), "-o", prefix, bc])?;
                 ready := BuildTime.phase(optimized, "llvmSplit");
                 inputs := map(i => concat([prefix, show(i)]), Items.indices(outputs));
-                parallel(llc, args, Array.zip(inputs, outputs))?;
-                _ := BuildTime.phase(ready, "llc");
+                (modules, start) := match (staged) {
+                    (false) => Ok((inputs, ready)),
+                    (true) => {
+                        paths := map(p => concat([p, ".bc"]), inputs);
+                        parallel(opt, local, Array.zip(inputs, paths))?;
+                        Ok((paths, BuildTime.phase(ready, "llvmOpt")))
+                    },
+                }?;
+                parallel(llc, args, Array.zip(modules, outputs))?;
+                _ := BuildTime.phase(start, "llc");
                 Ok(())
             },
         }
@@ -155,7 +197,10 @@ build :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Te
             (Some(_)) => Ok(()),
             (None) => compile(
                 ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
-                mode, objects, source, flags.contains("--vector-report"), llvm && isEmpty(needs), before
+                mode, objects, source, flags.contains("--vector-report"), llvm && isEmpty(needs),
+                isEmpty(needs) && !llvm && !assembly && !flags.contains("--vector-report") &&
+                    !flags.contains("--sanitize") && (Dict.get(flags, "--emit") orelse "exe") == "exe",
+                before
             ),
         }?;
         linking := BuildTime.phase(before, "objects");
@@ -191,6 +236,7 @@ pub run :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(
                 _ := Array.tryMap(match {
                     ((i, path)) => {
                         _ := File.remove(concat([dir, "/part.", show(i)]));
+                        _ := File.remove(concat([dir, "/part.", show(i), ".bc"]));
                         _ := File.remove(path);
                         Ok(())
                     },

@@ -125,6 +125,14 @@ operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                 next := unify(scope, node, second, left, right)?;
                 t := resolve(next, left);
                 match {
+                    (_) if (op == "#trackedEq") => {
+                        // A lambda's receiver can remain pending until the
+                        // surrounding application supplies its model type.
+                        result := Ty.Name("bool");
+                        disabled := SyntaxValues.node(node, Tree.Literal, "false", []);
+                        checked := Typing.fact(next, disabled, result);
+                        Ok((Typing.note(checked, Typing.TrackedEquality(node, t)), result))
+                    },
                     (_) if (op == "&&" || op == "||") => Ok(
                         (unify(scope, node, next, Ty.Name("bool"), t)?, t)
                     ),

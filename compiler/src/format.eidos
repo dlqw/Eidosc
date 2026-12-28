@@ -34,6 +34,7 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     ("..", "}") => true,
+    (p, "..") if (p != "" && Array.all(c => c >= 48 && c <= 57, Text.bytes(p))) => false,
     (p, t) if (
         contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
             t,
