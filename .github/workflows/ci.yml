@@ -86,6 +86,12 @@ jobs:
         shell: bash
         run: |
           python scripts/bootstrap/native_stages.py "$RUNNER_TEMP/sdk/bin/${{ matrix.binary }}" "${{ matrix.target }}" "$RUNNER_TEMP/rebuilt"
+      - name: Check command-line and editor formatting
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_formatter_alignment.py "$compiler" -v
+          python -B scripts/bootstrap/test_lsp_format.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v
       - name: Run the inventory project
         shell: bash
         env:

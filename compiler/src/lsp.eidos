@@ -20,8 +20,9 @@ notify :: State -> Text -> Json.Value ->{IO} (State, Array(Text), Option(bool)) 
     (state, "exit", _) => (state, [], Some(false)),
     (Running(docs, sessions, old, enabled), method, params) => match {
         (Err(e)) => (Running(docs, sessions, old, enabled), [log(e)], None),
-        (Ok(None)) => (Running(docs, sessions, old, enabled), [], None),
-        (Ok(Some(next))) => {
+        (Ok(Editor.Unchanged)) => (Running(docs, sessions, old, enabled), [], None),
+        (Ok(Editor.BufferOnly(next))) => (Running(next, sessions, old, enabled), [], None),
+        (Ok(Editor.Refresh(next))) => {
             projects := Editor.projects(next, sessions);
             (after, notes) := LspReports.refresh(next, projects, old);
             (Running(next, projects, after, enabled), notes, None)
@@ -82,21 +83,6 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
         }(Rpc.supports(method));
         (Running(docs, sessions, old, enabled), [reply], None)
     },
-}
-
-pub format :: Editor.Documents -> Text -> Result(Text, Text) {
-    (docs, id) => match {
-        (None) => Err("file not open"),
-        (Some(Editor.Buffer(_, _, doc))) => {
-            s := LspText.text(doc);
-            match {
-                (Ok(formatted)) if (formatted != s) => Ok(
-                    Rpc.array([LspText.edit(doc, 0, Text.byteLength(s), formatted)])
-                ),
-                (_) => Ok("[]"),
-            }(Format.source(Source.fromText(id, s)))
-        },
-    }(Editor.buffer(docs, id)),
 }
 
 pub serve :: Service ->{IO} Process.Status {

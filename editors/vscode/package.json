@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {
@@ -137,6 +137,20 @@
         "title": "Fix All Safe Syntax Errors",
         "icon": "$(lightbulb)",
         "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.formatDocument",
+        "category": "Eidos",
+        "title": "Format Document",
+        "icon": "$(whole-word)",
+        "enablement": "editorLangId == eidos && resourceScheme == file && !editorReadonly"
+      },
+      {
+        "command": "eidos.formatSelection",
+        "category": "Eidos",
+        "title": "Format Selection",
+        "icon": "$(selection)",
+        "enablement": "editorLangId == eidos && resourceScheme == file && !editorReadonly && editorHasSelection && !editorHasMultipleSelections"
       },
       {
         "command": "eidos.interpret",
@@ -281,6 +295,14 @@
           "group": "0@2"
         },
         {
+          "command": "eidos.formatDocument",
+          "group": "0@4"
+        },
+        {
+          "command": "eidos.formatSelection",
+          "group": "0@5"
+        },
+        {
           "command": "eidos.interpret",
           "group": "1@3"
         },
@@ -343,6 +365,14 @@
           "when": "editorLangId == eidos && resourceScheme == file"
         },
         {
+          "command": "eidos.formatDocument",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.formatSelection",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
           "command": "eidos.interpret",
           "when": "editorLangId == eidos && resourceScheme == file"
         },
@@ -376,6 +406,36 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute path to eidosc. Quick Setup uses this compiler if set. Otherwise it uses the bundled compiler with workspace library sources when available."
+        },
+        "eidos.format.align": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Align adjacent bindings, fields, branches and comments. Leave unset to use align in eidosfmt.toml."
+        },
+        "eidos.format.maxPadding": {
+          "type": "integer",
+          "default": 12,
+          "minimum": 0,
+          "maximum": 40,
+          "scope": "language-overridable",
+          "description": "Maximum spaces added for alignment. Zero disables alignment. Leave unset to use max_padding in eidosfmt.toml."
+        },
+        "eidos.format.lineWidth": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 40,
+          "maximum": 240,
+          "scope": "language-overridable",
+          "description": "Target line width in columns. Leave unset to use line_width in eidosfmt.toml."
+        },
+        "eidos.format.indentWidth": {
+          "type": "integer",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 8,
+          "scope": "language-overridable",
+          "description": "Spaces per indentation level. Leave unset to use indent_width in eidosfmt.toml."
         },
         "eidos.inlayHints": {
           "type": "boolean",

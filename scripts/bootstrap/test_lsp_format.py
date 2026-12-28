@@ -1,0 +1,232 @@
+"""Exercise formatting through the stdio language server, including unsaved documents."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+from test_maintenance import rpc
+
+
+ROOT = Path(__file__).resolve().parents[2]
+UNTITLED = "untitled:Untitled-1"
+
+
+def units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def span(row, start, end_row, end):
+    return {"start": {"line": row, "character": start},
+            "end": {"line": end_row, "character": end}}
+
+
+def opened(text, uri=UNTITLED):
+    return rpc("textDocument/didOpen", {"textDocument": {
+        "uri": uri, "version": 1, "text": text, "languageId": "eidos"}})
+
+
+def change(version, text, region=None):
+    edit = {"text": text}
+    if region is not None:
+        edit["range"] = region
+    return rpc("textDocument/didChange", {"textDocument": {"uri": UNTITLED, "version": version},
+                                          "contentChanges": [edit]})
+
+
+def format_request(number, region=None, uri=UNTITLED, **config):
+    options = {"tabSize": 8, "insertSpaces": True}
+    if config:
+        options["eidos"] = config
+    args = {"textDocument": {"uri": uri}, "options": options}
+    if region is not None:
+        args["range"] = region
+    return rpc("textDocument/" + ("rangeFormatting" if region else "formatting"), args, number)
+
+
+class LspFormat(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="eidos language server ")
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.env = dict(os.environ, EIDOS_SYSROOT=str(ROOT), EIDOS_RUNTIME_ROOT=str(self.runtime),
+                        LOCALAPPDATA=folder.name, XDG_CACHE_HOME=folder.name)
+
+    def session(self, *requests, service=False):
+        params = {"capabilities": {}, "initializationOptions": {"compilerService": service}}
+        data = rpc("initialize", params, 0) + b"".join(requests)
+        data += rpc("shutdown", number=99) + rpc("exit")
+        proc = subprocess.run([self.compiler, "lsp"], input=data, cwd=self.root,
+                              env=self.env, capture_output=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        messages = [json.loads(m) for m in re.split(rb"Content-Length: \d+\r\n\r\n", proc.stdout) if m]
+        replies = {m["id"]: m for m in messages if "id" in m}
+        providers = replies[0]["result"]["capabilities"]
+        self.assertTrue(providers["documentFormattingProvider"])
+        self.assertTrue(providers["documentRangeFormattingProvider"])
+        return replies
+
+    def apply(self, text, reply, region=None):
+        lines = text.splitlines(keepends=True)
+        if not lines or text.endswith(("\n", "\r")):
+            lines.append("")
+
+        def offset(point):
+            row, col = point["line"], point["character"]
+            self.assertLess(row, len(lines))
+            line = lines[row].rstrip("\r\n")
+            self.assertLessEqual(col, units(line))
+            prefix = line.encode("utf-16-le")[:col * 2].decode("utf-16-le")
+            return sum(map(len, lines[:row])) + len(prefix)
+
+        lower, upper = (offset(region["start"]), offset(region["end"])) if region else (0, len(text))
+        chunks, cursor = [], 0
+        for edit in reply["result"]:
+            start, end = offset(edit["range"]["start"]), offset(edit["range"]["end"])
+            self.assertLessEqual(max(lower, cursor), start)
+            self.assertLessEqual(start, end)
+            self.assertLessEqual(end, upper)
+            self.assertNotEqual(text[start:end], edit["newText"])
+            chunks.extend([text[cursor:start], edit["newText"]])
+            cursor = end
+        return "".join(chunks) + text[cursor:]
+
+    def test_selected_lines_and_crlf(self):
+        text = 'main::(){\r\n x:=1;\r\nname:="🎵";\r\n (x,name)\r\n}\r\n'
+        region = span(1, 0, 3, 0)
+        full = 'main :: () {\r\n    x := 1;\r\n    name := "🎵";\r\n    (x, name)\r\n}\r\n'
+        replies = self.session(opened(text), format_request(1, region, align=False),
+                               format_request(2, align=False), change(2, full),
+                               format_request(3, align=False), format_request(4, region, align=False))
+        self.assertEqual(self.apply(text, replies[1], region),
+                         'main::(){\r\n    x := 1;\r\n    name := "🎵";\r\n (x,name)\r\n}\r\n')
+        self.assertEqual(self.apply(text, replies[2]), full)
+        self.assertEqual(replies[3]["result"], [])
+        self.assertEqual(replies[4]["result"], [])
+
+    def test_cli_parity_with_comments_and_wrapping(self):
+        text = ('main::(){\r\n'
+                'a:="🎵 // here"; // 歌词\r\n'
+                'longer:=f"{a} := 🎵"; // 原文\r\n'
+                'pair:=(a,longer,"12345678901234567890","12345678901234567890");\r\n'
+                'pair\r\n}\r\n')
+        path = self.root / "compare.eidos"
+        path.write_bytes(text.encode())
+        proc = subprocess.run([self.compiler, "fmt", path, "--stdout", "--offline", "--line-width", "40",
+                               "--indent-width", "3", "--max-padding", "5"], cwd=self.root,
+                              env=self.env, capture_output=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        expected = proc.stdout.decode().replace("\r\n", "\n").replace("\n", "\r\n")
+        settings = dict(lineWidth=40, indentWidth=3, maxPadding=5)
+        region = span(3, 0, 4, 0)
+        replies = self.session(opened(text), format_request(1, **settings),
+                               format_request(2, region, **settings), change(2, expected),
+                               format_request(3, **settings))
+        self.assertEqual(self.apply(text, replies[1]), expected)
+        self.assertIn('f"{a} := 🎵"', expected)
+        self.assertRegex(expected, r"   pair +:= \(\r\n")
+        start, end = expected.index("   pair "), expected.index("\r\n   pair\r\n")
+        partial = text[:text.index("pair:=")] + expected[start:end] + "\r\npair\r\n}\r\n"
+        self.assertEqual(self.apply(text, replies[2], region), partial)
+        self.assertEqual(replies[3]["result"], [])
+
+    def test_utf16_columns_and_incremental_changes(self):
+        prefix = 'main::(){ ("🎧",'
+        text = prefix + "1+2) }"
+        start = units(prefix)
+        region = span(0, start, 0, start + 3)
+        inside_emoji = start - 3
+        replies = self.session(opened(text), format_request(1, region),
+                               format_request(2, span(0, inside_emoji, 0, start)),
+                               format_request(3, span(0, start, 0, 1)),
+                               format_request(4, span(0, 0, 1, 0)),
+                               change(2, "1 + 2", region), change(1, text),
+                               format_request(5, span(0, start, 0, start + 5)))
+        self.assertEqual(self.apply(text, replies[1], region), prefix + "1 + 2) }")
+        self.assertEqual(replies[1]["result"], [
+            {"range": span(0, start + 1, 0, start + 2), "newText": " + "}])
+        for number in (2, 3, 4):
+            self.assertEqual(replies[number]["error"]["code"], -32602)
+        self.assertEqual(replies[5]["result"], [])
+
+    def test_unsaved_no_newline_and_invalid_code(self):
+        text = "main::()=>1+2;"
+        region = span(0, 0, 0, len(text))
+        replies = self.session(opened(text), format_request(1, region), format_request(2),
+                               change(2, "main :: () {"), format_request(3),
+                               format_request(4, span(0, 0, 0, 10)),
+                               rpc("textDocument/didClose", {"textDocument": {"uri": UNTITLED}}),
+                               format_request(5))
+        self.assertEqual(self.apply(text, replies[1], region), "main :: () => 1 + 2;")
+        self.assertEqual(self.apply(text, replies[2]), "main :: () => 1 + 2;\n")
+        self.assertEqual(replies[3]["result"], [])
+        self.assertEqual(replies[4]["result"], [])
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+
+    def test_configuration_and_buffer_precedence(self):
+        path = self.root / "src" / "example file.eidos"
+        path.parent.mkdir()
+        path.write_bytes(b"main :: () => 42;\n")
+        uri = path.as_uri()
+        (self.root / "eidosfmt.toml").write_text("align = false\nindent_width = 2\n", encoding="utf8")
+        text = "main::(){\nx:=1;\ncount:=2;\nx+count\n}\n"
+        region = span(1, 0, 3, 0)
+        replies = self.session(opened(text, uri), format_request(1, uri=uri),
+                               format_request(2, region, uri, indentWidth=3, align=True),
+                               format_request(3, uri=uri, align=True, maxPadding=0),
+                               format_request(4, uri=uri, align=False, maxPadding=20),
+                               opened(text), format_request(5, align=False))
+        self.assertEqual(self.apply(text, replies[1]), "main :: () {\n  x := 1;\n  count := 2;\n  x + count\n}\n")
+        self.assertEqual(self.apply(text, replies[2], region),
+                         "main::(){\n   x     := 1;\n   count := 2;\nx+count\n}\n")
+        for number in (3, 4):
+            self.assertEqual(replies[number]["result"], replies[1]["result"])
+        self.assertIn("\n    x := 1;\n", self.apply(text, replies[5]))
+        self.assertEqual(path.read_bytes(), b"main :: () => 42;\n")
+
+    def test_invalid_options_and_config_isolation(self):
+        path = self.root / "example.eidos"
+        (self.root / "eidosfmt.toml").write_text("line_width = 0\n", encoding="utf8")
+        text = "main::()=>42;"
+        options = [{"align": 1}, {"maxPadding": -1}, {"maxPadding": 41}, {"indentWidth": 0},
+                   {"indentWidth": 9}, {"lineWidth": 39}, {"lineWidth": 241}, {"lineWidth": "100"}]
+        requests = [format_request(i, **opts) for i, opts in enumerate(options, 1)]
+        replies = self.session(opened(text), *requests, format_request(9, lineWidth=40),
+                               opened(text, path.as_uri()), format_request(10, uri=path.as_uri()))
+        for number in [*range(1, len(options) + 1), 10]:
+            self.assertEqual(replies[number]["error"]["code"], -32602)
+        self.assertEqual(self.apply(text, replies[9]), "main :: () => 42;\n")
+
+    def test_virtual_documents_do_not_block_existing_build_output(self):
+        path, output = self.root / "input.eidos", self.root / "result.ll"
+        other = self.root / "other.eidos"
+        path.write_bytes(b"main :: () => 42;\n")
+        other.write_bytes(b"main :: () => 123;\n")
+        output.write_bytes(b"previous output\n")
+        # A long virtual name is a valid URI, but cannot be stat'ed as a file.
+        uri = "untitled:" + "z" * 512
+        text = "main::()=>1;"
+        build = {"path": str(path), "args": ["--offline", "--no-cache", "--emit", "llvm"]}
+        replies = self.session(opened(text, uri), format_request(1, uri=uri), opened(text, other.as_uri()),
+                               rpc("eidos/build", dict(build, output=str(output)), 2),
+                               rpc("eidos/build", dict(build, output=str(other)), 3), service=True)
+        self.assertEqual(self.apply(text, replies[1]), "main :: () => 1;\n")
+        self.assertEqual(replies[2]["result"]["status"], 0, replies[2])
+        self.assertIn(b"define ", output.read_bytes())
+        self.assertNotEqual(replies[3]["result"]["status"], 0)
+        self.assertIn("refusing to overwrite source", str(replies[3]["result"]["diagnostics"]))
+        self.assertEqual(other.read_bytes(), b"main :: () => 123;\n")
+        self.assertEqual(path.read_bytes(), b"main :: () => 42;\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("runtime", type=Path)
+    cli, remaining = parser.parse_known_args()
+    LspFormat.compiler = cli.compiler.resolve(strict=True)
+    LspFormat.runtime = cli.runtime.resolve(strict=True)
+    unittest.main(argv=[__file__, *remaining])

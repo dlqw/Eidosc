@@ -204,7 +204,7 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                     (old, Rpc.reply(id, answer(start, "error", 0, (0, 0), 1, [error], [])))
                 },
                 (Ok(project)) => {
-                    open := Dict.keys(buffers);
+                    open := Editor.localFiles(docs);
                     timed := contains("--timings", request.args);
                     // Only prepare the resident native proof for builds
                     // that can consume its archived LLVM fragments.

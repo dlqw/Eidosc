@@ -11,7 +11,7 @@ pub Message :: union {
 }
 
 pub capabilities :: bool -> Text {
-    (enabled) => concat(["{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"", Guide.version(), "\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\",\"refactor.rewrite.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true,\"eidosLibraryDefinitions\":true,\"eidosLibrarySymbols\":true,\"eidosExpansionTrace\":true,\"eidosTestReport\":true,\"eidosCompilerService\":", show(enabled), "},\"documentFormattingProvider\":true}}"])
+    (enabled) => concat(["{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"", Guide.version(), "\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\",\"refactor.rewrite.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true,\"eidosLibraryDefinitions\":true,\"eidosLibrarySymbols\":true,\"eidosExpansionTrace\":true,\"eidosTestReport\":true,\"eidosCompilerService\":", show(enabled), "},\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":true}}"])
 }
 
 pub supports :: Text -> bool {
@@ -27,6 +27,7 @@ pub supports :: Text -> bool {
     ("textDocument/inlayHint") => true,
     ("textDocument/codeAction") => true,
     ("textDocument/formatting") => true,
+    ("textDocument/rangeFormatting") => true,
     ("eidos/syntaxTree") => true,
     ("eidos/librarySymbols") => true,
     (_) => false,

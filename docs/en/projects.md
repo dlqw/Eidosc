@@ -243,6 +243,67 @@ Preview formatting for the station module and check the entire project. The last
 
 The [formatter](../../compiler/src/format.eidos) checks tokens and comments and reparses its output. `--stdout` prints one file or the project entry. `--check` lists differing paths and exits with a nonzero status on differences. Formatting a project affects the entry and local modules only.
 
+### Align nearby code
+
+Starting in 1.11.0, `eidosc fmt` aligns consecutive bindings at the same indentation level. In this example, lining everything up with `lastSuccessfulRefresh` would exceed the default padding limit. The bindings on either side form separate groups.
+
+```eidos
+main :: () {
+    playing := true;
+    queued  := false;
+    lastSuccessfulRefresh := 0;
+    id    := 1;
+    count := 2;
+    (playing, queued, lastSuccessfulRefresh, id, count)
+}
+```
+
+Blank lines, standalone comments and changes in indentation end a group. To keep arguments, fields or list elements on separate lines, put a line break after the opening delimiter or a comma.
+
+| Position | What lines up |
+| --- | --- |
+| Bindings and declarations | `:=` and `::` in separate groups |
+| Typed fields and bindings | The start of the type and the assignment sign, keeping each colon next to its name |
+| Record constructors and `with` updates | The equals sign in `=`, `+=`, `-=`, `*=` and `/=` |
+| Pattern arms and generators | `=>` and `<-` in separate groups |
+| Trailing comments | The opening `//` |
+
+To share settings, create `eidosfmt.toml` next to `Eidos.toml`. These are the defaults.
+
+```toml
+align = true
+max_padding = 12
+line_width = 100
+indent_width = 4
+```
+
+| Setting | Command line | Effect |
+| --- | --- | --- |
+| `align` | `--align` or `--no-align` | Turn alignment on or off. Spacing, indentation and wrapping still apply. |
+| `max_padding` | `--max-padding N` | Limit the total extra spaces per line to 0 through 40. Zero disables alignment. |
+| `line_width` | `--line-width N` | Target 40 to 240 columns. Long strings and comments can still exceed this width. |
+| `indent_width` | `--indent-width N` | Use 1 to 8 spaces per indentation level. |
+
+The formatter starts a new group when alignment would exceed the line width or padding limit. It counts common CJK characters and many emoji as two columns. The actual width depends on the font.
+
+For each source file, the formatter searches upward from its directory through the nearest directory containing `Eidos.toml` or the filesystem root. It reads only the closest `eidosfmt.toml` and uses defaults for omitted keys. Specify `--config FILE` to skip discovery. Individual command-line options override the corresponding settings. Unknown, duplicate or out-of-range settings cause an error before any file is changed.
+
+```powershell
+& $compiler fmt examples/weather --check --max-padding 6
+& $compiler fmt examples/weather/src/station.eidos --stdout --no-align
+& $compiler fmt . --config ./eidosfmt.toml
+```
+
+For scripts, `eidosc fmt -` reads UTF-8 source from standard input and writes the result to standard output. Configuration discovery starts in the working directory. If the input needs formatting, `eidosc fmt - --check` prints `<stdin>` and exits with status 1.
+
+### Format a selection in your editor
+
+In [VS Code](../../editors/vscode/README.md), run `Eidos: Format Document` or `Eidos: Format Selection`. In Neovim, both `eidos.nvim` and `eidosc.nvim` support `:EidosFormat` for the entire buffer and `:3,8EidosFormat` for lines 3 through 8. To format on save, enable `editor.formatOnSave` in VS Code or `format_on_save` in Neovim.
+
+Both editors use unsaved text and project settings. Explicit plugin options override the corresponding project settings. A selection ending in column zero excludes that line. The server parses the entire document and leaves it untouched if it contains a syntax error. If you configured a custom compiler path, select a 1.11.0 SDK with range formatting support.
+
+### Connect a language server
+
 Start `eidosc lsp` over standard input and output. Use `eidos` for the language ID and `.eidos` for the extension.
 
 | Operation | Language server behavior |

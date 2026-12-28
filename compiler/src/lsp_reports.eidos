@@ -176,7 +176,7 @@ clear :: Published -> Array(Text) -> Text -> Array(Text) {
 pub refresh :: Editor.Documents -> Editor.Sessions -> Published ->{IO} (Published, Array(Text)) {
     (Editor.Documents(edits, labels, links, items), Editor.Sessions(projects), Published(old)) => {
         docs := Editor.Documents(edits, labels, links, items);
-        files := Dict.keys(items);
+        files := Editor.localFiles(docs);
         initial := Reports(fold(fn(m, k) { Dict.insert(m, k, []) }, Dict.empty(), files));
         match {
             (Reports(reports)) => {

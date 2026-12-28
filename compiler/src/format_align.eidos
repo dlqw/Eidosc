@@ -1,0 +1,187 @@
+// Operate on the layout engine's original fragments. A quoted token is
+// never scanned for operators. Offsets are UTF-8 bytes, columns are cells.
+use Text.{concat, byteLength, startsWith};
+
+cells :: usize -> usize {
+    (n) if ((n >= 768 && n <= 879) || (n >= 6832 && n <= 6911) ||
+        (n >= 7616 && n <= 7679) || (n >= 8203 && n <= 8207) ||
+        (n >= 8400 && n <= 8447) || (n >= 65024 && n <= 65039) ||
+        (n >= 65056 && n <= 65071)) => 0,
+    (n) if ((n >= 4352 && n <= 4447) || (n >= 11904 && n <= 42191 && n != 12351) ||
+        (n >= 44032 && n <= 55203) || (n >= 63744 && n <= 64255) ||
+        (n >= 65040 && n <= 65049) || (n >= 65072 && n <= 65135) ||
+        (n >= 65281 && n <= 65376) || (n >= 65504 && n <= 65510) ||
+        (n >= 127744 && n <= 129791) || (n >= 131072 && n <= 262141)) => 2,
+    (_) => 1,
+}
+
+@tailrec
+unicode :: Array(u8) -> usize -> usize -> usize -> usize {
+    (bytes, i, value, total) => match (bytes.at(i)) {
+        (None) => total,
+        (Some(b)) => {
+            c: usize = Int.wrapCast(b);
+            next := match {
+                (_) if (c < 128) => c,
+                (_) if (c < 192) => value * 64 + c % 64,
+                (_) if (c < 224) => c % 32,
+                (_) if (c < 240) => c % 16,
+                (_) => c % 8,
+            }(c);
+            more := bytes.at(i + 1) orelse 0;
+            delta := match (more >= 128 && more < 192) {
+                (true) => 0,
+                (false) => cells(next),
+            };
+            unicode(bytes, i + 1, next, total + delta)
+        },
+    },
+}
+
+pub width :: Text -> usize {
+    (text) => {
+        n := Text.scalarCount(text);
+        match (n == byteLength(text)) {
+            (true) => n,
+            (false) => unicode(Text.bytes(text), 0, 0, 0),
+        }
+    },
+}
+
+@tailrec
+blanks :: usize -> Array(u8) -> Text {
+    (0, bytes) => Text.fromBytes(bytes) orelse "",
+    (n, bytes) => blanks(n - 1, bytes.append(32)),
+}
+
+pub spaces :: usize -> Text { (n) => blanks(n, []) }
+
+// Each pass can only insert spaces before a later pass's anchor.
+// A type aligns after its colon. Assignment operators share the column
+// of the final '=' so a regular update can sit beside a compound one.
+Anchor :: union { No, At(Text, usize, usize) }
+Marks :: union { Marks(Anchor, Anchor, Anchor) }
+Row :: union { Row(Text, usize, usize, usize, Marks) }
+
+mark :: Marks -> Text -> usize -> usize -> Marks {
+    (Marks(ty, op, _), s, pos, col) if (startsWith("//", s)) => Marks(ty, op, At("//", pos, col)),
+    (Marks(No, No, c), ":", pos, col) => Marks(At(":", pos + 1, col + 1), No, c),
+    (Marks(ty, No, c), s, pos, col) if (contains(s, ["=", "+=", "-=", "*=", "/="])) =>
+        Marks(ty, At("=", pos, col + byteLength(s) - 1), c),
+    (Marks(ty, No, c), s, pos, col) if (contains(s, [":=", "::", "=>", "<-"])) =>
+        Marks(ty, At(s, pos, col), c),
+    (m, _, _, _) => m,
+}
+
+empty :: () -> Marks { () => Marks(No, No, No) }
+
+Scan :: union { Scan(Array(Text), usize, usize, usize, usize, bool, Marks) }
+
+begin :: () -> Scan { () => Scan([], 0, 0, 0, 0, false, empty()) }
+
+row :: Scan -> Row {
+    (Scan(parts, _, col, indent, _, true, _)) => Row(concat(parts), indent, col, 0, empty()),
+    (Scan(parts, _, col, indent, _, _, marks)) => Row(concat(parts), indent, col, 0, marks),
+}
+
+fragment :: Scan -> Text -> Scan {
+    (Scan(parts, pos, col, indent, depth, skip, marks), s) => {
+        start := col == indent;
+        end := contains(s, [")", "]", "}"]);
+        next := match {
+            (true, _) => depth + 1,
+            (_, true) if (depth > 0) => depth - 1,
+            (_, _) => depth,
+        }(contains(s, ["(", "[", "{"]), end);
+        blocked := skip || (end && depth == 0) || Text.contains("\n", s) || Text.contains("\t", s);
+        anchors := match (!start && depth == 0 && !blocked) {
+            (true) => mark(marks, s, pos, col),
+            (false) => marks,
+        };
+        left := match (start && startsWith(" ", s)) {
+            (true) => indent + byteLength(s),
+            (false) => indent,
+        };
+        Scan(parts.append(s), pos + byteLength(s), col + width(s), left, next, blocked, anchors)
+    },
+}
+
+collect :: (Array(Row), Scan) -> Text -> (Array(Row), Scan) {
+    ((out, current), "\n") => (out.append(row(current)), begin()),
+    ((out, current), "\n\n") => (out.append(row(current)).append(row(begin())), begin()),
+    ((out, current), text) => (out, fragment(current, text)),
+}
+
+anchor :: usize -> Marks -> Anchor {
+    (0, Marks(ty, _, _)) => ty,
+    (1, Marks(_, op, _)) => op,
+    (_, Marks(_, _, comment)) => comment,
+}
+
+pad :: usize -> usize -> Array(Row) -> Row -> Array(Row) {
+    (pass, target, out, Row(text, left, n, extra, marks)) => match (anchor(pass, marks)) {
+        (At(_, at, col)) if (target > col + extra) => {
+            pos := at + extra;
+            delta := target - col - extra;
+            s := concat([Text.slice(text, 0, pos) orelse "", spaces(delta),
+                Text.slice(text, pos, byteLength(text)) orelse ""]);
+            out.append(Row(s, left, n + delta, extra + delta, marks))
+        },
+        (_) => out.append(Row(text, left, n, extra, marks)),
+    },
+}
+
+// 'limit' is the rightmost column every member could reach without
+// exceeding either its padding budget or the configured line width.
+// When a line falls outside that intersection, start a new local run.
+min :: usize -> usize -> usize {
+    (a, b) if (a < b) => a,
+    (_, b) => b,
+}
+
+max :: usize -> usize -> usize {
+    (a, b) if (a > b) => a,
+    (_, b) => b,
+}
+
+Run :: union { Run(Text, usize, usize, usize, Array(Row)) }
+
+initial :: () -> Run { () => Run("", 0, 0, 0, []) }
+
+flush :: usize -> Array(Row) -> Run -> Array(Row) {
+    (pass, out, Run(_, _, target, _, pending)) => fold(pad(pass, target), out, pending),
+}
+
+add :: usize -> usize -> usize -> (Array(Row), Run) -> Row -> (Array(Row), Run) {
+    (pass, columns, gap, (out, Run(key, base, target, limit, pending)), Row(s, left, n, extra, marks)) => {
+        item := Row(s, left, n, extra, marks);
+        match (anchor(pass, marks)) {
+            (At(kind, _, col)) if (n <= columns) => {
+                start := col + extra;
+                room := start + min(gap - extra, columns - n);
+                match (kind == key && left == base && start <= limit && target <= room) {
+                    (true) => (out, Run(key, base, max(target, start), min(limit, room), pending.append(item))),
+                    (false) => (fold(pad(pass, target), out, pending), Run(kind, left, start, room, [item])),
+                }
+            },
+            (_) => (fold(pad(pass, target), out, pending).append(item), initial()),
+        }
+    },
+}
+
+align :: usize -> usize -> Array(Row) -> usize -> Array(Row) {
+    (columns, gap, rows, pass) => {
+        (ready, last) := fold(add(pass, columns, gap), ([], initial()), rows);
+        flush(pass, ready, last)
+    },
+}
+
+pub finish :: bool -> usize -> usize -> Array(Text) -> Text {
+    (false, _, _, parts) => concat(parts),
+    (_, _, 0, parts) => concat(parts),
+    (_, columns, gap, parts) => {
+        (rows, last) := fold(collect, ([], begin()), parts);
+        all := fold(align(columns, gap), rows.append(row(last)), [0, 1, 2]);
+        Text.join("\n", map(match { (Row(s, _, _, _, _)) => s }, all))
+    },
+}

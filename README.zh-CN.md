@@ -15,7 +15,7 @@
 
 例如，[库存程序](examples/inventory/movement/parse.eidos)用 `[id, item, quantity]` 表达了每行必须包含三个字段的规则。编译器会检查长度并取出字段，业务代码只需要决定数量是否有效。我们已经在 [1.10.0 的语言指南](design/language.md#简洁的写法会产生哪些开销)中说明了这项设计原则。
 
-这个仓库已经收录了[自举的 Eidos 编译器](compiler)、[原生运行时](runtime/native)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
+这个仓库已经收录了[自举的 Eidos 编译器](compiler)、[原生运行时](runtime/native)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.zh-CN.md)。
 
 我们在修改代码后可以再次运行 `eidosc check .`。[编译器](docs/compiler.md#如何检查执行能力和重复检查的开销)会跨进程复用上一次成功的检查结果。我们可以加上 `--cache-stats` 查看复用情况。
 

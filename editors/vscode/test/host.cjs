@@ -77,19 +77,26 @@ exports.run = async function () {
         assert(hints.length)
         const rename = await execute('vscode.executeDocumentRenameProvider', uri, at, 'increment')
         assert.equal(rename.get(uri).length, 2)
-        const taskResult = () =>
-            new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(Error('Eidos task did not finish')), 25000)
-                const listener = vs.tasks.onDidEndTaskProcess((event) => {
-                    if (event.execution.task.source !== 'Eidos') return
-                    clearTimeout(timer)
-                    listener.dispose()
-                    resolve(event.exitCode)
+        async function taskResult(action) {
+            let timer, listener
+            try {
+                return await new Promise((resolve, reject) => {
+                    timer = setTimeout(() => reject(Error('Eidos ' + action + ' did not finish')), 25000)
+                    listener = vs.tasks.onDidEndTaskProcess((event) => {
+                        const { source, definition } = event.execution.task
+                        if (source === 'Eidos' && definition.action === action) resolve(event.exitCode)
+                    })
+                    // The shared compiler returns a status without starting a task process.
+                    execute('eidos.' + action).then((status) => {
+                        if (Number.isInteger(status)) resolve(status)
+                    }, reject)
                 })
-            })
-        const checked = taskResult()
-        await execute('eidos.check')
-        assert.equal(await checked, 0)
+            } finally {
+                clearTimeout(timer)
+                listener?.dispose()
+            }
+        }
+        assert.equal(await taskResult('check'), 0)
         await vs.window.showTextDocument(doc)
         await execute('eidos.tree')
         await delay(900)
@@ -141,9 +148,7 @@ exports.run = async function () {
         }
         await execute('workbench.action.revertAndCloseActiveEditor')
         await vs.window.showTextDocument(hello)
-        const tested = taskResult()
-        await execute('eidos.test')
-        assert.equal(await tested, 0)
+        assert.equal(await taskResult('test'), 0)
         for (const [name, source] of [
             ['Console.writeText', 'stdlib/system.eidos'],
             ['Array.get', 'src/builtins.txt'],

@@ -69,6 +69,24 @@ pub path :: Text ->{IO} Result(Text, Text) {
     },
 }
 
+// Local workspace IDs are absolute paths. Keep non-file URIs in a
+// disjoint namespace, without normalizing their spelling or touching disk.
+pub virtual :: Text -> bool { (id) => startsWith("#uri:", id) }
+
+alpha :: u8 -> bool { (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+
+pub document :: Text ->{IO} Result(Text, Text) {
+    (url) => {
+        scheme := split(":", url).at(0) orelse "";
+        valid := alpha(Text.bytes(scheme).at(0) orelse 0) &&
+            Array.all(c => alpha(c) || (c >= 48 && c <= 57) || c == 43 || c == 45 || c == 46, Text.bytes(scheme));
+        match (valid && byteLength(scheme) < byteLength(url) && Unicode.toLower(scheme) != "file") {
+            (true) => Ok(concat(["#uri:", url])),
+            (false) => path(url),
+        }
+    },
+}
+
 hex :: u8 -> u8 {
     (b) if (b < 10) => 48 + b,
     (b) => 55 + b,

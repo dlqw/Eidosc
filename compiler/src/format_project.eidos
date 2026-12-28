@@ -18,14 +18,22 @@ dependency :: Set.Set(Text) -> Project.Unit ->{IO} Result(Text, Set.Set(Text)) {
     ),
 }
 
-format :: Source.Buffer -> Result(Text, Text) {
-    (src) => match {
-        (Ok(text)) => Ok(text),
-        (Err(e)) => Err(Driver.describe(e)),
-    }(Format.source(src)),
+format :: Request -> Source.Buffer ->{IO} Result(Text, Text) {
+    (request, src) => {
+        base := match (request.config) {
+            (Some(path)) => FormatConfig.read(path),
+            (None) if (src.path == "<stdin>") => FormatConfig.forDocument("stdin.eidos"),
+            (None) => FormatConfig.forDocument(src.path),
+        }?;
+        options := FormatConfig.apply(base, request.settings)?;
+        match {
+            (Ok(text)) => Ok(text),
+            (Err(e)) => Err(Driver.describe(e)),
+        }(Format.withOptions(src, options))
+    },
 }
 
-plan :: (Source.Buffer -> Result(Text, Text)) -> (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
+plan :: (Source.Buffer ->{IO} Result(Text, Text)) -> (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
     Text,
     (Set.Set(Text), Array(Edit))
 ) {
@@ -145,14 +153,14 @@ pub rewrite :: (Source.Buffer -> Result(Text, Text)) -> Array(Project.Unit) ->{I
     },
 }
 
-run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
-    (units, "--stdout") => match {
-        (Some(Project.Unit(_, _, _, src, _))) => Ok((format(src)?, 0)),
+run :: Array(Project.Unit) -> Request ->{IO} Result(Text, (Text, u8)) {
+    (units, request) if (request.mode == "--stdout") => match {
+        (Some(Project.Unit(_, _, _, src, _))) => Ok((format(request, src)?, 0)),
         (None) => Err("project has no entry"),
     }(Array.get(units, 0)),
-    (units, mode) => {
+    (units, request) => {
         seen := Array.tryFold(dependency, Set.empty(), units)?;
-        (_, edits) := Array.tryFold(plan(format), (seen, []), units)?;
+        (_, edits) := Array.tryFold(plan(format(request)), (seen, []), units)?;
         lines := Text.concat(map(changed, edits));
         match {
             ("--check") if (Array.size(edits) > 0) => Ok((lines, 1)),
@@ -161,32 +169,80 @@ run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
                 write(edits, 0, [])?;
                 Ok((lines, 0))
             },
-        }(mode)
+        }(request.mode)
+    },
+}
+
+Request :: union {
+    Request(file: Text, mode: Text, offline: bool, config: Option(Text), settings: FormatConfig.Settings)
+}
+
+key :: Text -> Text {
+    ("--line-width") => "line_width",
+    ("--indent-width") => "indent_width",
+    ("--max-padding") => "max_padding",
+    (_) => "",
+}
+
+@tailrec
+parse :: Request -> Array(Text) -> Result(Text, Request) {
+    (request, []) if (request.file != "") => Ok(request),
+    (_, []) => Err("expected a file, a project or - for standard input"),
+    (request, ["--offline", ..rest]) => parse(request with { offline = true }, rest),
+    (request, [flag, ..rest]) if (flag == "--check" || flag == "--stdout") => match (request.mode) {
+        ("") => parse(request with { mode = flag }, rest),
+        (_) => Err("expected at most one formatting mode"),
+    },
+    (request, ["--config", path, ..rest]) if (request.config == None && !Text.startsWith("-", path)) =>
+        parse(request with { config = Some(path) }, rest),
+    (request, [flag, ..rest]) if (flag == "--align" || flag == "--no-align") => {
+        edits := FormatConfig.put(request.settings, "align", show(flag == "--align"))?;
+        parse(request with { settings = edits }, rest)
+    },
+    (request, [flag, value, ..rest]) if (key(flag) != "") => {
+        edits := FormatConfig.put(request.settings, key(flag), value)?;
+        parse(request with { settings = edits }, rest)
+    },
+    (_, [flag, ..ignored]) if (key(flag) != "" || flag == "--config") =>
+        Err(Text.concat(["missing or repeated value for ", flag])),
+    (request, [name, ..rest]) if (request.file == "" && (name == "-" || !Text.startsWith("-", name))) =>
+        parse(request with { file = name }, rest),
+    (_, [other, ..ignored]) => Err(Text.concat(["unexpected formatting argument ", other])),
+}
+
+@tailrec
+input :: Array(Array(u8)) ->{IO} Result(Text, Text) {
+    (parts) => match (Console.readBytes(65536)) {
+        (None) => Err("cannot read standard input"),
+        (Some([])) => Option.toResult("expected UTF-8 input", Text.fromBytes(Array.flatMap(x => x, parts))),
+        (Some(part)) => input(parts.append(part)),
+    },
+}
+
+execute :: Request ->{IO} Result(Driver.Failure, (Text, u8)) {
+    (request) if (request.file == "-") => {
+        text := Result.mapError(Driver.Failure(1), input([]))?;
+        src := Source.fromText("<stdin>", text);
+        formatted := Result.mapError(Driver.Failure(1), format(request, src))?;
+        match (request.mode, text == formatted) {
+            ("--check", false) => Ok(("<stdin>\n", 1)),
+            ("--check", true) => Ok(("", 0)),
+            (_, _) => Ok((formatted, 0)),
+        }
+    },
+    (request) => {
+        project := Result.mapError(Driver.Failure(1), Project.load(request.file, false, false, request.offline))?;
+        Result.mapError(Driver.Failure(1), run(Project.files(project), request))
     },
 }
 
 pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (args) => {
-        (offline, rest) := Array.partition(s => s == "--offline", args);
-        file := Array.get(rest, 0) orelse "";
-        mode := Array.get(rest, 1) orelse "";
-        match {
-            (true) => {
-                project := Result.mapError(
-                    Driver.Failure(1),
-                    Project.load(file, false, false, Array.size(offline) > 0)
-                )?;
-                (out, code) := Result.mapError(Driver.Failure(1), run(Project.files(project), mode))?;
-                Driver.output(out)?;
-                Ok(code)
-            },
-            (false) => Err(Driver.Failure(2, "expected one path and at most one formatting mode")),
-        }(
-            file != "" && !Text.startsWith("-", file) && (
-                Array.size(rest) == 1 || (
-                    Array.size(rest) == 2 && (mode == "--check" || mode == "--stdout")
-                )
-            )
-        )
+        start := Request("", "", false, None, FormatConfig.empty());
+        request := Result.mapError(Driver.Failure(2), parse(start, args))?;
+        _ := Result.mapError(Driver.Failure(2), FormatConfig.apply(Format.defaults(), request.settings))?;
+        (out, code) := execute(request)?;
+        Driver.output(out)?;
+        Ok(code)
     },
 }

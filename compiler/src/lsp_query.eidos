@@ -5,7 +5,6 @@ pub file :: Array(LspFile.File) -> Text -> Result(Text, LspFile.File) {
 // Source-only requests must work in a new, unsaved file, even when a
 // neighboring manifest or dependency currently fails to load.
 pub document :: Editor.Documents -> Text -> Text -> Json.Value -> Result(Text, Text) {
-    (docs, id, "textDocument/formatting", _) => Lsp.format(docs, id),
     (docs, id, method, params) => match {
         (None) => Err("file not open"),
         (Some(Editor.Buffer(_, version, doc))) => match {
@@ -31,7 +30,10 @@ pub request :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Value
     Text
 ) {
     (docs, _, id, method, params) if (
-        method == "textDocument/formatting" || method == "eidos/syntaxTree" || method == "textDocument/codeAction"
+        method == "textDocument/formatting" || method == "textDocument/rangeFormatting"
+    ) => LspFormat.request(docs, id, method, params),
+    (docs, _, id, method, params) if (
+        method == "eidos/syntaxTree" || method == "textDocument/codeAction"
     ) => document(docs, id, method, params),
     (docs, sessions, id, method, params) => {
         (snapshot, files, file) := index(docs, sessions, id)?;
