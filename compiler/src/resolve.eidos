@@ -4,7 +4,25 @@ use Tree.{form, value};
 
 pub Program :: union { Program(Names.Index, Array(Library.Decl), Expand.Pass) }
 
-Scope :: union { Scope(Names.Index, Library.Decl, Array(Text), bool) }
+// Resolution only tests whether a local name is bound. Preserve cheap
+// short scopes and share the indexed prefix when a long block branches.
+pub Locals :: opaque union { Short(Array(Text)), Indexed(Set.Set(Text)) }
+Scope :: union { Scope(Names.Index, Library.Decl, Locals, bool) }
+
+pub localNames :: Array(Text) -> Locals {
+    (names) if (size(names) <= 32) => Short(names),
+    (names) => Indexed(Items.set(names)),
+}
+
+pub addLocal :: Locals -> Text -> Locals {
+    (Short(names), name) => localNames(names.append(name)),
+    (Indexed(names), name) => Indexed(Set.insert(names, name)),
+}
+
+pub bound :: Locals -> Text -> bool {
+    (Short(names), name) => contains(name, names),
+    (Indexed(names), name) => Set.contains(names, name),
+}
 
 builtin :: Names.Space -> Text -> bool {
     (Names.Data, n) => contains(
@@ -111,16 +129,13 @@ resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failur
     (Scope(index, decl, locals, api), node, space, called) => {
         name := value(node);
         match {
-            (Names.Value) if (form(node) == Tree.MacroCall && (name == "tracked" || name == "trackedExplain") &&
-                Imports.macroSymbol(index, decl, name) == None) => Ok(Text.concat(["#", name])),
-            (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) => {
-                (key, symbol) := Option.toResultElse(
-                    fn() { fault(decl, node, "E200", Text.concat(["unknown name ", name])) },
-                    Imports.macroSymbol(index, decl, name)
-                )?;
-                Names.access(decl, node, Names.Value, false, key, symbol)
-            },
-            (Names.Value) if (contains(name, locals)) => Ok(name),
+            (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) =>
+                match (Imports.macroSymbol(index, decl, name)) {
+                    (Some((key, symbol))) => Names.access(decl, node, Names.Value, false, key, symbol),
+                    (None) if (name == "tracked" || name == "trackedExplain") => Ok(Text.concat(["#", name])),
+                    (None) => Err(fault(decl, node, "E200", Text.concat(["unknown name ", name]))),
+                },
+            (Names.Value) if (bound(locals, name)) => Ok(name),
             (Names.Value) if (called && Associated.pending(name)) => Ok(name),
             (Names.Data) if (Tree.upper(name) == false) => Ok(name),
             (Names.Data) if (
@@ -191,8 +206,8 @@ reference :: Scope -> Tree.Node -> Result(Driver.Failure, Text) {
     }(form(node)),
 }
 
-bindings :: Array(Text) -> Tree.Node -> Array(Text) {
-    (vars, Tree.Node(Tree.Bind, _, _, name, _)) if (name != "_") => vars.append(name),
+bindings :: Locals -> Tree.Node -> Locals {
+    (vars, Tree.Node(Tree.Bind, _, _, name, _)) if (name != "_") => addLocal(vars, name),
     (vars, node) => fold(bindings, vars, Tree.parts(node)),
 }
 
@@ -220,7 +235,7 @@ statement :: (Scope, Array(Tree.Node)) -> Tree.Node -> Result(
 
 macroArgs :: Scope -> Text -> Array(Tree.Node) -> Result(Driver.Failure, Array(Tree.Node)) {
     (Scope(index, decl, locals, api), tag, [arg]) if ((tag == "#tracked" || tag == "#trackedExplain") && form(arg) == Tree.Variable &&
-        !contains(value(arg), locals)) => {
+        !bound(locals, value(arg))) => {
         name := lookup(Scope(index, decl, locals, api), arg, Names.Value)?;
         Ok([Quotes.rename(arg, Text.concat(["::", name]))])
     },
@@ -398,7 +413,7 @@ inspect :: Scope -> Array(Driver.Failure) -> Tree.Node -> Array(Driver.Failure) 
 }
 
 pub missing :: Names.Index -> Library.Decl -> Array(Driver.Failure) {
-    (index, d) => inspect(Scope(index, d, [], Names.exported(d)), [], Library.node(d)),
+    (index, d) => inspect(Scope(index, d, Short([]), Names.exported(d)), [], Library.node(d)),
 }
 
 pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
@@ -407,7 +422,7 @@ pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Dec
     ),
     (index, Library.Decl(kind, unit, prefix, node)) => {
         decl := Library.Decl(kind, unit, prefix, node);
-        scope := Scope(index, decl, [], Names.exported(decl));
+        scope := Scope(index, decl, Short([]), Names.exported(decl));
         item := visit(scope, node)?;
         Ok(Library.Decl(kind, unit, prefix, Aliases.generated(index, decl, item)?))
     },
@@ -496,5 +511,5 @@ pub expression :: Names.Index -> Library.Decl -> Array(Text) -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (index, d, locals, n) => Aliases.generated(index, d, visit(Scope(index, d, locals, false), n)?),
+    (index, d, locals, n) => Aliases.generated(index, d, visit(Scope(index, d, localNames(locals), false), n)?),
 }

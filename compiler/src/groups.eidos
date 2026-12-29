@@ -14,44 +14,55 @@ pub bound :: Array(Text) -> Tree.Node -> Array(Text) {
     (items, node) => fold(bound, items, Tree.parts(node)),
 }
 
-statement :: (Array(Text), Array(Text)) -> Tree.Node -> (Array(Text), Array(Text)) {
+// Dependency collection needs membership only. Keep the ordered list
+// returned by bound for callers that also inspect the binding order.
+extend :: Resolve.Locals -> Tree.Node -> Resolve.Locals {
+    (locals, Tree.Node(Tree.Bind, _, _, name, _)) => Resolve.addLocal(locals, name),
+    (locals, node) => fold(extend, locals, Tree.parts(node)),
+}
+
+pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
+    (locals, edges, node) => collectReferences(Resolve.localNames(locals), edges, node),
+}
+
+statement :: (Resolve.Locals, Array(Text)) -> Tree.Node -> (Resolve.Locals, Array(Text)) {
     ((locals, edges), node) => {
-        found := references(locals, edges, node);
+        found := collectReferences(locals, edges, node);
         match {
-            (Tree.Let) => (bound(locals, Kind.child(node, 0)), found),
+            (Tree.Let) => (extend(locals, Kind.child(node, 0)), found),
             (_) => (locals, found),
         }(Tree.form(node))
     },
 }
 
-pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
+collectReferences :: Resolve.Locals -> Array(Text) -> Tree.Node -> Array(Text) {
     (locals, edges, node) => {
         name := value(node);
         match {
             // The template is inert, but its splices read values in this
             // lexical scope, including those captured by a nested arm.
-            (Tree.Quote) => Items.concat(edges, filter(x => !contains(x, locals), Quotes.names(node))),
+            (Tree.Quote) => Items.concat(edges, filter(x => !Resolve.bound(locals, x), Quotes.names(node))),
             (kind) if (
                 (kind == Tree.Variable || kind == Tree.MethodCall) && Associated.pending(name)
             ) => fold(
-                references(locals),
+                collectReferences(locals),
                 Items.concat(edges, Associated.targets(name)),
                 parts(node)
             ),
-            (Tree.FieldRead) if (size(parts(node)) == 4) => references(locals, edges, Kind.child(node, 3)),
+            (Tree.FieldRead) if (size(parts(node)) == 4) => collectReferences(locals, edges, Kind.child(node, 3)),
             (Tree.Block) => {
                 (_, found) := fold(statement, (locals, edges), parts(node));
                 found
             },
             (Tree.Branch) => fold(
-                references(bound(locals, Kind.child(node, 0))),
+                collectReferences(extend(locals, Kind.child(node, 0))),
                 patternDependencies(edges, Kind.child(node, 0)),
                 drop(1, parts(node))
             ),
             (kind) if (
-                (kind == Tree.Variable || kind == Tree.MethodCall) && contains(name, locals) == false
-            ) => fold(references(locals), edges.append(name), parts(node)),
-            (_) => fold(references(locals), edges, parts(node)),
+                (kind == Tree.Variable || kind == Tree.MethodCall) && !Resolve.bound(locals, name)
+            ) => fold(collectReferences(locals), edges.append(name), parts(node)),
+            (_) => fold(collectReferences(locals), edges, parts(node)),
         }(form(node))
     },
 }

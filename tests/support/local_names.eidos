@@ -1,0 +1,34 @@
+// Calls outside a nested lambda must still see the imported functions.
+// The parameter and the later local both hide their respective imports.
+references :: Array(Library.Decl) -> Array(Text) {
+    (decls) => match (Array.find(d => Library.key(d) == "main", decls)) {
+        (Some(d)) => Groups.references([], [], Library.node(d)),
+        (None) => [],
+    },
+}
+
+sample :: i32 -> Result(Driver.Failure, bool) {
+    (count) => {
+        names := map(i => Text.concat(["v", show(i), " := first;\n"]), range(0, count));
+        text := Text.concat([
+            "M :: module { pub start :: () -> i64 { () => 4 } pub finish :: () -> i64 { () => 6 } }\n",
+            "use M.{start as source, finish as finalValue};\n",
+            "main :: () { first := source();\n",
+            Text.concat(names),
+            "read := fn(finalValue) { (finalValue, v0, v", show(count - 1), ") };\n",
+            "source := first; (read(source), finalValue()) }"
+        ]);
+        unit := Project.Unit("", "", 0, Source.fromText("sample.eidos", text), []);
+        parsed := Library.parse(Library.User, [], unit)?;
+        (_, _, resolved) := Resolve.raw([], parsed)?;
+        Ok(references(parsed) == ["source", "finalValue"] &&
+            references(resolved) == ["M.start", "M.finish"])
+    },
+}
+
+main :: () => Driver.finish(
+    match (Array.tryMap(sample, [1, 30, 31, 32, 33, 128])) {
+        (Ok(checks)) => Driver.output(show(checks)),
+        (Err(e)) => Err(e),
+    }
+);
