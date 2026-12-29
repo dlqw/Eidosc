@@ -70,6 +70,26 @@ class NativeTest(unittest.TestCase):
         self.invoke(self.compiler, "build", self.source, "--standalone", "-o", self.output)
         self.assertEqual(self.invoke(self.output, expected=status), (stdout, b""))
 
+    def test_inventory_report(self):
+        project = ROOT / "examples/inventory"
+        source = project / "movements.txt"
+        target = json.loads((self.runtime / "manifest.json").read_bytes())["host"]
+        expected = {"Report.Summary": {
+            "accepted": 5,
+            "stock": [{"Report.Balance": {"item": "apple", "quantity": 1}},
+                      {"Report.Balance": {"item": "梨", "quantity": 13}}],
+            "rejected": [{"Report.Issue": {"line": 3, "reason": "duplicate id"}},
+                         {"Report.Issue": {"line": 4, "reason": "insufficient stock"}},
+                         {"Report.Issue": {"line": 8, "reason": "invalid quantity"}}],
+        }}
+        # The example can print an input error and still exit successfully.
+        for command, flags in [("interpret", []), ("run", ["--standalone", "--no-cache", "--target", target])]:
+            with self.subTest(command=command):
+                report = self.dir / (command + ".json")
+                self.invoke(self.compiler, command, project, "--locked", "--offline",
+                            *flags, "--", source, report)
+                self.assertEqual(json.loads(report.read_bytes()), expected)
+
     def test_closure_and_recursive_ownership(self):
         self.compare(STATUS, b"", 42)
 
@@ -689,6 +709,44 @@ main :: () {
             self.assertIn("kernel32.dll", names)
             self.assertLessEqual(names, {"kernel32.dll", "shell32.dll", "ws2_32.dll",
                                          "bcrypt.dll", "api-ms-win-core-synch-l1-2-0.dll"})
+
+    def test_run_host_target(self):
+        self.source.write_text("main :: () => 42;", encoding="utf-8")
+        host = json.loads((self.runtime / "manifest.json").read_bytes())["host"]
+        targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+        self.assertIn(host, targets)
+        obj = self.runtime / "objects" / host / "standalone/eidos_format.o"
+        root = self.dir / "runtime"
+        self.env["EIDOS_RUNTIME_ROOT"] = str(root)
+        args = [self.compiler, "run", self.source, "--offline", "--no-cache", "--standalone"]
+        explicit = ["--target", host, "--runtime-object", obj]
+        # An explicit runtime must work without an SDK manifest.
+        self.assertEqual(self.invoke(*args, *explicit), (b"42\n", b""))
+        root.mkdir()
+        for target in targets:
+            if target == host:
+                continue
+            with self.subTest(target=target):
+                # A valid host runtime must not override an explicit foreign target.
+                (root / "manifest.json").write_bytes((self.runtime / "manifest.json").read_bytes())
+                for flags in ([], ["--runtime-object", obj]):
+                    with self.subTest(runtime=flags):
+                        _, error = self.invoke(*args, "--target", target, *flags, expected=2)
+                        self.assertIn(b"cannot run a cross-compiled executable", error)
+                # Even an SDK advertising the requested target cannot change
+                # the platform of the running compiler. Reject before object I/O.
+                (root / "manifest.json").write_text(
+                    json.dumps({"format": 1, "host": target, "files": {}}), encoding="utf-8")
+                foreign = self.runtime / "objects" / target / "standalone/eidos_format.o"
+                for flags in ([], ["--target", target], ["--target", target, "--runtime-object", foreign]):
+                    with self.subTest(flags=flags):
+                        _, error = self.invoke(*args, *flags, expected=2)
+                        self.assertIn(b"cannot run a cross-compiled executable", error)
+                # Host-only SDKs can still cross compile objects.
+                options = ["--runtime-object", foreign] if foreign.is_file() else ["--emit", "obj"]
+                self.invoke(self.compiler, "build", self.source, "--offline", "--no-cache", "--target",
+                            target, *options, "-o", self.output)
+        self.assertEqual(self.invoke(*args, *explicit), (b"42\n", b""))
 
     def test_targets(self):
         self.source.write_text(STATUS, encoding="utf-8")

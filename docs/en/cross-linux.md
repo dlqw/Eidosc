@@ -4,6 +4,8 @@ The Windows SDK can build Linux executables for x86-64 and AArch64. The [reading
 
 ## Choose the target
 
+Use `eidosc build` and run the executable on the target machine. The `run` command starts the program on the compiler's host. In the 1.11.0 development build it rejects a different target before compilation, even if you supply a Linux runtime object with `--runtime-object`.
+
 [Enable the SDK](compiler.md) in PowerShell and change to the repository root. If you downloaded the example separately, replace `examples/readings.eidos` with its path. Make sure LLVM’s `opt`, `llc` and `ld.lld` are on your search path.
 
 ```powershell

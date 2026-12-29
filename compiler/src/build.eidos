@@ -220,20 +220,25 @@ Prepared :: union {
     Prepared(Project.Loaded, Array((Text, Text)), Incremental.Image, Array(Text), NativeProof.Input)
 }
 
-pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
-    (run, xs) => Result.map(match { ((status, _)) => status }, execute(None, run, xs)),
+pub command :: Option(Targets.Target) -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (runner, xs) => Result.map(match { ((status, _)) => status }, execute(None, runner, xs)),
 }
 
 pub service :: Project.Loaded -> Array((Text, Text)) -> Incremental.Image -> Array(Text) ->
     Array(Text) -> NativeProof.Input ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
     (project, sources, image, open, xs, prior) => {
         protected := Items.concat(open, map(match { ((path, _)) => path }, sources));
-        execute(Some(Prepared(project, sources, image, protected, prior)), false, xs)
+        execute(Some(Prepared(project, sources, image, protected, prior)), None, xs)
     },
 }
 
-execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
-    (ready, run, xs) => match {
+checkTarget :: Option(Targets.Target) -> Targets.Target -> Result(Driver.Failure, Targets.Target) {
+    (Some(host), target) if (target != host) => Err(bad("cannot run a cross-compiled executable")),
+    (_, target) => Ok(target),
+}
+
+execute :: Option(Prepared) -> Option(Targets.Target) -> Array(Text) ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
+    (ready, runner, xs) => match {
         (Options(_, flags, _, _)) if (
             Option.isSome(ready) && (Dict.get(flags, "--backend") == Some("rust") ||
                 Dict.get(flags, "--emit") == Some("rust") || flags.contains("--performance-json"))
@@ -242,8 +247,9 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             Dict.get(flags, "--backend") == Some("rust") || Dict.get(flags, "--emit") == Some(
                 "rust"
             )
-        ) => Result.map(code => (code, None), RustDriver.command(run, path, flags, links, args)),
+        ) => Result.map(code => (code, None), RustDriver.command(Option.isSome(runner), path, flags, links, args)),
         (Options(path, flags, links, args)) => {
+            run := Option.isSome(runner);
             free := flags.contains("--freestanding");
             format := kind(Dict.get(flags, "--emit") orelse "exe")?;
             backend := Dict.get(flags, "--backend") orelse "llvm";
@@ -264,10 +270,11 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             units := Dict.get(flags, "--codegen-units") orelse "1";
             level := Dict.get(flags, "--opt-level") orelse "3";
             rt := Dict.get(flags, "--runtime-object");
-            bare := match {
-                (None) => Ok(false),
-                (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
+            named := match {
+                (None) => Ok(None),
+                (Some(name)) => Ok(Some(checkTarget(runner, Targets.parse(name)?)?)),
             }(Dict.get(flags, "--target"))?;
+            bare := Option.map(Targets.isBare, named) orelse false;
             match {
                 (_) if (metrics && (format != Toolchain.Executable || requested)) => Err(
                     bad("--runtime-metrics or --runtime-copy-sites requires a whole LLVM executable without --incremental or --adaptive")
@@ -359,27 +366,19 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             explicit := flags.contains("--entry");
             packed := format == Toolchain.Library && explicit && free == false;
             (target, bundle) := match {
-                (Some(s)) if (format != Toolchain.Executable && packed == false) => Ok(
-                    (Targets.parse(s)?, None)
-                ),
-                (Some(s)) if (rt != None) => {
-                    named := Targets.parse(s)?;
-                    data := Targets.compiled(named, rt orelse "")?;
-                    Ok((named, Some(data)))
+                (Some(t)) if (format != Toolchain.Executable && packed == false) => Ok((t, None)),
+                (Some(t)) if (rt != None) => {
+                    data := Targets.compiled(t, rt orelse "")?;
+                    Ok((t, Some(data)))
                 },
                 (requested) => {
                     root := Targets.setting("EIDOS_RUNTIME_ROOT", ".")?;
                     data := Targets.load(root)?;
                     host := Targets.host(data)?;
-                    named := Targets.parse(requested orelse Targets.triple(host))?;
-                    match {
-                        (true) if (host != named) => Err(
-                            bad("cannot run a cross-compiled executable")
-                        ),
-                        (_) => Ok((named, Some(data))),
-                    }(run)
+                    target := checkTarget(runner, requested orelse host)?;
+                    Ok((target, Some(data)))
                 },
-            }(Dict.get(flags, "--target"))?;
+            }(named)?;
             match {
                 (true) if (free == false) => Err(bad("bare-metal targets require --freestanding")),
                 (_) => Ok(()),

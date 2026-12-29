@@ -4,6 +4,17 @@ use Text.concat;
 // Keep the native terminal probe at the executable boundary. Embedded
 // compiler modules and test entries need no console or terminal import.
 extern "C" eidos_rt_terminal: u32 ->{FFI} i32;
+extern "C" eidos_rt_host_target: () ->{FFI} u32;
+
+// An SDK manifest or an explicit object can describe a different platform.
+runTarget :: () ->{FFI} Result(Driver.Failure, Targets.Target) {
+    () => match (unsafe { eidos_rt_host_target() }) {
+        (1) => Ok(Targets.Windows),
+        (2) => Ok(Targets.Linux),
+        (3) => Ok(Targets.Arm),
+        (_) => Err(Driver.Failure(1, "unknown compiler host target")),
+    },
+}
 
 terminal :: u32 -> Text ->{FFI, IO} Terminal.Style {
     (stream, mode) => Terminal.detect(unsafe { eidos_rt_terminal(stream) }, mode),
@@ -335,8 +346,9 @@ route :: Terminal.Style -> Text -> Array(Text) -> Array(Text) ->{IO, FFI} Result
                 !Items.overlap(rest, ["--timings", "--no-cache"])
             ) =>
                 Incremental.command(rest),
-            ("emit", _) => Build.command(false, Items.concat(["--emit", "llvm"], rest)),
-            ("build" | "run", _) => Build.command(cmd == "run", rest),
+            ("emit", _) => Build.command(None, Items.concat(["--emit", "llvm"], rest)),
+            ("build", _) => Build.command(None, rest),
+            ("run", _) => Build.command(Some(runTarget()?), rest),
             ("fmt", _) => FormatProject.command(rest),
             ("simplify", _) => Simplify.command(rest),
             ("interpret", _) => Interpret.command(rest),
