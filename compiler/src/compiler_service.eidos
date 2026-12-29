@@ -152,27 +152,6 @@ respond :: Option(u64) -> Options -> Array(Text) -> Editor.Snapshot -> NativePro
     },
 }
 
-// Protect open workspaces from eviction, while bounding the number of
-// inactive projects a long-lived command client can accumulate.
-remember :: Array(Text) -> Editor.Sessions -> Text -> Editor.Snapshot -> Editor.Sessions {
-    (open, Editor.Sessions(items), path, snapshot) => {
-        stale := fn(k) {
-            match (Dict.get(items, k)) {
-                (Some(Ok(project))) => !Array.any(file => Editor.includes(file, project), open),
-                (_) => true,
-            }
-        };
-        trimmed := match (size(items) >= 4 && !items.contains(path)) {
-            (true) => match (Array.find(stale, Dict.keys(items))) {
-                (None) => items,
-                (Some(k)) => Dict.remove(items, k),
-            },
-            (false) => items,
-        };
-        Editor.Sessions(Dict.insert(trimmed, path, Ok(snapshot)))
-    },
-}
-
 // Do not read a large native snapshot for a whole-object hit. After a
 // check-only edit the new source is already current but its native pass
 // is still pending. Hints are local to one project and argument list.
@@ -206,9 +185,10 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                 (Ok(project)) => {
                     open := Editor.localFiles(docs);
                     timed := contains("--timings", request.args);
-                    incremental := method == "eidos/build" && !contains("--no-cache", request.args) &&
-                        Items.overlap(request.args, ["--incremental", "--adaptive"]);
                     debug := Items.overlap(request.args, ["--debug", "-g"]);
+                    incremental := method == "eidos/build" &&
+                        !Items.overlap(request.args, ["--no-cache", "--no-incremental"]) &&
+                        (contains("--incremental", request.args) || (!debug && contains("--adaptive", request.args)));
                     guide := match (incremental && !debug) {
                         (true) => hint(old, request, project),
                         (false) => None,
@@ -227,7 +207,7 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                             Editor.Snapshot(source, checked, rev with { hint = Some((request.args, key)) }),
                         (_, _) => snapshot,
                     };
-                    next := remember(open, old, request.path, stored);
+                    next := Editor.remember(open, old, request.path, stored);
                     (next, Rpc.reply(id, result))
                 },
             },

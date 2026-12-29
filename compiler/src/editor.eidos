@@ -270,15 +270,39 @@ pub includes :: Text -> Snapshot -> bool {
     (path, snapshot) => Array.any(u => Project.unitPath(u) == path, units(snapshot)),
 }
 
-pub view :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
+// Protect open workspaces from eviction, while bounding the number of
+// inactive projects a long-lived command client can accumulate.
+pub remember :: Array(Text) -> Sessions -> Text -> Snapshot -> Sessions {
+    (open, Sessions(items), path, snapshot) => {
+        stale := fn(k) {
+            match (Dict.get(items, k)) {
+                (Some(Ok(project))) => !Array.any(file => includes(file, project), open),
+                (_) => true,
+            }
+        };
+        trimmed := match (size(items) >= 4 && !items.contains(path)) {
+            (true) => match (Array.find(stale, Dict.keys(items))) {
+                (None) => items,
+                (Some(k)) => Dict.remove(items, k),
+            },
+            (false) => items,
+        };
+        Sessions(Dict.insert(trimmed, path, Ok(snapshot)))
+    },
+}
+
+// An unannounced change on disk is visible to the next query as well.
+// Publish only the checked snapshot, never recovery trees or placeholders.
+pub view :: Documents -> Sessions -> Text ->{IO} Result(Text, (Sessions, Snapshot)) {
     (_, _, path) if (LspPath.virtual(path)) => Err("expected a file URI"),
     (docs, old, path) => {
         root := LspPath.root(path);
         snapshot := load(docs, old, root)?;
-        match {
-            (true) => Ok(snapshot),
-            (false) => load(docs, old, path),
-        }(includes(path, snapshot))
+        (key, selected) := match (root == path || includes(path, snapshot)) {
+            (true) => Ok((root, snapshot)),
+            (false) => Result.map(found => (path, found), load(docs, old, path)),
+        }?;
+        Ok((remember(localFiles(docs), old, key, selected), selected))
     },
 }
 

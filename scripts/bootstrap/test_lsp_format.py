@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import unittest
 
 from test_maintenance import rpc
@@ -330,6 +331,93 @@ class LspFormat(unittest.TestCase):
         for number in [*range(1, len(options) + 1), 10]:
             self.assertEqual(replies[number]["error"]["code"], -32602)
         self.assertEqual(self.apply(text, replies[9]), "main :: () => 42;\n")
+
+    def test_semantic_queries_follow_project_inputs(self):
+        # The open document never changes. Queries must recheck its dependency
+        # even if the client sends no file watcher notification.
+        (self.root / "Eidos.toml").write_text(
+            '[package]\nname="views"\nversion="0.1.0"\nentry="main.eidos"\n'
+            '[modules]\nDep="dep.eidos"\n', encoding="utf8")
+        path = self.root / "main.eidos"
+        src = "main :: () => Dep.target(7);\n"
+        path.write_bytes(src.encode())
+        dep = self.root / "dep.eidos"
+        body = "pub target :: i32 -> i32 { (x) => x }\n"
+        dep.write_bytes(body.encode())
+        doc = {"uri": path.as_uri()}
+        at = {"textDocument": doc, "position": {"line": 0, "character": src.index("target") + 1}}
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(
+                [self.compiler, "lsp"], cwd=self.root, env=self.env, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=errors) as server:
+            timeout = threading.Timer(120, server.kill)
+            timeout.start()
+            number = 0
+
+            def call(method, params=None, notify=False):
+                nonlocal number
+                number += 1
+                server.stdin.write(rpc(method, params, None if notify else number))
+                server.stdin.flush()
+                if notify:
+                    return
+                while True:
+                    header = server.stdout.readline()
+                    self.assertTrue(header.startswith(b"Content-Length: "), header)
+                    size = int(header.split(b":", 1)[1])
+                    self.assertEqual(server.stdout.readline(), b"\r\n")
+                    reply = json.loads(server.stdout.read(size))
+                    if "id" in reply:
+                        self.assertEqual(reply["id"], number)
+                        self.assertNotIn("error", reply)
+                        return reply["result"]
+
+            def definition(row):
+                for _ in range(2):
+                    point = call("textDocument/definition", at)
+                    if row is None:
+                        self.assertIsNone(point)
+                    else:
+                        self.assertEqual(point["uri"], dep.as_uri())
+                        self.assertEqual(point["range"]["start"], {"line": row, "character": 4})
+
+            def check():
+                result = call("eidos/check", {"path": str(self.root), "args": ["--offline"]})
+                self.assertEqual(result["status"], 0, result)
+
+            try:
+                call("initialize", {"capabilities": {}, "initializationOptions": {"compilerService": True}})
+                call("initialized", {}, True)
+                call("textDocument/didOpen", {"textDocument": dict(doc, version=1, text=src, languageId="eidos")}, True)
+                definition(0)
+                check()
+                definition(0)
+                signature = dict(at, position={"line": 0, "character": src.index("7")})
+                self.assertEqual(call("textDocument/signatureHelp", signature)["activeParameter"], 0)
+                dep.write_bytes(b"\n\n" + body.encode())
+                definition(2)
+                dep.write_bytes(b"\npub target :: (\n")
+                definition(None)
+                dep.write_bytes(b"\n" + body.encode())
+                check()
+                definition(1)
+                call("textDocument/didOpen", {"textDocument": {
+                    "uri": dep.as_uri(), "version": 1, "languageId": "eidos", "text": "\n" * 4 + body}}, True)
+                definition(4)
+                dep.write_bytes(b"\n\n\n" + body.encode())
+                check()
+                definition(4)
+                call("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, True)
+                definition(3)
+                call("eidos/clear")
+                definition(3)
+                call("shutdown")
+                call("exit", notify=True)
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=15), 0)
+            finally:
+                timeout.cancel()
+                if server.poll() is None:
+                    server.kill()
 
     def test_virtual_documents_do_not_block_existing_build_output(self):
         path, output = self.root / "input.eidos", self.root / "result.ll"

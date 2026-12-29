@@ -8,7 +8,7 @@ State :: union(a) {
 
 pub Service :: union(a) {
     Service(
-        Editor.Documents -> Editor.Sessions -> Option(a) -> Text -> Text -> Json.Value ->{IO} Result(Text, (Option(a), Text))
+        Editor.Documents -> Editor.Sessions -> Option(a) -> Text -> Text -> Json.Value ->{IO} Result(Text, (Editor.Sessions, Option(a), Text))
     )
 }
 
@@ -37,11 +37,11 @@ notify :: State(a) -> Text -> Json.Value ->{IO} (State(a), Array(Text), Option(b
 
 query :: Service(a) -> Editor.Documents -> Editor.Sessions -> Option(a) -> Text -> Json.Value ->{IO} Result(
     Text,
-    (Option(a), Text)
+    (Editor.Sessions, Option(a), Text)
 ) {
-    (_, _, _, saved, "eidos/librarySymbols", _) => {
+    (_, _, sessions, saved, "eidos/librarySymbols", _) => {
         value := Result.mapError(Driver.describe, Explorer.symbols())?;
-        Ok((saved, value))
+        Ok((sessions, saved, value))
     },
     (Service(ask), docs, sessions, saved, method, params) => {
         id := Editor.id(params)?;
@@ -76,9 +76,13 @@ dispatch :: Service(a) -> State(a) -> Rpc.Message ->{IO} (State(a), Array(Text),
         None
     ),
     (_, _, Rpc.Request(id, "shutdown", _)) => (Stopped, [Rpc.reply(id, "null")], None),
-    (_, Running(docs, sessions, old, true, cache, _), Rpc.Request(id, method, params)) if (CompilerService.supports(method)) => {
+    (_, Running(docs, sessions, old, true, cache, saved), Rpc.Request(id, method, params)) if (CompilerService.supports(method)) => {
         (next, reply) := CompilerService.dispatch(docs, sessions, id, method, params);
-        (Running(docs, next, old, true, cache, None), [reply], None)
+        kept := match (method) {
+            ("eidos/clear") => None,
+            (_) => saved,
+        };
+        (Running(docs, next, old, true, cache, kept), [reply], None)
     },
     (_, Running(docs, sessions, old, enabled, cache, saved), Rpc.Request(id, method, params)) if (LspFormat.handles(method)) => {
         (next, reply) := match (LspFormat.request(docs, cache, method, params)) {
@@ -88,14 +92,14 @@ dispatch :: Service(a) -> State(a) -> Rpc.Message ->{IO} (State(a), Array(Text),
         (Running(docs, sessions, old, enabled, next, saved), [reply], None)
     },
     (service, Running(docs, sessions, old, enabled, cache, saved), Rpc.Request(id, method, params)) => {
-        (kept, reply) := match {
-            (false) => (saved, Rpc.error(id, -32601, "Method not found")),
+        (updated, kept, reply) := match {
+            (false) => (sessions, saved, Rpc.error(id, -32601, "Method not found")),
             (true) => match {
-                (Err(e)) => (None, Rpc.error(id, -32602, e)),
-                (Ok((next, value))) => (next, Rpc.reply(id, value)),
+                (Err(e)) => (sessions, None, Rpc.error(id, -32602, e)),
+                (Ok((updated, next, value))) => (updated, next, Rpc.reply(id, value)),
             }(query(service, docs, sessions, saved, method, params)),
         }(Rpc.supports(method));
-        (Running(docs, sessions, old, enabled, cache, kept), [reply], None)
+        (Running(docs, updated, old, enabled, cache, kept), [reply], None)
     },
 }
 

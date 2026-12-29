@@ -14,54 +14,53 @@ pub document :: Editor.Documents -> Text -> Text -> Json.Value -> Result(Text, T
     }(Editor.buffer(docs, id)),
 }
 
-// A single entry belongs to the last successful, still-current project.
-// Never use it as a substitute for loading the project and validating inputs.
-pub Saved :: union { Saved(Text, Text, LspSymbols.Index) }
+// Keep just one checked project. Revalidate the actual inputs on every
+// request, including SDK sources and unopened files. A document version
+// or the service's most recent "unchanged" flag alone cannot identify it.
+pub Saved :: union { Saved(Project.Loaded, Array((Text, Text)), LspSymbols.Index) }
 
-known :: Editor.Snapshot -> Option(Text) {
-    (Editor.Snapshot(project, Ok(_), revision)) if (revision.mode == "unchanged") =>
-        Some(Project.fingerprint(project)),
-    (_) => None,
+reuse :: Option(Saved) -> Editor.Snapshot -> Option(LspSymbols.Index) {
+    (Some(Saved(before, sdk, symbols)), Editor.Snapshot(now, Ok(Editor.Analysis(_, _, false)), revision)) if (
+        revision.mode == "unchanged" && before == now && sdk == Incremental.sources(revision.cache)
+    ) => Some(symbols),
+    (_, _) => None,
 }
 
-reuse :: Option(Saved) -> Editor.Snapshot -> Text -> Option(LspSymbols.Index) {
-    (Some(Saved(path, digest, symbols)), snapshot, id) if (
-        path == id && known(snapshot) == Some(digest) &&
-        Editor.units(snapshot) == map(LspFile.unit, Navigation.files(symbols))
-    ) => Some(symbols),
-    (_, _, _) => None,
+save :: Editor.Snapshot -> LspSymbols.Index -> Option(Saved) {
+    (Editor.Snapshot(project, Ok(Editor.Analysis(_, _, false)), revision), symbols) =>
+        Some(Saved(project, Incremental.sources(revision.cache), symbols)),
+    (_, _) => None,
 }
 
 pub request :: Editor.Documents -> Editor.Sessions -> Option(Saved) -> Text -> Text -> Json.Value ->{IO}
-    Result(Text, (Option(Saved), Text)) {
-    (docs, _, saved, id, method, params) if (
+    Result(Text, (Editor.Sessions, Option(Saved), Text)) {
+    (docs, sessions, saved, id, method, params) if (
         method == "eidos/syntaxTree" || method == "textDocument/codeAction"
     ) => {
         value := document(docs, id, method, params)?;
-        Ok((saved, value))
+        Ok((sessions, saved, value))
     },
     (docs, sessions, saved, id, method, params) => {
-        snapshot := Editor.view(docs, sessions, id)?;
-        previous := reuse(saved, snapshot, id);
+        (updated, snapshot) := Editor.view(docs, sessions, id)?;
+        previous := reuse(saved, snapshot);
         files := match (previous) {
             (Some(index)) => Navigation.files(index),
             (None) => Array.mapIndexed(LspFile.index, Editor.units(snapshot)),
         };
         focus := file(files, id)?;
         match (method) {
-            ("textDocument/signatureHelp") => {
+            ("textDocument/documentSymbol") => Ok((updated, saved, LspFile.symbols(docs, focus))),
+            ("textDocument/signatureHelp") if (!Option.isSome(Editor.checked(snapshot))) => {
                 value := LspSignature.request(docs, snapshot, files, focus, params)?;
-                Ok((saved, value))
+                Ok((updated, None, value))
             },
-            ("textDocument/documentSymbol") => Ok((saved, LspFile.symbols(docs, focus))),
             (_) => {
                 symbols := match (previous) {
                     (Some(index)) => Ok(index),
                     (None) => Result.map(LspSymbols.build, LspAnalysis.load(snapshot, files)),
                 }?;
-                kept := Option.map(digest => Saved(id, digest, symbols), known(snapshot));
                 value := semantic(docs, snapshot, symbols, focus, method, params)?;
-                Ok((kept, value))
+                Ok((updated, save(snapshot, symbols), value))
             },
         }
     },
@@ -71,6 +70,7 @@ semantic :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFile.F
     Result(Text, Text) {
     (docs, snapshot, symbols, file, method, params) =>
         match {
+            ("textDocument/signatureHelp") => LspSignature.checked(docs, symbols, file, params),
             ("textDocument/semanticTokens/full") => Ok(Navigation.tokens(symbols, file)),
             ("textDocument/inlayHint") => Navigation.hints(symbols, file, params),
             (_) => {

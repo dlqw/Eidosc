@@ -136,10 +136,9 @@ collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Di
     (_, _, _, out, _) => out,
 }
 
-pub index :: Catalog.World -> Array(Typed.Definition) -> LspFile.File -> Dict.Map(usize, Field) {
-    (Catalog.World(names, types, instances, kinds), defs, file) => {
-        w := Catalog.World(names, types, instances, kinds);
-        declarations := fold(declare(file), Dict.empty(), Dict.values(types));
+pub index :: Catalog.World -> Array(Library.Decl) -> Array(Typed.Definition) -> LspFile.File -> Dict.Map(usize, Field) {
+    (w, types, defs, file) => {
+        declarations := fold(declare(file), Dict.empty(), types);
         source := LspParse.root(LspFile.syntax(file));
         anchors := Tree.foldPost(Tree.unquoted, raw, Dict.empty(), source);
         fold(
