@@ -610,6 +610,52 @@ pub make :: i64 -> i64 {
                 self.assertEqual(counts["compiledModules"], 1, stats)
         self.assertIn("LLVM cache hit", self.invoke(*args).stderr)
 
+        # A large build may encode analysis records during linking. A failed
+        # link must leave both generations available, including their proofs.
+        def records():
+            return {p: p.read_bytes() for p in (self.dir / "state").rglob("*.build*") if p.is_file()}
+
+        before = records()
+        self.assertEqual(sum(p.suffix == ".types" for p in before), 2)
+        self.edit(4)
+        linker = "LLD_LINK" if os.name == "nt" else "LD_LLD"
+        env = {**self.env, linker: str(self.dir / "missing linker")}
+        failed = subprocess.run([*args, "--timings"], cwd=self.dir, env=env, capture_output=True, timeout=180)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"build objects ", failed.stderr)
+        self.assertIn(b"missing linker", failed.stderr)
+        self.assertEqual(records(), before)
+        self.assertEqual(self.invoke(self.output).stdout, "518\n")
+        stats = self.invoke(*args).stderr
+        self.assertIn("inferredTypeFunctions=1 ", stats)
+        self.assertIn("compiledModules=1 ", stats)
+        self.assertEqual(self.invoke(self.output).stdout, "520\n")
+
+    def test_failed_ir_write_keeps_independent_types(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        self.invoke(*args)
+        first, = (self.dir / "state").rglob("*.ir")
+        self.edit(2)
+        self.invoke(*args)
+
+        # Block replacement of the first generation, then restore its stale
+        # but valid IR. The new type record must not certify those bytes.
+        saved = first.with_suffix(".saved")
+        first.rename(saved)
+        first.mkdir()
+        self.edit(3)
+        self.invoke(*args)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 7)\n")
+        first.rmdir()
+        saved.rename(first)
+        for value, certified in ((4, False), (5, True)):
+            self.edit(value)
+            stats = self.invoke(*args).stderr
+            self.assertIn("inferredTypeFunctions=1 ", stats)
+            checks = int(re.search(r"reusedIrChecks=(\d+)", stats)[1])
+            self.assertEqual(checks > 0, certified, stats)
+            self.assertEqual(self.invoke(self.output).stdout, f"(24, {value + 4})\n")
+
     def test_corrupt_object(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         self.assertIn("LLVM cache miss", self.invoke(*args).stderr)

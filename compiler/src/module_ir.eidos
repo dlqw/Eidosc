@@ -14,18 +14,43 @@ pub stats :: Update -> Text {
     ]),
 }
 
-pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
-    (BuildStore.Slot(root, path, key, inputs, seed), output, Update(scope, rows, _, _, types, optimized)) => {
-        store := BuildStore.Slot(root, path, key, inputs, seed);
-        lowered := Result.unwrapOr("", CheckStore.saveSigned(
-            root, inputs.append(output), concat([path, ".ir"]), scope, IrCodec.pack(rows)
-        ));
-        saturated := SaturationStore.publish(store, output, scope, optimized);
-        // Commit the pair last. A crash or interleaved publication only
-        // loses the fast path, never the ordinary validation of a record.
-        BuildTypes.publish(store, output, (lowered, saturated), types)
+pub Packets :: opaque union {
+    Packets(CheckStore.Packet, Option(CheckStore.Packet), Option(CheckStore.Packet))
+}
+
+receipts :: CheckStore.Packet -> Option(CheckStore.Packet) -> (Text, Text) {
+    (ir, sat) => (CheckStore.receipt(ir), Option.map(CheckStore.receipt, sat) orelse ""),
+}
+
+pub prepare :: Update -> Option(Packets) {
+    (Update(scope, rows, _, _, types, optimized)) => {
+        ir := CheckStore.packet(scope, IrCodec.pack(rows));
+        sat := SaturationStore.packet(scope, optimized);
+        Some(Packets(ir, sat, BuildTypes.packet(receipts(ir, sat), types)))
     },
-    (_, _, _) => (),
+    (Skip) => None,
+}
+
+save :: Location.Root -> Array(Text) -> Text -> Option(CheckStore.Packet) ->{IO} Text {
+    (root, inputs, path, Some(data)) => Result.unwrapOr("", CheckStore.commit(root, inputs, path, data)),
+    (_, _, _, None) => "",
+}
+
+// Commit the type record last. If either preceding write failed, remove
+// just that receipt before publishing the independent type information.
+pub publish :: BuildStore.Store -> Text -> Update -> Option(Packets) ->{IO} () {
+    (BuildStore.Slot(root, path, _, inputs, _), output, Update(_, _, _, _, types, _), Some(Packets(ir, sat, checked))) => {
+        protected := inputs.append(output);
+        lowered := save(root, protected, concat([path, ".ir"]), Some(ir));
+        saturated := save(root, protected, concat([path, ".sat"]), sat);
+        final := match ((lowered, saturated) == receipts(ir, sat)) {
+            (true) => checked,
+            (false) => BuildTypes.packet((lowered, saturated), types),
+        };
+        _ := save(root, protected, concat([path, ".types"]), final);
+        ()
+    },
+    (_, _, _, _) => (),
 }
 
 // Decode in parallel with name resolution only after checking both files'

@@ -92,16 +92,14 @@ pub verified :: Update -> (Text, Text, Set.Set(Text)) {
     (Skip) => ("", "", Set.empty()),
 }
 
-pub publish :: BuildStore.Store -> Text -> (Text, Text) -> Update ->{IO} () {
-    (BuildStore.Slot(root, path, _, inputs, _), output, receipts,
-        Update(key, Image(shape, stamp, Evidence.Shapes(types), rows, Checks(scope, _, _)), _, _, _, _)) => {
+pub packet :: (Text, Text) -> Update -> Option(CheckStore.Packet) {
+    (receipts, Update(key, Image(shape, stamp, Evidence.Shapes(types), rows, Checks(scope, _, _)), _, _, _, _)) => {
         header := IrCodec.section(string(string(string([], shape), stamp), scope), receipts);
         head := array(IrCodec.section, header, Dict.entries(types));
         data := Text.fromBytes(array(writeRow, head, Dict.entries(rows))) orelse "";
-        _ := CheckStore.save(root, inputs.append(output), concat([path, ".types"]), key, data);
-        ()
+        Some(CheckStore.packet(key, data))
     },
-    (_, _, _, _) => (),
+    (_, _) => None,
 }
 
 table :: Array((Text, a)) -> Dict.Map(Text, a) {

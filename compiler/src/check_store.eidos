@@ -104,20 +104,30 @@ pub signed :: Text -> Text -> u64 ->{IO} Option((Text, Text)) {
     },
 }
 
-pub save :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, ()) {
-    (root, inputs, path, key, text) => Result.map(_ => (), saveSigned(root, inputs, path, key, text)),
+// Encoding a cache entry is pure. The receipt belongs to these exact bytes,
+// including when a concurrent writer replaces the file after publication.
+pub Packet :: opaque union { Packet(Text, Text) }
+
+pub packet :: Text -> Text -> Packet {
+    (key, text) => {
+        checksum := digest(Text.concat([key, text]));
+        Packet(checksum, Text.concat([checksum, text]))
+    },
 }
 
-// Return the identifier of the bytes we committed. Re-reading the file
-// here could accidentally certify a different writer's replacement.
-pub saveSigned :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, Text) {
-    (root, inputs, path, key, text) => {
+pub receipt :: Packet -> Text { (Packet(sum, _)) => sum }
+
+pub commit :: Location.Root -> Array(Text) -> Text -> Packet ->{IO} Result(Text, Text) {
+    (root, inputs, path, Packet(checksum, data)) => {
         AtomicFile.mkdir(root)?;
         AtomicFile.protect(inputs, path, "cache destination aliases an input")?;
-        checksum := digest(Text.concat([key, text]));
-        AtomicFile.write(path, Text.bytes(Text.concat([checksum, text])))?;
+        AtomicFile.write(path, Text.bytes(data))?;
         Ok(checksum)
     },
+}
+
+pub save :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, ()) {
+    (root, inputs, path, key, text) => Result.map(_ => (), commit(root, inputs, path, packet(key, text))),
 }
 
 summary :: Text -> Result(Json.Error, Summary) {

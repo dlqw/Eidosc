@@ -15,15 +15,12 @@ pub stats :: Update -> Text {
     ]),
 }
 
-pub publish :: BuildStore.Store -> Text -> Text -> Update ->{IO} Text {
-    (BuildStore.Slot(root, path, _, inputs, _), output, key, Update(rows, _, idle)) => {
+pub packet :: Text -> Update -> Option(CheckStore.Packet) {
+    (key, Update(rows, _, idle)) => {
         bytes := Binary.encode((rows, Dict.entries(idle)));
-        Result.unwrapOr("", CheckStore.saveSigned(
-            root, inputs.append(output), Text.concat([path, ".sat"]), Text.concat(["saturation-v2", key]),
-            Text.fromBytes(bytes) orelse ""
-        ))
+        Some(CheckStore.packet(Text.concat(["saturation-v2", key]), Text.fromBytes(bytes) orelse ""))
     },
-    (_, _, _, _) => "",
+    (_, _) => None,
 }
 
 index :: Array((Text, Text)) -> Option(Dict.Map(Text, Text)) {
