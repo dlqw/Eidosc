@@ -1,6 +1,10 @@
 // Notifications replace the workspace atomically. A query observes the
 // same version of every open document used to publish its diagnostics.
-State :: union { New, Running(Editor.Documents, Editor.Sessions, LspReports.Published, bool), Stopped }
+State :: union {
+    New,
+    Running(Editor.Documents, Editor.Sessions, LspReports.Published, bool, LspFormat.Cache),
+    Stopped
+}
 
 pub Service :: union {
     Service(
@@ -18,14 +22,14 @@ log :: Text -> Text {
 notify :: State -> Text -> Json.Value ->{IO} (State, Array(Text), Option(bool)) {
     (Stopped, "exit", _) => (Stopped, [], Some(true)),
     (state, "exit", _) => (state, [], Some(false)),
-    (Running(docs, sessions, old, enabled), method, params) => match {
-        (Err(e)) => (Running(docs, sessions, old, enabled), [log(e)], None),
-        (Ok(Editor.Unchanged)) => (Running(docs, sessions, old, enabled), [], None),
-        (Ok(Editor.BufferOnly(next))) => (Running(next, sessions, old, enabled), [], None),
+    (Running(docs, sessions, old, enabled, cache), method, params) => match {
+        (Err(e)) => (Running(docs, sessions, old, enabled, cache), [log(e)], None),
+        (Ok(Editor.Unchanged)) => (Running(docs, sessions, old, enabled, cache), [], None),
+        (Ok(Editor.BufferOnly(next))) => (Running(next, sessions, old, enabled, LspFormat.empty()), [], None),
         (Ok(Editor.Refresh(next))) => {
             projects := Editor.projects(next, sessions);
             (after, notes) := LspReports.refresh(next, projects, old);
-            (Running(next, projects, after, enabled), notes, None)
+            (Running(next, projects, after, enabled, LspFormat.empty()), notes, None)
         },
     }(Editor.apply(docs, method, params)),
     (state, _, _) => (state, [], None),
@@ -49,7 +53,7 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
     (_, New, Rpc.Request(id, "initialize", params)) => {
         enabled := Rpc.flag(params, ["initializationOptions", "compilerService"]);
         (
-            Running(Editor.init(params), Editor.Sessions(Dict.empty()), LspReports.empty(), enabled),
+            Running(Editor.init(params), Editor.Sessions(Dict.empty()), LspReports.empty(), enabled, LspFormat.empty()),
             [Rpc.reply(id, Rpc.capabilities(enabled))], None
         )
     },
@@ -69,11 +73,18 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
         None
     ),
     (_, _, Rpc.Request(id, "shutdown", _)) => (Stopped, [Rpc.reply(id, "null")], None),
-    (_, Running(docs, sessions, old, true), Rpc.Request(id, method, params)) if (CompilerService.supports(method)) => {
+    (_, Running(docs, sessions, old, true, cache), Rpc.Request(id, method, params)) if (CompilerService.supports(method)) => {
         (next, reply) := CompilerService.dispatch(docs, sessions, id, method, params);
-        (Running(docs, next, old, true), [reply], None)
+        (Running(docs, next, old, true, cache), [reply], None)
     },
-    (service, Running(docs, sessions, old, enabled), Rpc.Request(id, method, params)) => {
+    (_, Running(docs, sessions, old, enabled, cache), Rpc.Request(id, method, params)) if (LspFormat.handles(method)) => {
+        (next, reply) := match (LspFormat.request(docs, cache, method, params)) {
+            (Ok((updated, value))) => (updated, Rpc.reply(id, value)),
+            (Err(e)) => (cache, Rpc.error(id, -32602, e)),
+        };
+        (Running(docs, sessions, old, enabled, next), [reply], None)
+    },
+    (service, Running(docs, sessions, old, enabled, cache), Rpc.Request(id, method, params)) => {
         reply := match {
             (false) => Rpc.error(id, -32601, "Method not found"),
             (true) => match {
@@ -81,7 +92,7 @@ dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(b
                 (Ok(value)) => Rpc.reply(id, value),
             }(query(service, docs, sessions, method, params)),
         }(Rpc.supports(method));
-        (Running(docs, sessions, old, enabled), [reply], None)
+        (Running(docs, sessions, old, enabled, cache), [reply], None)
     },
 }
 

@@ -300,7 +300,11 @@ For scripts, `eidosc fmt -` reads UTF-8 source from standard input and writes th
 
 In [VS Code](../../editors/vscode/README.md), run `Eidos: Format Document` or `Eidos: Format Selection`. In Neovim, both `eidos.nvim` and `eidosc.nvim` support `:EidosFormat` for the entire buffer and `:3,8EidosFormat` for lines 3 through 8. To format on save, enable `editor.formatOnSave` in VS Code or `format_on_save` in Neovim.
 
-Both editors use unsaved text and project settings. Explicit plugin options override the corresponding project settings. A selection ending in column zero excludes that line. The server parses the entire document and leaves it untouched if it contains a syntax error. If you configured a custom compiler path, select a 1.11.0 SDK with range formatting support.
+Both editors use unsaved text and project settings. Explicit plugin options override the corresponding project settings. A selection ending in column zero excludes that line. If you configured a custom compiler path, select a 1.11.0 SDK with range formatting support.
+
+You can format a complete function while another function is unfinished. If the server cannot parse the declarations around the selection independently, it leaves the selection unchanged. Whole-document formatting still requires a syntactically valid file.
+
+In VS Code, enable `editor.formatOnType` to format the current line when you type `;` or `}` outside a comment or string.
 
 ### Connect a language server
 

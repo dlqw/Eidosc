@@ -38,6 +38,10 @@ function checkServer(binary, root) {
         !init.result.capabilities.documentRangeFormattingProvider
     )
         throw Error('SDK lacks document or selection formatting. Rebuild the SDK from this checkout.')
+    const triggers = init.result.capabilities.documentOnTypeFormattingProvider
+    const chars = [triggers?.firstTriggerCharacter, ...(triggers?.moreTriggerCharacter ?? [])]
+    if (!chars.includes(';') || !chars.includes('}'))
+        throw Error('SDK lacks on-type formatting. Rebuild the SDK from this checkout.')
 }
 
 function build() {

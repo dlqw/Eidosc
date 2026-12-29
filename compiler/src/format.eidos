@@ -296,9 +296,21 @@ render :: Options -> Array(Piece) -> usize -> Layout -> List((Group, bool)) -> T
     }(Array.get(parts, i)),
 }
 
-validate :: Source.Buffer -> Result(Driver.Failure, ()) {
-    (src) => {
-        tokens := Lexer.scan(src)?;
+// The ordinary parser elides comments and expands interpolated strings.
+// In their absence the formatter has already produced the parser's tokens.
+special :: Array(u8) -> Lexer.Token -> bool {
+    (bytes, Lexer.Token(Lexer.Quoted, i, _)) => Array.get(bytes, i) == Some(102),
+    (bytes, Lexer.Token(Lexer.Symbol, i, j)) if (j >= i + 2) =>
+        Array.get(bytes, i) == Some(47) && Array.get(bytes, i + 1) == Some(47),
+    (_, _) => false,
+}
+
+validate :: Source.Buffer -> Array(Lexer.Token) -> Result(Driver.Failure, ()) {
+    (src, original) => {
+        tokens := match (Array.any(special(src.bytes), original)) {
+            (true) => Lexer.scan(src),
+            (false) => Ok(original),
+        }?;
         match {
             (Ok(_)) => Ok(()),
             (Err(Tree.Fault(atByte, code, msg))) => Err(Source.issue(src, atByte, code, msg)),
@@ -330,20 +342,42 @@ pub source :: Source.Buffer -> Result(Driver.Failure, Text) {
     (src) => withOptions(src, defaults()),
 }
 
-pub withOptions :: Source.Buffer -> Options -> Result(Driver.Failure, Text) {
-    (Source.Buffer(path, text, bytes, lines), options) => {
+// A range edit needs both positions of each verified token. Keep comments
+// and interpolated strings intact for the comparison and the edit pass.
+pub Verified :: union {
+    Verified(original: Array(Lexer.Token), after: Source.Buffer, output: Array(Lexer.Token))
+}
+
+pub verifyTokens :: Source.Buffer -> Options -> Array(Lexer.Token) -> Result(Driver.Failure, Verified) {
+    (Source.Buffer(path, text, bytes, lines), options, original) => {
         src := Source.Buffer(path, text, bytes, lines);
-        validate(src)?;
-        parts := Result.mapError(failure(src), pieces(text, Lexer.withComments(src)?))?;
+        validate(src, original)?;
+        parts := Result.mapError(failure(src), pieces(text, original))?;
         output := render(options, parts, 0, Layout([], 0, 0, 0), Nil);
-        formatted := Source.fromText(path, output);
-        spellings := Array.filterMap(tokenText(output), Lexer.withComments(formatted)?);
-        match {
-            (true) => {
-                validate(formatted)?;
-                Ok(output)
+        match (text == output) {
+            (true) => Ok(Verified(original, src, original)),
+            (false) => {
+                formatted := Source.fromText(path, output);
+                tokens := Lexer.withComments(formatted)?;
+                spellings := Array.filterMap(tokenText(output), tokens);
+                match (map(spelling, parts) == spellings) {
+                    (true) => Ok(()),
+                    (false) => Err(failure(src, "formatting changed source tokens")),
+                }?;
+                validate(formatted, tokens)?;
+                Ok(Verified(original, formatted, tokens))
             },
-            (false) => Err(failure(src, "formatting changed source tokens")),
-        }(map(spelling, parts) == spellings)
+        }
+    },
+}
+
+pub verify :: Source.Buffer -> Options -> Result(Driver.Failure, Verified) {
+    (src, options) => verifyTokens(src, options, Lexer.withComments(src)?),
+}
+
+pub withOptions :: Source.Buffer -> Options -> Result(Driver.Failure, Text) {
+    (src, options) => {
+        result := verify(src, options)?;
+        Ok(result.after.text)
     },
 }

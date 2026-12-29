@@ -30,9 +30,6 @@ pub request :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Value
     Text
 ) {
     (docs, _, id, method, params) if (
-        method == "textDocument/formatting" || method == "textDocument/rangeFormatting"
-    ) => LspFormat.request(docs, id, method, params),
-    (docs, _, id, method, params) if (
         method == "eidos/syntaxTree" || method == "textDocument/codeAction"
     ) => document(docs, id, method, params),
     (docs, sessions, id, method, params) => {

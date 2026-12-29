@@ -39,6 +39,20 @@ exports.run = async function () {
         const changes = await execute('vscode.executeFormatRangeProvider', doc.uri, selected, options)
         assert(changes.length, 'Range formatting edits')
         assert(changes.every(({ range }) => selected.contains(range)))
+        const onType = () =>
+            execute('vscode.executeFormatOnTypeProvider', doc.uri, doc.lineAt(3).range.end, ';', options)
+        const applyOnLine = (changes) => {
+            const line = doc.lineAt(3)
+            let text = line.text
+            for (const { range, newText } of [...changes].sort(
+                (a, b) => b.range.start.character - a.range.start.character,
+            )) {
+                assert(line.range.contains(range))
+                text = text.slice(0, range.start.character) + newText + text.slice(range.end.character)
+            }
+            return text
+        }
+        assert.equal(applyOnLine(await onType()), '  x        := inc(41);', 'Project settings on type')
         editor.selection = selected
         await execute('eidos.formatSelection')
         const expected = original.slice()
@@ -47,6 +61,7 @@ exports.run = async function () {
         assert.equal(fs.readFileSync(file, 'utf8'), original.join('\r\n'), 'Formatting must not save')
         await set('eidos.format.align', false)
         await set('eidos.format.indentWidth', 3)
+        assert.equal(applyOnLine(await onType()), '   x := inc(41);', 'Updated settings on type')
         editor.selection = new vs.Selection(3, 0, 4, 0)
         await execute('eidos.formatSelection')
         expected[3] = '   x := inc(41);'
@@ -70,6 +85,9 @@ exports.run = async function () {
             builder.replace(doc.lineAt(value.line).range, 'x:=inc(41);')
         }),
     )
+    // Wait for the provider to see the edited version. Only save applies the edits.
+    const pending = await execute('vscode.executeFormatDocumentProvider', doc.uri, options)
+    assert(pending?.length, 'Unformatted changes before save')
     assert(await doc.save())
     const saved = fs.readFileSync(file, 'utf8')
     assert.match(saved, /^\/\/ 保存 🌙\r\n/)

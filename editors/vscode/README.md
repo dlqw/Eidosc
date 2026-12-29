@@ -30,6 +30,8 @@ For an older configured SDK that lacks library definitions or search, the extens
 
 Run **Eidos: Format Document** to format the current buffer without saving it. To change only part of a file, select one range and run **Eidos: Format Selection**. The formatter leaves other lines alone. A selection ending at column zero excludes that last line.
 
+You can format a complete function while another is unfinished. If the formatter cannot parse the selected declarations, it leaves them unchanged. To format the current line as you type, enable `editor.formatOnType` for Eidos. Typing `;` or `}` triggers formatting outside comments and strings.
+
 The standard **Format Document** and **Format Selection** commands use the same formatter when you select **Eidos IDE** as the default. To format Eidos files on save, add this block to VS Code's `settings.json`.
 
 ```json

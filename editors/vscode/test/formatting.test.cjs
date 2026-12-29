@@ -14,6 +14,7 @@ require('node:vm').runInNewContext(result.outputFiles[0].text, { module: mod })
 const { formatEditor, formattingMiddleware, preferences } = mod.exports
 const documentMethod = 'textDocument/formatting'
 const rangeMethod = 'textDocument/rangeFormatting'
+const onTypeMethod = 'textDocument/onTypeFormatting'
 
 test('Eidos contributes document and selection commands without enabling format on save', () => {
     for (const command of ['eidos.formatDocument', 'eidos.formatSelection']) {
@@ -23,6 +24,7 @@ test('Eidos contributes document and selection commands without enabling format 
         assert(contributes.menus['eidos.tools'].some((item) => item.command === command))
     }
     assert.equal(contributes.configurationDefaults['[eidos]']['editor.formatOnSave'], undefined)
+    assert.equal(contributes.configurationDefaults['[eidos]']['editor.formatOnType'], undefined)
     for (const [key, value, min, max] of [
         ['align', true],
         ['maxPadding', 12, 0, 40],
@@ -93,7 +95,7 @@ test('only explicit, valid settings override the project, even at default values
     assert.deepEqual(read({ align: { globalValue: 'false' } }), {})
 })
 
-test('client adds settings to each document and range request without mutating standard options', async () => {
+test('client adds settings to all formatting requests without mutating standard options', async () => {
     const token = {}
     const options = Object.freeze({ tabSize: 2, insertSpaces: true, trimTrailingWhitespace: true })
     const range = { start: { line: 1, character: 2 }, end: { line: 3, character: 0 } }
@@ -104,16 +106,20 @@ test('client adds settings to each document and range request without mutating s
     for (const [type, uri, expected] of [
         [{ method: documentMethod }, 'file:///a.eidos', { align: false, maxPadding: 0 }],
         [rangeMethod, 'file:///b.eidos', { indentWidth: 3 }],
+        [onTypeMethod, 'file:///b.eidos', { indentWidth: 3 }],
     ]) {
         const params = Object.freeze({
             textDocument: { uri },
             options,
             ...(type === rangeMethod ? { range } : {}),
+            ...(type === onTypeMethod ? { position: range.start, ch: ';' } : {}),
         })
         const response = await sendRequest(type, params, token, async (method, sent, receivedToken) => {
             assert.equal(method, type)
             assert.equal(sent.textDocument, params.textDocument)
             assert.equal(sent.range, params.range)
+            assert.equal(sent.position, params.position)
+            assert.equal(sent.ch, params.ch)
             assert.equal(receivedToken, token)
             assert.deepEqual({ ...sent.options }, { ...options, eidos: expected })
             return 'ok'

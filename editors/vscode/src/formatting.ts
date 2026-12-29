@@ -3,6 +3,7 @@ import type { LanguageClient, Middleware } from 'vscode-languageclient/node'
 
 const documentMethod = 'textDocument/formatting'
 const rangeMethod = 'textDocument/rangeFormatting'
+const onTypeMethod = 'textDocument/onTypeFormatting'
 
 interface Preferences {
     align?: boolean
@@ -67,7 +68,7 @@ export function formattingMiddleware(
         sendRequest(type, params, token, next) {
             const method = typeof type === 'string' ? type : type.method
             if (
-                (method === documentMethod || method === rangeMethod) &&
+                (method === documentMethod || method === rangeMethod || method === onTypeMethod) &&
                 supportsOptions() &&
                 formattingParams(params)
             ) {

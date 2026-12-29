@@ -47,6 +47,13 @@ def format_request(number, region=None, uri=UNTITLED, **config):
     return rpc("textDocument/" + ("rangeFormatting" if region else "formatting"), args, number)
 
 
+def typed(number, line, column, ch, **config):
+    return rpc("textDocument/onTypeFormatting", {
+        "textDocument": {"uri": UNTITLED}, "position": {"line": line, "character": column},
+        "ch": ch, "options": {"tabSize": 4, "insertSpaces": True, "eidos": config},
+    }, number)
+
+
 class LspFormat(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="eidos language server ")
@@ -67,6 +74,8 @@ class LspFormat(unittest.TestCase):
         providers = replies[0]["result"]["capabilities"]
         self.assertTrue(providers["documentFormattingProvider"])
         self.assertTrue(providers["documentRangeFormattingProvider"])
+        triggers = providers["documentOnTypeFormattingProvider"]
+        self.assertEqual({triggers["firstTriggerCharacter"], *triggers["moreTriggerCharacter"]}, {";", "}"})
         return replies
 
     def apply(self, text, reply, region=None):
@@ -165,6 +174,85 @@ class LspFormat(unittest.TestCase):
         self.assertEqual(replies[3]["result"], [])
         self.assertEqual(replies[4]["result"], [])
         self.assertEqual(replies[5]["error"]["code"], -32602)
+
+    def test_complete_declarations_next_to_invalid_code(self):
+        body = 'main::(){\nfoo:=1;\nlonger:=2;\nfoo+longer\n}\n'
+        cases = [
+            ('', 'unfinished :: () {\n'),
+            ('', '\nunfinished :: () {\n'),
+            ('before :: () {\n', ''),
+            ('broken :: () => ;\n', ''),
+            ('bad :: () => "unterminated\n\n', ''),
+            ('head :: () => "🎵";\n\n', 'bad :: () => "unterminated\n'),
+        ]
+        for prefix, suffix in cases:
+            with self.subTest(prefix=prefix, suffix=suffix):
+                text = prefix + body + suffix
+                row = prefix.count('\n') + 1
+                selection = span(row, 0, row + 1, 0)
+                replies = self.session(opened(text), format_request(1, selection), format_request(2),
+                                       format_request(3, selection, align=False))
+                self.assertEqual(self.apply(text, replies[1], selection),
+                                 text.replace('foo:=1;', '    foo    := 1;'))
+                self.assertEqual(replies[2]["result"], [])
+                self.assertEqual(self.apply(text, replies[3], selection),
+                                 text.replace('foo:=1;', '    foo := 1;'))
+
+    def test_invalid_selected_declaration_never_uses_synthetic_tokens(self):
+        for text in ('main::(){\na:=1;\n', 'main::(){\na:=;\n}\n', 'main::(){\na:="bad;\n}\n'):
+            with self.subTest(text=text):
+                replies = self.session(opened(text), format_request(1, span(1, 0, 2, 0)))
+                self.assertEqual(replies[1]["result"], [])
+
+    def test_independent_selection_keeps_alignment_and_cache_isolation(self):
+        text = ('start::()=>"🎵";\r\n\r\n'
+                'x::()=>1;\r\nlongName::()=>2;\r\n\r\nend::()=>3;\r\n')
+        region = span(2, 0, 3, 0)
+        other = 'untitled:another'
+        second = text.replace('x::()=>1;', 'q::()=>8;').replace('longName', 'mid')
+        replies = self.session(opened(text), opened(second, other), format_request(1, region),
+                               format_request(2, region, other), format_request(3), format_request(4, region),
+                               change(2, second), format_request(5, region),
+                               rpc("textDocument/didClose", {"textDocument": {"uri": UNTITLED}}),
+                               opened(text), format_request(6, region))
+        for n in (1, 4, 6):
+            self.assertEqual(self.apply(text, replies[n], region),
+                             text.replace('x::()=>1;', 'x        :: () => 1;'))
+        for n in (2, 5):
+            self.assertEqual(self.apply(second, replies[n], region),
+                             second.replace('q::()=>8;', 'q   :: () => 8;'))
+        self.assertIn('start :: () => "🎵";', self.apply(text, replies[3]))
+
+    def test_on_type_restricts_edits_to_trigger_line_and_honors_config(self):
+        text = ('head::()=>1;\r\n\r\nmain::(){\r\nx:="🎵"; // trailing\r\n'
+                'longName:=1;\r\n(x,longName)\r\n  }\r\n\r\ntail :: () {\r\n')
+        end = units('x:="🎵";')
+        replies = self.session(opened(text), typed(1, 3, end, ';', indentWidth=2),
+                               typed(2, 6, 3, '}'), typed(3, 3, end, '}', indentWidth=2),
+                               typed(4, 3, end, ';', indentWidth=3, align=False),
+                               typed(5, 3, end - 1, ';'), typed(6, 3, end, 'x'),
+                               typed(7, 3, end, ';', maxPadding=41),
+                               typed(8, 3, units('x:="') + 1, ';'))
+        self.assertEqual(self.apply(text, replies[1], span(3, 0, 3, end)),
+                         text.replace('x:="🎵";', '  x        := "🎵";'))
+        self.assertEqual(self.apply(text, replies[2], span(6, 0, 6, 3)),
+                         text.replace('  }', '}'))
+        self.assertEqual(self.apply(text, replies[4], span(3, 0, 3, end)),
+                         text.replace('x:="🎵";', '   x := "🎵";'))
+        for n in (3, 5, 6):
+            self.assertEqual(replies[n]["result"], [])
+        for n in (7, 8):
+            self.assertEqual(replies[n]["error"]["code"], -32602)
+
+    def test_on_type_ignores_quoted_and_commented_triggers(self):
+        text = 'main::(){\nx:="a;b"; // };\ny:=f"{x}";\n(x,y)\n}\n'
+        requests = [typed(i, row, units(prefix), prefix[-1]) for i, (row, prefix) in enumerate([
+            (1, 'x:="a;'), (1, 'x:="a;b"; // }'), (1, 'x:="a;b"; // };'), (2, 'y:=f"{x}'),
+        ], 1)]
+        replies = self.session(opened(text), *requests, format_request(5))
+        for n in range(1, 5):
+            self.assertEqual(replies[n]["result"], [])
+        self.assertTrue(replies[5]["result"])
 
     def test_configuration_and_buffer_precedence(self):
         path = self.root / "src" / "example file.eidos"
