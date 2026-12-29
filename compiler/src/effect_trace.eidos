@@ -227,6 +227,73 @@ pub attach :: Array(Driver.Related) -> Driver.Failure -> Driver.Failure {
     (_, other) => other,
 }
 
+// Search only the lexical path to the failing argument. An intervening
+// parameter, destructuring pattern or annotation hides an earlier binding.
+binding :: Text -> usize -> Option(Tree.Node) -> Tree.Node -> Option(Tree.Node) {
+    (key, at, previous, n) => {
+        binds := fn(p) { Tree.anyWhere(Tree.unquoted, x => form(x) == Tree.Bind && value(x) == key, p) };
+        visible := match (form(n)) {
+            (Tree.Branch) if (binds(Kind.child(n, 0))) => None,
+            (Tree.Block) => fold(
+                match {
+                    (_, stmt) if (form(stmt) == Tree.Let && end(stmt) <= at && binds(Kind.child(stmt, 0))) =>
+                        Some(stmt),
+                    (current, _) => current,
+                },
+                previous,
+                parts(n)
+            ),
+            (_) => previous,
+        };
+        match (Array.find(child => start(child) <= at && at < end(child), parts(n))) {
+            (None) => visible,
+            (Some(child)) => binding(key, at, visible, child),
+        }
+    },
+}
+
+// The local may still have a polymorphic input (e.g. println). Test the
+// proposed widening with an isolated solver so the diagnostic never
+// commits constraints to the failed application.
+widen :: Ty.Type -> Ty.Type -> Ty.Type {
+    (Ty.Apply(h, a), Ty.Apply(k, b)) => Ty.Apply(widen(h, k), widen(a, b)),
+    (Ty.Arrow(_, allowed, _), Ty.Arrow(input, supplied, result)) if (Solve.subset(supplied, allowed)) =>
+        Ty.Arrow(input, allowed, result),
+    (_, actual) => actual,
+}
+
+pub localArgument :: Typing.Scope -> Tree.Node -> Ty.Type -> Ty.Type -> Driver.Failure -> Driver.Failure {
+    (scope, n, expected, actual, error) if (
+        form(n) == Tree.Variable && Option.isSome(Typing.local(scope, value(n))) &&
+        !Ty.hasVariables(expected) && !Ty.quantified(expected) && Array.any(Ty.isArrow, Ty.arguments(expected)) &&
+        Result.isOk(Solve.unify(Solve.isolated(actual), expected, widen(expected, actual)))
+    ) => {
+        d := Typing.decl(scope);
+        match (binding(value(n), start(n), None, Library.node(d))) {
+            (Some(Tree.Node(Tree.Let, _, _, _, [pattern, body]))) if (
+                form(pattern) == Tree.Bind && form(body) == Tree.Call && form(Kind.child(body, 0)) == Tree.Variable
+            ) => {
+                name := value(Kind.child(body, 0));
+                match (Catalog.get(Typing.world(scope), name)) {
+                    (Some(sym)) if (Typing.local(scope, name) == None) => {
+                        (_, result, _) := Ty.split(Catalog.ty(Catalog.scheme(sym)), size(parts(body)) - 1);
+                        match (Ty.root(result) == Ty.root(expected) && !isEmpty(Ty.parameters(result))) {
+                            (true) => attach([related(d, pattern, concat([
+                                "callback effects were fixed here. To choose the wider type at construction, use ",
+                                value(n), ": ", Ty.diagnostic(expected), " = ..."
+                            ]))], error),
+                            (false) => error,
+                        }
+                    },
+                    (_) => error,
+                }
+            },
+            (_) => error,
+        }
+    },
+    (_, _, _, _, error) => error,
+}
+
 pub excess :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Driver.Failure {
     (scope, node, state, actual, target) => {
         (labels, _) := Ty.effects(actual);

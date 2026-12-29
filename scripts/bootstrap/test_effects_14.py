@@ -209,6 +209,41 @@ class Effects(unittest.TestCase):
                              "main :: () => stage(1);")
         self.assertIn("main :: () ->{IO.Clock} i32 ->{IO.ConsoleWrite} i32", partial)
 
+    def test_local_effect_annotation(self):
+        prefix = ("Box :: union(a) { Box(a) }\n"
+                  "wrap :: (f) => Box(f);\n"
+                  "expect :: Box(Text ->{IO} ()) -> () { (_) => () }\n"
+                  "narrow :: Box(Text ->{IO.ConsoleWrite} ()) -> () { (_) => () }\n"
+                  "broad :: Text ->{IO} () { (s) => println(s) }\n")
+        suggestion = "x: Box(Text ->{IO} ()) = ..."
+        source = prefix + "main :: () { x := wrap(println); expect(x); }"
+        self.reject("E304", source, "incompatible effect rows", suggestion, "input.eidos:6:14")
+        annotated = source.replace("x :=", "x: Box(Text ->{IO} ()) =")
+        self.infer(annotated)
+        # Related spans point to the declaration in both byte and UTF-16 clients.
+        text = source.replace("x :=", '_ := "汉🙂"; x :=')
+        path = self.source_text(text)
+        output, _ = self.invoke("check", path, "--offline", "--json", status=1)
+        note = json.loads(output)["diagnostics"][0]["related"][0]
+        byte = text.encode().index(b"x :=")
+        self.assertEqual((note["startByte"], note["endByte"]), (byte, byte + 1))
+        self.assertIn(suggestion, note["message"])
+        messages = self.session(path, text)
+        issues = next(m["params"]["diagnostics"] for m in messages
+                      if m.get("method") == "textDocument/publishDiagnostics")
+        info = issues[0]["relatedInformation"][0]
+        column = len(text.splitlines()[-1].split("x :=")[0].encode("utf-16-le")) // 2
+        self.assertEqual(info["location"]["range"]["start"], {"line": 5, "character": column})
+        self.assertIn(suggestion, info["message"])
+        # An annotation cannot narrow a function's effects or override an
+        # explicit binding type. Keep the ordinary error for those inputs.
+        for body in ["x := wrap(broad); narrow(x);",
+                     "x: Box(Text ->{IO.ConsoleWrite} ()) = wrap(println); expect(x);",
+                     "x := wrap(println); x: Box(Text ->{IO.ConsoleWrite} ()) = wrap(println); expect(x);"]:
+            with self.subTest(body=body):
+                error = self.reject("E304", prefix + "main :: () { " + body + " }")
+                self.assertNotIn("callback effects were fixed", error)
+
     def test_restrictions(self):
         for expr in ["map(trace, [1])", "Parallel.join(fn() { trace(1) }, fn() { 0 })",
                      "@eval(trace(1))", 'buildArray(b => { println("a"); push(b, 1) })']:

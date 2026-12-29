@@ -285,6 +285,14 @@ declaredError :: Typing.Scope -> Tree.Node -> Tree.Node -> Solve.Error -> Driver
     (scope, node, _, err) => report(scope, node, err),
 }
 
+argumentError :: Typing.Scope -> Tree.Node -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type ->
+    Solve.Error -> Driver.Failure {
+    (scope, node, _, state, input, actual, Solve.Error("E304", msg)) => EffectTrace.localArgument(
+        scope, node, resolve(state, input), resolve(state, actual), fail(scope, node, "E304", msg)
+    ),
+    (scope, node, site, _, _, _, err) => declaredError(scope, node, site, err),
+}
+
 argument :: Typing.Scope -> Tree.Node -> Option(Ty.Type) -> Call -> Tree.Node -> Result(
     Driver.Failure,
     Call
@@ -328,7 +336,7 @@ argument :: Typing.Scope -> Tree.Node -> Option(Ty.Type) -> Call -> Tree.Node ->
                     (_) => before,
                 }(before);
                 (solved, pending) := mapError(
-                    declaredError(scope, node, site),
+                    argumentError(scope, node, site, next, input, actual),
                     Application.accept(solver(next), edges, input, actual)
                 )?;
                 Ok(Call(Typing.effect(replace(next, solved), effect, site), out, pending, saved))
