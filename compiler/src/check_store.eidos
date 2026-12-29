@@ -63,7 +63,7 @@ open :: Option(Text) -> Array(Text) -> Project.Loaded -> Array(Text) -> Array((T
         // One slot per project and option set. A different SDK revision,
         // source layout or resource set invalidates both kinds of record.
         mode := [
-            "eidos-check-v9", Guide.version(), inputs.at(0) orelse "",
+            "eidos-check-v10", Guide.version(), inputs.at(0) orelse "",
             show(contains("--locked", flags)), show(contains("--offline", flags)), show(contains("--json", flags))
         ];
         id := Digest.hex(Digest.hash(fold(Digest.addText, [], mode)));

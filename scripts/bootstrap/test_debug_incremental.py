@@ -992,6 +992,49 @@ pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
             self.skipTest("no Linux runtime in this SDK")
         self.exercise(target)
 
+    def test_derived_positions_use_caller(self):
+        source = self.dir / "main.eidos"
+        body = b"""@derive(Serialize)
+Packet :: union {
+    Packet(
+        x: i32,
+        y: i32
+    )
+}
+main :: () => (Stable.twice(12), serialize(Packet(1, 2)));
+"""
+        source.write_bytes(b"  " + body)
+        llvm = self.dir / "derived.ll"
+        self.invoke(self.compiler, "build", self.dir, "--offline", "--no-cache",
+                    "--debug", "--emit", "llvm", "-o", llvm)
+        ir = llvm.read_text(encoding="utf-8")
+        # Quoted names use the derive site. Syntax.atField keeps each field's own span.
+        impl = re.search(r'^(!\d+) = distinct !DISubprogram\(name: "#impl\.Serialize\(Packet\)\.serialize",'
+                         r'.*?file: (!\d+), line: 1,', ir, re.M)
+        self.assertIsNotNone(impl)
+        scope, file_id = impl.groups()
+        self.assertIn(f'{file_id} = !DIFile(filename: "main.eidos",', ir)
+        points = re.findall(rf"!DILocation\(line: (\d+), column: (\d+), scope: {scope}\)", ir)
+        self.assertEqual({(int(line), int(col)) for line, col in points}, {(1, 3), (4, 9), (5, 9)})
+
+        # Move all lines without changing token offsets, then relink from the cache.
+        for offset, phase in [(0, "miss"), (2, "partial"), (2, "hit")]:
+            with self.subTest(phase=phase):
+                if phase == "partial":
+                    source.write_bytes(b"\n\n" + body)
+                self.output.unlink(missing_ok=True)
+                self.output.with_suffix(".pdb").unlink(missing_ok=True)
+                stats = self.invoke(self.compiler, "build", self.dir, "-o", self.output,
+                                    *self.options, "--debug").stderr
+                self.assertIn("LLVM cache " + phase, stats)
+                if os.name == "nt":
+                    info = self.invoke("llvm-pdbutil", "dump", "-l", self.output.with_suffix(".pdb"))
+                    lines = pdb_lines(info.stdout, source.name)
+                else:
+                    info = self.invoke("llvm-dwarfdump", "--debug-line", self.output)
+                    lines = dwarf_lines(info.stdout, source.name)
+                self.assertEqual(lines, {offset + line for line in (1, 4, 5, 8)})
+
     def test_resident_sparse_replay_after_checks_and_errors(self):
         chain = self.reachable_chain()
         stable = self.dir / "stable.eidos"

@@ -182,7 +182,7 @@ publish :: Expand.Engine -> Library.Decl -> Tree.Node -> Text -> (
 ) -> Tree.Node -> Result(Driver.Failure, (Expand.Budget, Array(Library.Decl))) {
     (Expand.Engine(index, m, world), d, attribute, name, (budget, items), node) => {
         traced := Expand.record(index, d, attribute, name, node, budget);
-        (next, item) := Expand.generated(d, node, traced, node)?;
+        (next, item) := Expand.derived(d, traced, node)?;
         Expand.declaration(Expand.Engine(index, m, world), (next, items), Expand.body(d, item))
     },
 }

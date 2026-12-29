@@ -110,6 +110,7 @@ jobs:
             DebugIncrementalTest.test_native \
             DebugIncrementalTest.test_sparse_debug_scope_proof \
             DebugIncrementalTest.test_resident_sparse_replay_after_checks_and_errors \
+            DebugIncrementalTest.test_derived_positions_use_caller \
             DebugIncrementalTest.test_corrupt_object \
             DebugIncrementalTest.test_debug_archive_replay_and_corrupt_unit
       - name: Check inventory results, resource ownership and concurrent allocation
