@@ -591,7 +591,7 @@ pub make :: i64 -> i64 {
                 source.append(f"{prefix}step{j} :: i64 -> i64 {{ (n) => step{j-1}(n) + 1 }}")
             (self.dir / f"m{i}.eidos").write_text("\n".join(source), encoding="utf-8")
         (self.dir / "Eidos.toml").write_text(manifest, encoding="utf-8")
-        call = " + ".join(f"M{i}.step31(0)" for i in range(8))
+        call = " + ".join(f"M{i}.step31(0)" for i in [*range(7), 63])
         (self.dir / "main.eidos").write_text(
             f"main :: () => Stable.twice(Changed.make({call}));", encoding="utf-8")
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
@@ -630,6 +630,16 @@ pub make :: i64 -> i64 {
         self.assertIn("inferredTypeFunctions=1 ", stats)
         self.assertIn("compiledModules=1 ", stats)
         self.assertEqual(self.invoke(self.output).stdout, "520\n")
+
+        # Change a reachable body near the opposite end of the ordered
+        # inputs. A split scan must compare it with the matching old row.
+        last = self.dir / "m63.eidos"
+        last.write_text(last.read_text(encoding="utf-8").replace("step30(n) + 1", "step30(n) + 3"),
+                        encoding="utf-8")
+        stats = self.invoke(*args).stderr
+        self.assertIn("generatedLlvmFunctions=1 ", stats)
+        self.assertIn("compiledModules=1 ", stats)
+        self.assertEqual(self.invoke(self.output).stdout, "524\n")
 
     def test_failed_ir_write_keeps_independent_types(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]

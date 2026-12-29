@@ -218,20 +218,48 @@ callersOf :: Set.Set(Text) -> Array(Record) -> Array(Text) {
 // Both encodings include every Closure and Invoke target. Their child
 // list is reusable only after checking the current body and its name.
 // Inserting or deleting a row can shift indices and costs a fresh scan.
-raw :: bool -> Dict.Map(Text, Ir.Body) -> Array(Fingerprint) -> Array(Fingerprint) {
-    (debug, bodies, prior) => Array.mapIndexed(match {
+fingerprints :: bool -> Array((Text, Ir.Body)) -> Array(Fingerprint) -> usize -> Array(Fingerprint) {
+    (debug, bodies, prior, offset) => Array.mapIndexed(match {
         (i, (key, b)) => {
             digest := match (debug) {
                 (true) => Digest.hex(Digest.hash(IrCodec.body([], b))),
                 (false) => hash(b),
             };
-            links := match (prior.at(i)) {
+            links := match (prior.at(offset + i)) {
                 (Some(Fingerprint(name, before, children))) if (key == name && before == digest) => children,
                 (_) => Array.filterMap(child, TailCalls.code(b)),
             };
             Fingerprint(key, digest, links)
         },
-    }, Dict.entries(bodies)),
+    }, bodies),
+}
+
+raw :: bool -> Dict.Map(Text, Ir.Body) -> Array(Fingerprint) -> Array(Fingerprint) {
+    (debug, bodies, prior) => fingerprints(debug, Dict.entries(bodies), prior, 0),
+}
+
+// Only split large matching plans. Compare each body against its original
+// index and join in declaration order before invalidating any dependents.
+compareBodies :: bool -> Array((Text, Ir.Body)) -> Array(Fingerprint) -> usize -> usize ->{IO} Array(Fingerprint) {
+    (debug, bodies, prior, offset, depth) if (depth == 0 || size(bodies) < 2048) =>
+        fingerprints(debug, bodies, prior, offset),
+    (debug, bodies, prior, offset, depth) => {
+        mid := size(bodies) / 2;
+        left := Array.take(mid, bodies);
+        right := Array.drop(mid, bodies);
+        pair := Async.withTask(
+            fn(_) { compareBodies(debug, left, prior, offset, depth - 1) },
+            fn(task) {
+                last := compareBodies(debug, right, prior, offset + mid, depth - 1);
+                first := Async.await(task, Async.Forever)?;
+                Ok(Items.concat(first, last))
+            }
+        );
+        match (pair) {
+            (Ok(Ok(rows))) => rows,
+            (_) => fingerprints(debug, bodies, prior, offset),
+        }
+    },
 }
 
 pub scopes :: Update -> DebugFlow.Scopes {
@@ -372,12 +400,12 @@ pub Prepared :: union {
         Option((Text, NativePlan.Order, Set.Set(Text))))
 }
 
-restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Tables) -> Storage.Context -> Option(Prepared) {
+restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Tables) -> Storage.Context ->{IO} Option(Prepared) {
     (path, scope, m, reuse, Image(key, stamp, inputs, records, saved), ready, storage) if (
         stamp != "" && size(inputs) == size(Ir.bodies(m)) && shape(Ir.bodies(m)) == stamp
     ) => {
         debug := !Dict.isEmpty(saved);
-        current := raw(debug, Ir.bodies(m), inputs);
+        current := compareBodies(debug, Dict.entries(Ir.bodies(m)), inputs, 0, 2);
         changed := affected(inputs, current);
         work := filter(active(changed), records);
         definitions := Result.toOption(Array.tryMap(rebuild(m), work))?;
@@ -629,7 +657,7 @@ replan :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, u
 }
 
 choose :: NativeMemo.Paths -> Text -> (Ir.Module, Option(Layout.Context)) -> bool ->
-    Option((Text, bool, usize)) -> Image -> Option(Tables) -> Option(Prepared) {
+    Option((Text, bool, usize)) -> Image -> Option(Tables) ->{IO} Option(Prepared) {
     (path, scope, (m, layout), reuse, roots, image, ready) => {
         storage := Storage.cold(layout orelse Layout.prepare(Ir.world(m)), Adapters.empty());
         match (restore(path, scope, m, reuse, image, ready, storage)) {
