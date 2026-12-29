@@ -254,6 +254,49 @@ class LspFormat(unittest.TestCase):
             self.assertEqual(replies[n]["result"], [])
         self.assertTrue(replies[5]["result"])
 
+    def test_long_binding_run_recomputes_alignment_after_edits(self):
+        rows = [f"item{i:05d}:={i};" for i in range(10000)]
+        rows[4999] = "x:=5000;"
+        text = "\n".join(["main :: () {", *rows, "x", "}", ""])
+        region = span(5000, 0, 5001, 0)
+        changed = text.replace("item09998", "longerName")
+        replies = self.session(opened(text), format_request(1, region),
+                               change(2, "longerName", span(9999, 0, 9999, 9)),
+                               format_request(2, region), typed(3, 5000, len(rows[4999]), ";"),
+                               format_request(4, region, maxPadding=0),
+                               change(3, "", span(9999, 12, 9999, 16)),
+                               format_request(5, region))
+        self.assertEqual(self.apply(text, replies[1], region),
+                         text.replace(rows[4999], "    x         := 5000;"))
+        self.assertEqual(self.apply(changed, replies[2], region),
+                         changed.replace(rows[4999], "    x          := 5000;"))
+        self.assertEqual(replies[2]["result"], replies[3]["result"])
+        self.assertEqual(self.apply(changed, replies[4], region),
+                         changed.replace(rows[4999], "    x := 5000;"))
+        self.assertEqual(replies[5]["result"], [])
+
+    def test_binding_ranges_match_full_layout_across_boundaries(self):
+        rows = [f"a{i:03d}:={i};" for i in range(200)]
+        rows[21] += " // 🌙"
+        rows[48] = "a:=2;"
+        rows[55] = ""
+        rows[56] = "aVeryLongName:=1234567890123456789012345;"
+        rows[80] = "z:=call(1,2);"
+        rows[115] = "result:=a001;"
+        rows[152] = "b:=3;"
+        text = "\r\n".join(["// 🎵", "main::(){", *rows, "a000", "}", ""])
+        regions = [span(i, 0, i + 1, 0) for i in (50, 58, 2, 23, 82, 117, 154, 201)]
+        for opts in (dict(indentWidth=3), dict(lineWidth=40, maxPadding=2), dict(align=False)):
+            with self.subTest(options=opts):
+                requests = [format_request(i, region, **opts) for i, region in enumerate(regions, 1)]
+                answers = self.session(opened(text), *requests, format_request(20, **opts))
+                full = self.apply(text, answers[20]).splitlines(keepends=True)
+                for i, region in enumerate(regions, 1):
+                    row = region["start"]["line"]
+                    expected = text.splitlines(keepends=True)
+                    expected[row] = full[row]
+                    self.assertEqual(self.apply(text, answers[i], region), "".join(expected))
+
     def test_configuration_and_buffer_precedence(self):
         path = self.root / "src" / "example file.eidos"
         path.parent.mkdir()

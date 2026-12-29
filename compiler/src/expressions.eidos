@@ -222,7 +222,7 @@ pub ordinary :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 block :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
         after := expect(p, "{")?;
-        statements(p, after, [])
+        statements(expression, p, after, [])
     },
 }
 
@@ -251,16 +251,18 @@ rejectLocalAlternatives :: Tree.Cursor -> Tree.Node -> Result(Tree.Fault, ()) {
     (_, _) => Ok(()),
 }
 
-statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+@tailrec
+statements :: (Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor))) ->
+    Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
 ) {
-    (first, p, items) if (peek(p) == "}") => {
+    (_, first, p, items) if (peek(p) == "}") => {
         rest := advance(p);
         unit := make(Tree.Tuple, p, p, "", []);
         Ok((make(Tree.Block, first, rest, "", items.append(unit)), rest))
     },
-    (first, p, items) => match {
+    (read, first, p, items) => match {
         (Some((pat, op))) => {
             rejectLocalAlternatives(p, pat)?;
             (prefix, rhs) := match {
@@ -271,20 +273,20 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
                 },
                 (_) => Ok(([pat], advance(op))),
             }(peek(op))?;
-            (expr, semi) := expression(rhs)?;
+            (expr, semi) := read(rhs)?;
             next := expect(semi, ";")?;
             stmt := make(Tree.Let, p, next, "", prefix.append(expr));
-            statements(first, next, items.append(stmt))
+            statements(read, first, next, items.append(stmt))
         },
         (None) => {
-            (body, close) := expression(p)?;
+            (body, close) := read(p)?;
             match {
                 (";") => {
                     // Preserve the source distinction until inference has finished.
                     next := advance(close);
                     wild := make(Tree.Bind, p, p, "_", []);
                     stmt := make(Tree.Let, p, next, ";", [wild, body]);
-                    statements(first, next, items.append(stmt))
+                    statements(read, first, next, items.append(stmt))
                 },
                 (_) => {
                     rest := expect(close, "}")?;

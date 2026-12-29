@@ -305,7 +305,7 @@ special :: Array(u8) -> Lexer.Token -> bool {
     (_, _) => false,
 }
 
-validate :: Source.Buffer -> Array(Lexer.Token) -> Result(Driver.Failure, ()) {
+pub validate :: Source.Buffer -> Array(Lexer.Token) -> Result(Driver.Failure, ()) {
     (src, original) => {
         tokens := match (Array.any(special(src.bytes), original)) {
             (true) => Lexer.scan(src),

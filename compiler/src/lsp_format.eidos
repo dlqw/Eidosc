@@ -171,7 +171,7 @@ trigger :: Source.Buffer -> Array(Lexer.Token) -> usize -> usize -> Option(Text)
 
 edits :: LspText.Doc -> Text -> Window -> Option(Text) -> FormatScope.Region -> Text {
     (_, _, _, _, region) if (region.layout.after.text == region.source.text) => "[]",
-    (doc, eol, window, ch, FormatScope.Region(base, src, layout)) => {
+    (doc, eol, window, ch, FormatScope.Region(base, src, layout, _, _)) => {
         (span, begin, end) := match (window) {
             (Entire) => (Entire, 0, size(layout.original)),
             (Selection(a, b)) => {
