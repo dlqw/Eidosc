@@ -49,7 +49,8 @@ instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -
                 // The ABI planner uses a private slot when the result
                 // pointer may alias an input needed for a later element.
                 slot := ValueAbi.address(Llvm.values(f), d);
-                fields := LlvmData.populate(f, code, reg(d), repr, slot, "", xs);
+                prepared := ValueAbi.prepare(f, code, d)?;
+                fields := LlvmData.populateLocal(f, prepared, d, repr, slot, "", xs);
                 Ok(ValueAbi.localLoad(f, fields, d))
             },
             (Ir.Tuple) => Ok(LlvmData.inline(code, reg(d), repr, None, false, map(operand(f), xs))),
@@ -166,6 +167,8 @@ render :: Llvm.Context -> Llvm.Code -> Text -> Llvm.Request -> Result(Ir.Error, 
     (ctx, code, name, Llvm.Release(t)) => NativeRefs.helper(ctx, code, name, t, false, None),
     (ctx, code, name, Llvm.SlotRefs(t, copy, tag, moved)) =>
         NativeRefs.helper(ctx, code, name, t, copy, Some((tag, moved))),
+    (ctx, code, name, Llvm.ActiveRefs(t, copy, tag, moved)) =>
+        NativeRefs.active(ctx, code, name, t, copy, tag, moved),
     (ctx, code, name, Llvm.Destroy(t)) => NativeRefs.destroy(ctx, code, name, t),
     (ctx, code, name, Llvm.Adapter(target, sig, held, n)) => LlvmCalls.adapter(
         ctx,
@@ -495,16 +498,17 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
     (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, requested, previous) => {
         before := BuildTime.start(timed);
         free := mode == Free || mode == RuntimeImage;
-        // Archived function fragments do not carry the module-wide metadata
-        // graph. Rebuild it against the current source locations before
-        // letting llvm-extract select the nodes reachable from each object.
+        // A sparse plan lacks the current bindings and source locations.
+        // Debug builds use the complete plan before restoring LLVM bodies.
         (store, prior) := match (DebugMeta.enabled(debug)) {
             (true) => (NativeMemo.Off, Cold),
             (false) => (requested, previous),
         };
         loaded := match (prior) { (Prior(_, input)) => input, (Cold) => NativeProof.later() };
         (result, snapshot) := NativeProof.alongside(before, store, loaded, fn() {
-            (calls, saved) := optimizeWith(before, prior, store, m)?;
+            // Callback entries validate the current owner and all bodies it
+            // reads, including locations. They do not need the sparse plan.
+            (calls, saved) := optimizeWith(before, prior, requested, m)?;
             moves := BuildTime.start(timed);
             result := NativeMoves.optimize(reuse, !DebugMeta.enabled(debug) || DebugMeta.optimized(debug), calls);
             _ := BuildTime.phase(moves, "nativeMoves");
@@ -531,10 +535,10 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             (Some((NativeProof.Prepared(p, storage, loans, selected, memo, proof, route), prior))) => {
                 sparse := Llvm.Context(p, storage, target, free, mode == RuntimeImage, loans, selected, wide);
                 recovered := match (route) {
-                    (None) => NativeMemo.restore(memo, prior, runtime, body(sparse)),
+                    (None) => NativeMemo.restore(memo, prior, runtime, None, body(sparse)),
                     (Some((old, order, changedCalls))) => match (match (memo) {
                         (NativeMemo.Plan(_, current, _)) if (old == current && Set.isEmpty(changedCalls)) =>
-                            NativeMemo.restore(memo, prior, runtime, body(sparse)),
+                            NativeMemo.restore(memo, prior, runtime, None, body(sparse)),
                         (_) => None,
                     }) {
                         (Some(result)) => Some(result),
@@ -561,7 +565,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
                     (None) => emittedAt,
                 };
                 generateAll(
-                    m, optimized, target, mode, key, debug, reuse, budget, wide, split, profile, store, before, runtime, services
+                    m, optimized, target, mode, key, debug, reuse, budget, wide, split, profile, requested, before, runtime, services
                 )
             },
         }?;
@@ -613,11 +617,16 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
         );
         generateAt := BuildTime.phase(analyzedAt, "ownership");
         needs := SimdSource.requirements(plan);
-        cache := NativeMemo.plan(store, ctx, needs);
-        proof := NativeProof.capture(store, cache, optimized, plan, loans, selected);
-        restored := match (NativeMemo.restore(cache, None, runtime, body(ctx))) {
+        // Debug metadata is numbered across the complete module. Independent
+        // fragment loading and rebasing do not preserve that order.
+        annotated := DebugMeta.enabled(debug);
+        sparse := match (annotated) { (true) => NativeMemo.Off, (false) => store };
+        current := match (annotated) { (true) => Some(ctx), (false) => None };
+        cache := NativeMemo.plan(store, ctx, needs, annotated);
+        proof := NativeProof.capture(sparse, cache, optimized, plan, loans, selected);
+        restored := match (NativeMemo.restore(cache, None, runtime, current, body(ctx))) {
             (Some(result)) => Some(result),
-            (None) => rebase(store, cache, proof, ctx, runtime),
+            (None) => rebase(sparse, cache, proof, ctx, runtime),
         };
         emitAt := BuildTime.phase(generateAt, "llvmCache");
         match (restored) {
@@ -637,7 +646,7 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                 (code, table) := match (profile) {
                     (true) => Ok((Array.tryFold(profiled(ctx), initial, NativePlan.definitions(plan))?, NativeFragments.empty())),
                     (_) if (early) => Ok((Llvm.demand(initial, NativePlan.definitions(plan)), NativeFragments.empty())),
-                    (false) => NativeFragments.generate(store, cache, ctx, initial, definition(ctx)),
+                    (false) => NativeFragments.generate(sparse, cache, ctx, initial, definition(ctx)),
                 }?;
                 partitions := match (split) {
                     (true) => groups(plan, code),

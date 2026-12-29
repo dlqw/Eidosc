@@ -15,7 +15,9 @@ pub Plan :: union {
     )
 }
 
-Context :: union { Scope(Llvm.Frame, Source.Buffer, usize, usize, Set.Set(usize)) }
+Context :: union {
+    Scope(Option(Llvm.Frame), Storage.Context, (usize -> Ty.Type), Source.Buffer, usize, usize, Set.Set(usize))
+}
 
 pub enabled :: Plan -> bool {
     (Off) => false,
@@ -54,16 +56,11 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
     (DebugMeta.State, Plan)
 ) {
     (
-        Scope(f, source, scope, file, live),
+        Scope(frame, storage, physical, source, scope, file, live),
         (state, On(id, loc, points, starts, ends, slots)),
         Ir.Binding(block, prev, r, name, at)
     ) if (live.contains(r) && !startsWith("#", name)) => {
-        (step, desc) := DebugTypes.describe(
-            Llvm.storage(context(f)),
-            [],
-            state,
-            Llvm.physical(f, r)
-        )?;
+        (step, desc) := DebugTypes.describe(storage, [], state, physical(r))?;
         match {
             (0) => Ok((step, On(id, loc, points, starts, ends, slots))),
             (_) => {
@@ -88,84 +85,93 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                     )
                 );
                 (done, site) := DebugMeta.location(next, scope, line, col);
-                repr := Llvm.repr(f, r);
-                local := concat(["%local.", show(var)]);
-                endMark := concat(
+                Ok((done, markers(frame, live, block, prev, r, var, site,
+                    On(id, loc, points, starts, ends, slots))))
+            },
+        }(DebugMeta.bits(desc))
+    },
+    (_, pair, _) => Ok(pair),
+}
+
+markers :: Option(Llvm.Frame) -> Set.Set(usize) -> usize -> Option(usize) -> usize ->
+    usize -> usize -> Plan -> Plan {
+    (Some(f), live, block, prev, r, var, site, On(id, loc, points, starts, ends, slots)) => {
+        repr := Llvm.repr(f, r);
+        local := concat(["%local.", show(var)]);
+        endMark := concat(
+            [
+                "  #dbg_value(",
+                match (startsWith("{", repr) || startsWith("<", repr)) {
+                    (true) => "ptr",
+                    (false) => repr,
+                },
+                " poison, !",
+                show(var),
+                ", !DIExpression(), !",
+                show(site),
+                ")\n"
+            ]
+        );
+        (storage, mark) := match {
+            (true) if (Llvm.values(f).addresses.contains(r)) => (
+                slots,
+                concat([
+                    "  #dbg_value(ptr ", ValueAbi.address(Llvm.values(f), r), ", !",
+                    show(var), ", !DIExpression(DW_OP_deref), !", show(site), ")\n"
+                ])
+            ),
+            (true) => {
+                slot := concat(
+                    ["  ", local, " = alloca ", repr, ", !dbg !", show(site), "\n"]
+                );
+                bind := concat(
+                    [
+                        "  store ",
+                        param(f, r),
+                        ", ptr ",
+                        local,
+                        ", !dbg !",
+                        show(site),
+                        "\n  #dbg_value(ptr ",
+                        local,
+                        ", !",
+                        show(var),
+                        ", !DIExpression(DW_OP_deref), !",
+                        show(site),
+                        ")\n"
+                    ]
+                );
+                (slots.append(slot), bind)
+            },
+            (false) => (
+                slots,
+                concat(
                     [
                         "  #dbg_value(",
-                        match (startsWith("{", repr) || startsWith("<", repr)) {
-                            (true) => "ptr",
-                            (false) => repr,
-                        },
-                        " poison, !",
+                        param(f, r),
+                        ", !",
                         show(var),
                         ", !DIExpression(), !",
                         show(site),
                         ")\n"
                     ]
-                );
-                (storage, mark) := match {
-                    (true) if (Llvm.values(f).addresses.contains(r)) => (
-                        slots,
-                        concat([
-                            "  #dbg_value(ptr ", ValueAbi.address(Llvm.values(f), r), ", !",
-                            show(var), ", !DIExpression(DW_OP_deref), !", show(site), ")\n"
-                        ])
-                    ),
-                    (true) => {
-                        slot := concat(
-                            ["  ", local, " = alloca ", repr, ", !dbg !", show(site), "\n"]
-                        );
-                        bind := concat(
-                            [
-                                "  store ",
-                                param(f, r),
-                                ", ptr ",
-                                local,
-                                ", !dbg !",
-                                show(site),
-                                "\n  #dbg_value(ptr ",
-                                local,
-                                ", !",
-                                show(var),
-                                ", !DIExpression(DW_OP_deref), !",
-                                show(site),
-                                ")\n"
-                            ]
-                        );
-                        (slots.append(slot), bind)
-                    },
-                    (false) => (
-                        slots,
-                        concat(
-                            [
-                                "  #dbg_value(",
-                                param(f, r),
-                                ", !",
-                                show(var),
-                                ", !DIExpression(), !",
-                                show(site),
-                                ")\n"
-                            ]
-                        )
-                    ),
-                }(startsWith("{", repr) || startsWith("<", repr));
-                point := match {
-                    (None) => blockKey(show(block)),
-                    (Some(v)) if (live.contains(v)) => reg(v),
-                    (_) => reg(r),
-                }(prev);
-                opened := Dict.insert(
-                    starts,
-                    point,
-                    Array.append(Dict.get(starts, point) orelse [], mark)
-                );
-                closed := Dict.insert(ends, r, Array.append(Dict.get(ends, r) orelse [], endMark));
-                Ok((done, On(id, loc, points, opened, closed, storage)))
-            },
-        }(DebugMeta.bits(desc))
+                )
+            ),
+        }(startsWith("{", repr) || startsWith("<", repr));
+        point := match {
+            (None) => blockKey(show(block)),
+            (Some(v)) if (live.contains(v)) => reg(v),
+            (_) => reg(r),
+        }(prev);
+        opened := Dict.insert(
+            starts,
+            point,
+            Array.append(Dict.get(starts, point) orelse [], mark)
+        );
+        closed := Dict.insert(ends, r, Array.append(Dict.get(ends, r) orelse [], endMark));
+        On(id, loc, points, opened, closed, storage)
     },
-    (_, pair, _) => Ok(pair),
+    (_, _, _, _, _, _, _, plan) => plan,
 }
 
 // Instance methods have synthetic IR names, but their source belongs
@@ -196,14 +202,40 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
     (Llvm.Code, Plan)
 ) {
     (_, _, code) if (DebugMeta.enabled(debug(code)) == false) => Ok((code, Off)),
-    (f, NativePlan.Definition(_, NativePlan.Instance(key, _, _), b), code) => {
-        source := sourceOf(Llvm.world(context(f)), key) orelse Source.fromText("<generated>", "");
+    (f, item, code) => {
+        symbol := ValueAbi.symbol(f);
+        (state, plan, id) := metadata(context(f), Some(f), symbol, item, debug(code))?;
+        match (code) {
+            (Llvm.Code(Llvm.Unit(defs, names, todo, _, trace, log), chunks)) =>
+                Ok((Llvm.Code(Llvm.Unit(defs, names, todo, state, trace, EmitLog.scope(log, symbol, state, id)), chunks), plan)),
+        }
+    },
+}
+
+// Retain the original debug intrinsics only if every metadata operand
+// keeps its number. Rebuild the nodes themselves, including line tables,
+// shared types, local names and lexical scopes, in current emission order.
+pub refresh :: Llvm.Context -> Text -> Text -> Text -> DebugMeta.State -> Option(DebugMeta.State) {
+    (ctx, source, symbol, expected, initial) => {
+        item := NativeLoans.lookup(Llvm.loans(ctx), source)?;
+        (state, _, id) := Result.toOption(metadata(ctx, None, symbol, item, initial))?;
+        match (expected != "" && DebugMeta.references(state, id) == expected) {
+            (true) => Some(state),
+            (false) => None,
+        }
+    },
+}
+
+metadata :: Llvm.Context -> Option(Llvm.Frame) -> Text -> NativePlan.Definition -> DebugMeta.State ->
+    Result(Ir.Error, (DebugMeta.State, Plan, usize)) {
+    (ctx, frame, symbol, NativePlan.Definition(_, NativePlan.Instance(key, _, _), b), initialInfo) => {
+        source := sourceOf(Llvm.world(ctx), key) orelse Source.fromText("<generated>", "");
         path := match {
             (Source.Buffer(label, _, _, _)) => label,
         }(source);
-        (initial, file) := DebugMeta.node(debug(code), DebugMeta.file(path));
+        (initial, file) := DebugMeta.node(initialInfo, DebugMeta.file(path));
         (line, col) := Source.position(source, Ir.start(b));
-        (begin, scope) := DebugMeta.scope(initial, key, ValueAbi.symbol(f), file, line);
+        (begin, scope) := DebugMeta.scope(initial, key, symbol, file, line);
         (first, loc) := DebugMeta.location(begin, scope, line, col);
         (next, points, live) := fold(
             match {
@@ -212,7 +244,10 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
                     (added, id) := DebugMeta.location(st, scope, row, column);
                     (
                         added,
-                        Dict.insert(sites, r, id),
+                        match (frame) {
+                            (Some(_)) => Dict.insert(sites, r, id),
+                            (None) => sites,
+                        },
                         match {
                             (true) => regs,
                             (false) => Set.insert(regs, r),
@@ -228,12 +263,21 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
             (true) => [],
             (false) => Ir.bindings(b),
         }(DebugMeta.optimized(next));
+        storage := Llvm.storage(ctx);
+        physical := match (frame) {
+            (Some(f)) => Llvm.physical(f),
+            (None) => {
+                reducers := Folds.loops(Llvm.moduleOf(ctx), b);
+                resolve := Llvm.registerType(Storage.physical(storage, Adapters.empty()), b, reducers);
+                fn(r) { resolve(r, Ir.ty(b, r)) }
+            },
+        };
         (state, result) := Array.tryFold(
-            binding(Scope(f, source, scope, file, live)),
+            binding(Scope(frame, storage, physical, source, scope, file, live)),
             (next, plan),
             bindings
         )?;
-        Ok((Llvm.withDebug(code, state), result))
+        Ok((state, result, scope))
     },
 }
 

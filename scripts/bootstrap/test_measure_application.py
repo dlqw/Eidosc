@@ -4,6 +4,12 @@ from measure_application import check_module_limit, summarize
 
 
 class ApplicationReport(unittest.TestCase):
+    def test_machine_references_are_separate_from_runtime_counts(self):
+        report = summarize(["object memory relocations memcpy=2 memmove=0 memset=3",
+                            "runtime metrics kind=dynamic totalCopies=21 zeroFills=32"])
+        self.assertEqual(report["objectMemoryRelocations"], dict(memcpy=2, memmove=0, memset=3))
+        self.assertIsNone(summarize(["object memory relocations unavailable"])["objectMemoryRelocations"])
+
     def test_source_grouping(self):
         report = summarize([
             "build functions 65 ns",

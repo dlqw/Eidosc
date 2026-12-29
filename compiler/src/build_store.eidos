@@ -9,10 +9,13 @@ Version :: union {
 }
 
 @derive(Binary)
-Receipt :: union { Receipt(Text, Text, Version, Text) }
+Inputs :: union { Inputs(exact: Text, located: Text) }
+
+@derive(Binary)
+Receipt :: union { Receipt(Inputs, Text, Version, Text) }
 
 pub Changes :: union { Changes(delta: bool, calls: bool) }
-pub History :: opaque union { History(Text, Text, Array(Receipt), Version) }
+pub History :: opaque union { History(Text, Inputs, Array(Receipt), Version) }
 pub Store :: union { Off, Slot(Location.Root, Text, History, Array(Text), Text) }
 
 @derive(Json)
@@ -21,13 +24,65 @@ pub Piece :: union { Piece(Array(u8), Text) }
 @derive(Json)
 Stamp :: union { Stamp(Array(Piece), Array(Text), Text) }
 
-pub select :: Project.Loaded -> CheckStore.Store -> Array(Text) ->{IO} Store {
-    (project, slot, options) => match (slot) {
+// The parser skips line comments. Preserve every significant byte and its
+// position, including the complete spelling of interpolated strings. Earlier
+// line breaks still matter even when the following byte offsets do not move.
+located :: Source.Buffer -> Option(Text) {
+    (src) => {
+        tokens := Result.toOption(Lexer.withComments(src))?;
+        (end, data) := fold(match {
+            (state, Lexer.Token(Lexer.End, _, _)) => state,
+            (state, Lexer.Token(Lexer.Symbol, a, b)) if (
+                b >= a + 2 && src.bytes.at(a) == Some(47) && src.bytes.at(a + 1) == Some(47)
+            ) => state,
+            ((_, bytes), Lexer.Token(_, a, b)) => (
+                b, IrCodec.string(IrCodec.number(bytes, a), Text.slice(src.text, a, b) orelse "")
+            ),
+        }, (0, []), tokens);
+        lines := Array.takeWhile(i => i < end, src.starts);
+        Some(Digest.hex(Digest.hash(IrCodec.array(IrCodec.number, Digest.hash(data), lines))))
+    },
+}
+
+// CheckStore binds paths, owners, diagnostic pages, resource names, and
+// library inputs. Dependency checksums and resource *contents* must still
+// match. Do not normalize resources, dependency packages or lock files.
+equivalent :: Project.Loaded -> Option(Text) {
+    (project) => {
+        units := Project.files(project);
+        assets := match (units.at(0)?) {
+            (Project.Unit(_, "", _, _, files)) => content(files),
+            (_) => "",
+        };
+        sources := Array.filterMap(match {
+            (Project.Unit(_, "", _, src, _)) => Some(src),
+            (_) => None,
+        }, units);
+        input := Digest.addText(Digest.addText([], Project.dependencies(project)), assets);
+        digests := Array.tryFold(fn(xs, src) {
+            Ok(Digest.addText(xs, Option.toResult((), located(src))?))
+        }, input, sources);
+        Some(Digest.hex(Digest.hash(Result.toOption(digests)?)))
+    },
+}
+
+inputsFor :: Project.Loaded -> Text -> Array(Receipt) -> bool -> Inputs {
+    (_, exact, _, false) => Inputs(exact, ""),
+    (project, exact, items, true) => match (Array.find(match {
+        (Receipt(id, _, _, _)) => id.exact == exact,
+    }, items)) {
+        (Some(Receipt(saved, _, _, _))) => saved,
+        (None) => Inputs(exact, equivalent(project) orelse ""),
+    },
+}
+
+pub select :: Project.Loaded -> CheckStore.Store -> Array(Text) -> bool ->{IO} Store {
+    (project, slot, options, debugIncremental) => match (slot) {
         (CheckStore.Off) => Off,
         (CheckStore.Slot(root, base, key, paths)) => {
             // Keep all native build records in the same revision. A compiler
             // upgrade must invalidate whole-program receipts as well as pieces.
-            id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("native-build-v52"), options)));
+            id := Digest.hex(Digest.hash(fold(Digest.addText, Text.bytes("native-build-v53"), options)));
             path := Text.concat([base, ".", id, ".build"]);
             fingerprint := Text.concat(["build-v5", key, Project.fingerprint(project), id]);
             scope := Text.concat([key, id]);
@@ -36,7 +91,7 @@ pub select :: Project.Loaded -> CheckStore.Store -> Array(Text) ->{IO} Store {
                 (Some(Receipt(_, _, current, _))) => current,
                 (None) => Version(true, true, false, None, None),
             };
-            journal := History(path, fingerprint, items, version);
+            journal := History(path, inputsFor(project, fingerprint, items, debugIncremental), items, version);
             Slot(root, selectPath(path, version.side), journal, paths, scope)
         },
     },
@@ -176,15 +231,35 @@ commit :: Location.Root -> Text -> Array(Text) -> Text -> Array(Receipt) ->{IO} 
     },
 }
 
-matches :: Text -> Text -> Receipt -> bool {
-    (key, tools, Receipt(id, version, _, _)) => id == key && version == tools,
+matches :: Inputs -> Text -> Receipt -> bool {
+    (key, tools, Receipt(id, version, _, _)) => version == tools && (
+        id.exact == key.exact || (key.located != "" && id.located == key.located)
+    ),
+}
+
+pub equivalentHit :: Store -> Text -> bool {
+    (Slot(_, _, History(_, key, items, _), _, _), tools) => match (Array.find(matches(key, tools), items)) {
+        (Some(Receipt(id, _, _, _))) => id.exact != key.exact,
+        (None) => false,
+    },
+    (Off, _) => false,
 }
 
 // Switch the next edit to the restored analysis only after a successful
 // link. Failed or partial object hits cannot promote a stale receipt.
 pub promote :: Store -> Text -> Text ->{IO} () {
-    (Slot(root, _, History(path, key, [first, old], _), inputs, scope), tools, output)
-        if (matches(key, tools, old)) => commit(root, path, inputs.append(output), scope, [old, first]),
+    (Slot(root, _, History(path, key, [first, ..rest], _), inputs, scope), tools, output) => {
+        protected := inputs.append(output);
+        match (first, rest.at(0)) {
+            (Receipt(id, tool, version, data), _) if (matches(key, tools, first)) => match (id.exact == key.exact) {
+                (true) => (),
+                (false) => commit(root, path, protected, scope, Items.concat([Receipt(key, tool, version, data)], rest)),
+            },
+            (_, Some(Receipt(id, tool, version, data))) if (matches(key, tools, Receipt(id, tool, version, data))) =>
+                commit(root, path, protected, scope, [Receipt(key, tool, version, data), first]),
+            (_, _) => (),
+        }
+    },
     (_, _, _) => (),
 }
 

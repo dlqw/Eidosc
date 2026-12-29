@@ -165,6 +165,23 @@ pub location :: State -> usize -> usize -> usize -> (State, usize) {
     ),
 }
 
+// Each scope starts with its own DISubprogram. Its local IDs are allocated
+// in order, but a spill to another page may skip shared type nodes. Compare
+// the complete number sequence before reusing any instruction attachments.
+@tailrec
+localIds :: List((usize, usize, Text)) -> usize -> Array(u8) -> Array(u8) {
+    (Cons((id, _, _), _), owner, out) if (id == owner) => IrCodec.number(out, id),
+    (Cons((id, scope, _), rest), owner, out) if (scope == owner) =>
+        localIds(rest, owner, IrCodec.number(out, id)),
+    (Cons(_, rest), owner, out) => localIds(rest, owner, out),
+    (Nil, _, _) => [],
+}
+
+pub references :: State -> usize -> Text {
+    (State(Nodes(_, xs, _, _, _, _), _, _), scope) =>
+        Text.fromBytes(localIds(xs, scope, [])) orelse "",
+}
+
 pub finish :: State -> bool -> (Text, Array((Text, Text))) {
     (State(Nodes(0, _, _, _, _, _), _, _), _) => ("", []),
     (State(Nodes(_, xs, edits, owners, _, _), _, _), split) => {

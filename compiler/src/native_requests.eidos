@@ -62,6 +62,7 @@ encode :: Llvm.Request -> Array(u8) {
     (Llvm.Foreign(a, b)) => ty(string([17], a), b),
     (Llvm.SlotRefs(a, b, c, d)) => array(number, number(flag(ty([18], a), b), c), d),
     (Llvm.AppendSlot(a, fields)) => array(number, ty([19], a), fields),
+    (Llvm.ActiveRefs(a, b, c, d)) => array(number, number(flag(ty([20], a), b), c), d),
 }
 
 read :: IrCodec.Input -> Option((IrCodec.Input, Llvm.Request)) {
@@ -170,6 +171,13 @@ read :: IrCodec.Input -> Option((IrCodec.Input, Llvm.Request)) {
                 (p1, a) := readTy(p0)?;
                 (p2, fields) := readArray(readNumber, p1)?;
                 Some((p2, Llvm.AppendSlot(a, fields)))
+            },
+            (20) => {
+                (p1, a) := readTy(p0)?;
+                (p2, b) := readFlag(p1)?;
+                (p3, c) := readNumber(p2)?;
+                (p4, d) := readArray(readNumber, p3)?;
+                Some((p4, Llvm.ActiveRefs(a, b, c, d)))
             },
             (_) => None,
         }

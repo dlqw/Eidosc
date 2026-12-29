@@ -54,6 +54,14 @@ pub worker :: Log -> Text -> Log {
     (log, symbol) => event(log, "w", "", symbol),
 }
 
+// Record only the local IDs referenced by this function's instructions.
+// Source positions and shared type nodes come from the current compilation.
+pub scope :: Log -> Text -> DebugMeta.State -> usize -> Log {
+    (Record(pending, steps), symbol, state, id) =>
+        event(Record(pending, steps), "g", symbol, DebugMeta.references(state, id)),
+    (log, _, _, _) => log,
+}
+
 pub bind :: Log -> Text -> Text -> Log {
     (log, key, value) => event(log, "n", key, value),
 }

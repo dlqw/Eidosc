@@ -23,8 +23,16 @@ def checked(args, folder, target, name, count):
     llvm = folder / (name + ".ll")
     run([args.compiler, "build", ROOT / "tests/fixtures" / (name + ".eidos"),
          "--offline", "--no-cache", "--target", target, "--emit", "llvm", "-o", llvm])
+    return instrument(llvm, target, args.runtime, count)
+
+
+def instrument(llvm, target, runtime, count):
+    folder, name = llvm.parent, llvm.stem
     text = llvm.read_text(encoding="utf8")
-    for key in ["host_alloc", "host_free", "host_realloc", "launch", "join", "main"]:
+    hooks = ["host_alloc", "host_free", "host_realloc", "main"]
+    if count:
+        hooks.extend(["launch", "join"])
+    for key in hooks:
         old = "@eidos_" + key + "("
         if old not in text:
             raise ValueError("missing instrumentation point " + old)
@@ -43,7 +51,7 @@ def checked(args, folder, target, name, count):
                  "-fno-stack-protector", "-DEXPECTED=" + str(count), *flags, "-c", src, "-o", obj])
         objects.append(obj)
     return link_probe(target, folder / (name + (".exe" if target == WINDOWS else "")),
-                      args.runtime, *objects)
+                      runtime, *objects)
 
 
 def exercise(args, folder):

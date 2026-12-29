@@ -94,6 +94,10 @@ class DebugIncrementalTest(unittest.TestCase):
             if phase == "partial":
                 self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
                 self.assertRegex(stats, r"skippedExtractions=[1-9]\d*")
+                # The moved line table belongs to the current build, even
+                # when every emitted LLVM instruction came from the archive.
+                count = 0 if moved else 1
+                self.assertRegex(stats, rf"reusedLlvmFunctions=[1-9]\d* generatedLlvmFunctions={count}\b")
             self.lines(output, windows, 13 if moved else 1)
             if not target:
                 self.assertEqual(self.invoke(output).stdout, f"(24, {4 + value})\n")
@@ -132,6 +136,48 @@ class DebugIncrementalTest(unittest.TestCase):
     def test_native(self):
         self.exercise()
 
+    def test_same_tokens_and_source_positions(self):
+        src = self.dir / "changed.eidos"
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options,
+                "--debug", "--explain-cache", "--timings"]
+        body = 'pub make :: i64 -> i64 { (n) => n + 1 }'
+        marker = "source tokens and positions unchanged"
+        for i, (text, fast) in enumerate([
+                ("// ab\n" + body, False),
+                ("// cd\n" + body + " // 🎵\r\n", True),
+                ("// cd\n" + body + "\n// more text", True),
+                ("// c\n\n" + body, False),
+                ("// c\n\n" + body.replace("+ 1", "+ 2"), False)]):
+            src.write_bytes(text.encode())
+            stats = self.invoke(*args).stderr
+            self.assertEqual(marker in stats, fast, stats)
+            if fast:
+                self.assertIn("LLVM cache hit", stats)
+                self.assertNotIn("build resolve ", stats)
+                self.assertNotIn("build functions ", stats)
+            self.assertEqual(self.invoke(self.output).stdout, f"(24, {6 if i == 4 else 5})\n")
+            self.lines(self.output, os.name == "nt", 2 if i < 3 else 3)
+        # A lexical error must neither match nor evict a verified receipt.
+        src.write_text(body + ' "unterminated', encoding="utf-8")
+        invalid = subprocess.run(args, cwd=self.dir, env=self.env, capture_output=True, timeout=180)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertNotIn(marker.encode(), invalid.stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 6)\n")
+
+    def test_comment_reuse_respects_resources_and_literal_contents(self):
+        with (self.dir / "Eidos.toml").open("a", encoding="utf-8") as config:
+            config.write('[resources]\nlabel="label.txt"\n')
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--explain-cache"]
+        source = ('read :: macro Syntax(Expr) -> Syntax(Expr) { '
+                  '(_) => Syntax.text(Syntax.resource("label")) }\n'
+                  'main :: () => (@read(0), f"// {1}");')
+        for label, number in [("first", 1), ("second", 1), ("second", 2)]:
+            (self.dir / "label.txt").write_text(label, encoding="utf-8")
+            (self.dir / "main.eidos").write_text(source.replace("{1}", "{%d}" % number), encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertNotIn("source tokens and positions unchanged", stats)
+            self.assertEqual(self.invoke(self.output).stdout, f'("{label}", "// {number}")\n')
+
     def test_changed_location_count_does_not_renumber_other_modules(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         for expr, result in [("n + 1", 5), ("n + 1 + 2 + 3", 10), ("n - 1", 3)]:
@@ -153,6 +199,7 @@ class DebugIncrementalTest(unittest.TestCase):
             if name == "omegaArg":
                 self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
                 self.assertRegex(stats, r"skippedExtractions=[1-9]\d*")
+                self.assertRegex(stats, r"reusedLlvmFunctions=[1-9]\d* generatedLlvmFunctions=1\b")
             if os.name == "nt":
                 symbols = self.invoke("llvm-pdbutil", "dump", "-symbols", self.output.with_suffix(".pdb"))
             else:
@@ -173,6 +220,118 @@ class DebugIncrementalTest(unittest.TestCase):
         self.lines(self.output, os.name == "nt", 1)
         self.assertIn("LLVM cache hit", self.invoke(*args).stderr)
         self.assertEqual(self.invoke(self.output).stdout, "(24, 5)\n")
+
+    def test_debug_archive_replay_and_corrupt_unit(self):
+        # Cross the separate-archive threshold and require fresh locations
+        # in only one group. A damaged unit must not supply stub bodies.
+        manifest = '[package]\nname = "parts"\nversion = "0.1.0"\nentry = "main.eidos"\n[modules]\n'
+        manifest += "".join(f'M{i} = "m{i}.eidos"\n' for i in range(8))
+        (self.dir / "Eidos.toml").write_text(manifest, encoding="utf-8")
+        main = " + ".join(f"M{i}.step31(1)" for i in range(8))
+        (self.dir / "main.eidos").write_text(f"main :: () => {main};", encoding="utf-8")
+
+        def module(i, value, offset=0):
+            source = "\n" * offset + f"step0 :: i64 -> i64 {{ (n) => n + {value} }}\n"
+            for k in range(1, 32):
+                visibility = "pub " if k == 31 else ""
+                source += f"{visibility}step{k} :: i64 -> i64 {{ (n) => step{k-1}(n) + {i+1} }}\n"
+            (self.dir / f"m{i}.eidos").write_text(source, encoding="utf-8")
+
+        for i in range(8):
+            module(i, 1)
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        for value, offset, reused in [(1, 0, 0), (2, 0, 256), (2, 12, 257), (3, 14, 0), (4, 20, 256)]:
+            module(3, value, offset)
+            if value == 3:
+                parts = list((self.dir / "state").rglob("*.llvm.unit.*"))
+                self.assertTrue(parts)
+                for part in parts:
+                    part.write_bytes(b"truncated")
+            stats = self.invoke(*args).stderr
+            self.assertIn(f"llvmFunctions=257 reusedLlvmFunctions={reused} generatedLlvmFunctions={257-reused}", stats)
+            self.assertEqual(self.invoke(self.output).stdout, f"{1131 + value}\n")
+            if offset:
+                if os.name == "nt":
+                    dump = self.invoke("llvm-pdbutil", "dump", "-l", self.output.with_suffix(".pdb"))
+                    lines = pdb_lines(dump.stdout, "m3.eidos")
+                else:
+                    dump = self.invoke("llvm-dwarfdump", "--debug-line", self.output)
+                    lines = dwarf_lines(dump.stdout, "m3.eidos")
+                self.assertTrue(lines)
+                self.assertGreater(min(lines), offset)
+
+    def test_scope_page_overflow(self):
+        # Changed precedes Stable in emission order. Growing past one page
+        # shifts later metadata operands, so the old attachments cannot be used.
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        for count, hits in [(1, 0), (90, 0), (2, 0), (3, 2)]:
+            expression = "n" + " + n" * count
+            (self.dir / "changed.eidos").write_text(
+                f"pub make :: i64 -> i64 {{ (n) => {expression} }}", encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertIn(f"llvmFunctions=3 reusedLlvmFunctions={hits} generatedLlvmFunctions={3-hits}", stats)
+            self.lines(self.output, os.name == "nt", 1)
+            self.assertEqual(self.invoke(self.output).stdout, f"(24, {4 * (count + 1)})\n")
+
+    def test_indirect_calls_with_simd(self):
+        src = """vector :: i32 -> Array(i32) {
+    (n) => {
+        v: Simd(i32, 4) = splat(n);
+        lanes(v + splat(3))
+    },
+}
+main :: () {
+    calls := [Stable.twice, Changed.make];
+    chosen := calls.at(size(args())) orelse Stable.twice;
+    (chosen(4), vector(4))
+}"""
+        (self.dir / "main.eidos").write_text(src, encoding="utf-8")
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        for value, moved, hits in [(1, False, 0), (2, False, 3), (2, True, 4)]:
+            self.edit(value, moved)
+            stats = self.invoke(*args).stderr
+            self.assertIn(f"llvmFunctions=4 reusedLlvmFunctions={hits} generatedLlvmFunctions={4-hits}", stats)
+            self.assertEqual(self.invoke(self.output).stdout, "(8, [7, 7, 7, 7])\n")
+            self.assertEqual(self.invoke(self.output, "next").stdout, f"({4 + value}, [7, 7, 7, 7])\n")
+
+    def test_cached_callback_worker(self):
+        # The recursive consumer is in another module. Its lifted worker
+        # depends on both the consumer and the caller's captured values.
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        before = set()
+        for factor, offset, scale, base, hit in [
+                (2, 0, 2, 0, False), (3, 0, 2, 0, True), (3, 6, 2, 0, False),
+                (3, 6, 3, 0, False), (3, 6, 3, 2, False), (4, 6, 3, 2, True)]:
+            consumer = """pub applySteps :: (i64 -> i64) -> i64 -> i64 {
+    (f,0) => f(%d),
+    (f,n) => f(n) + applySteps(f,n-1),
+}
+pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
+            caller = "\n" * offset + """pub make :: i64 -> i64 {
+    (start) => {
+        inside := start * %d;
+        Stable.applySteps(x => x + inside, start)
+    },
+}""" % scale
+            (self.dir / "stable.eidos").write_text(consumer, encoding="utf-8")
+            (self.dir / "changed.eidos").write_text(caller, encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            counts = re.search(r"closureCandidates=(\d+) reusedClosures=(\d+)", stats)
+            self.assertIsNotNone(counts, stats)
+            total, reused = map(int, counts.groups())
+            self.assertGreater(total, 0)
+            self.assertEqual(total == reused, hit, stats)
+            if os.name == "nt":
+                dump = self.invoke("llvm-pdbutil", "dump", "-l", self.output.with_suffix(".pdb"))
+                lines = pdb_lines(dump.stdout, "changed.eidos")
+            else:
+                dump = self.invoke("llvm-dwarfdump", "--debug-line", self.output)
+                lines = dwarf_lines(dump.stdout, "changed.eidos")
+            if not before:
+                self.assertTrue(lines)
+                before = lines
+            self.assertEqual(lines, {n + offset for n in before})
+            self.assertEqual(self.invoke(self.output).stdout, f"({12 * factor}, {10 + 20 * scale + base})\n")
 
     def test_shared_debug_type(self):
         # Both modules use this type. Only Stable changes, and the field

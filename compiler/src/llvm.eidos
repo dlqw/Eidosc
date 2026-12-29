@@ -49,6 +49,7 @@ pub Request :: union {
     Table(Ir.Dictionary),
     Foreign(Text, Ty.Type),
     SlotRefs(Ty.Type, bool, usize, Array(usize)),
+    ActiveRefs(Ty.Type, bool, usize, Array(usize)),
     AppendSlot(Ty.Type, Array(usize))
 }
 
@@ -133,23 +134,25 @@ pub ty :: Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
     (ctx, at, t) => NativeLayout.ty(storage(ctx), at, t),
 }
 
+// A fused reducer stores its captured values in place of the callable.
+// Debug replay needs the same types without planning slots for all registers.
+pub registerType :: (Ty.Type -> Ty.Type) -> Ir.Body -> Dict.Map(usize, Ir.Instruction) ->
+    usize -> Ty.Type -> Ty.Type {
+    (resolve, b, reducers, i, t) => match (Dict.get(reducers, i)) {
+        (Some(Ir.Instruction(_, _, _, vs, _))) => Ty.Tuple(
+            map(v => resolve(Ir.ty(b, Ir.reg(v))), vs)
+        ),
+        (None) => resolve(t),
+    },
+}
+
 pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapters.Table -> Dict.Map(
     usize,
     Ir.Instruction
 ) -> bool -> Result(Ir.Error, Frame) {
     (ctx, name, mask, NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), b), tables, reducers, debug) => {
         physical := Storage.physical(storage(ctx), tables);
-        types := Array.mapIndexed(
-            fn(i, t) {
-                match {
-                    (Some(Ir.Instruction(_, _, _, vs, _))) => Ty.Tuple(
-                        map(v => physical(Ir.ty(b, Ir.reg(v))), vs)
-                    ),
-                    (None) => physical(t),
-                }(Dict.get(reducers, i))
-            },
-            Ir.types(b)
-        );
+        types := Array.mapIndexed(registerType(physical, b, reducers), Ir.types(b));
         layout := NativeLayout.describe(storage(ctx), Ir.start(b));
         descriptions := Array.tryMap(layout, types)?;
         kinds := map(match { ((kind, _)) => kind }, descriptions);

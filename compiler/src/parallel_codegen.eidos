@@ -185,6 +185,49 @@ check :: Text -> Array(Text) -> bool -> bool -> Array(SimdSource.Need) ->{IO} Re
     },
 }
 
+// Count references in the generated application objects, before linking in
+// the runtime. Relocations do not include inlined transfers or execution
+// frequencies. Keep a missing optional reporting tool distinct from zero.
+references :: (usize, usize, usize) -> Text -> (usize, usize, usize) {
+    ((copies, moves, fills), line) => match (SimdOp.words(line)) {
+        ([_, kind, symbol]) if (Text.startsWith("IMAGE_REL_", kind) || Text.startsWith("R_", kind)) =>
+            match (SimdOp.first("+", SimdOp.first("-", symbol))) {
+                ("memcpy") => (copies + 1, moves, fills),
+                ("memmove") => (copies, moves + 1, fills),
+                ("memset") => (copies, moves, fills + 1),
+                (_) => (copies, moves, fills),
+            },
+        (_) => (copies, moves, fills),
+    },
+}
+
+relocations :: Text -> Array(Text) ->{IO} Result(Driver.Failure, Text) {
+    (path, objects) => {
+        tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
+        status := mapError(e => Driver.Failure(1, show(e)), Process.captureToFile(
+            tool, Items.concat(["-r"], objects), path
+        ))?;
+        match (status) {
+            (Process.Exited(0)) => {
+                text := mapError(e => Driver.Failure(1, show(e)), File.readAllText(path))?;
+                (copies, moves, fills) := fold(references, (0, 0, 0), Text.lines(text));
+                Ok(concat(["memcpy=", show(copies), " memmove=", show(moves), " memset=", show(fills)]))
+            },
+            (_) => Err(Driver.Failure(1, show(status))),
+        }
+    },
+}
+
+memoryReport :: Text -> Array(Text) ->{IO} () {
+    (dir, objects) => {
+        path := concat([dir, "/memory-relocations"]);
+        counts := Result.unwrapOr("unavailable", relocations(path, objects));
+        _ := File.remove(path);
+        _ := Console.errorText(concat(["object memory relocations ", counts, "\n"]));
+        ()
+    },
+}
+
 build :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> Plan -> Array(Text) -> bool -> bool ->
     (Array(Text) -> Text ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
     (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs, output, mode, objects, assembly, llvm, link) => {
@@ -205,6 +248,10 @@ build :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Te
         }?;
         linking := BuildTime.phase(before, "objects");
         check(dir, objects, assembly, flags.contains("--scalar"), needs)?;
+        match (flags.contains("--function-report") && !assembly && !llvm) {
+            (true) => memoryReport(dir, objects),
+            (false) => (),
+        };
         link(objects, source)?;
         _ := BuildTime.phase(linking, "finish");
         Artifact.finish(caches, objects, restored, flags.contains("--cache-stats"), update, output)

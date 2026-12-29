@@ -6,9 +6,25 @@ pub render :: Layout.Kind -> Text {
     (Layout.Real(_)) => "double",
     (Layout.Integer(n)) => Text.concat(["i", n]),
     (Layout.Product(xs)) => Text.concat(["{", Text.join(", ", map(render, xs)), "}"]),
+    (Layout.Overlay(n)) => Text.concat(["{i32, [0 x ptr], [", show(n), " x i64]}"]),
     (Layout.Packed(xs)) => Text.concat(["<{", Text.join(", ", map(render, xs)), "}>"]),
     (Layout.Vector(elem, width)) => Text.concat(["<", width, " x ", render(elem), ">"]),
     (Layout.Abstract(t)) => Ty.render(t),
+}
+
+// The zero-length pointer field aligns the body and marks layouts that
+// need active-case tracing even though their payload is stored in words.
+pub overlay :: Text -> bool {
+    (repr) => Text.startsWith("{i32, [0 x ptr], [", repr),
+}
+
+pub arm :: Storage.Context -> usize -> Ty.Type -> usize -> Result(Ir.Error, Text) {
+    (ctx, at, t, index) => {
+        d := Option.toResult(Ir.Invalid(at, "missing inline union"), Catalog.data(Storage.world(ctx), Ty.root(t)))?;
+        v := Option.toResult(Ir.Invalid(at, "invalid inline union tag"), Array.get(Layout.variants(d), index))?;
+        product := ty(ctx, at, Ty.Tuple(Storage.fields(ctx, d, t, v)))?;
+        Ok(Text.concat(["{i32, [0 x ptr], ", product, "}"]))
+    },
 }
 
 scalar :: Layout.Kind -> bool {
@@ -76,7 +92,7 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
             product(ctx, at, path, Storage.fields(ctx, d, t, v))
         },
         (Some(_)) => match {
-            (Ty.Tuple(xs)) => product(ctx, at, path, xs),
+            (Ty.Tuple(xs)) => Ok(Layout.sum(t, Array.tryMap(resolve(ctx, at, path), xs)?)),
             (_) => Err(Ir.Invalid(at, "invalid union payload")),
         }(Storage.payload(ctx, at, t)?),
         (_) => Err(Ir.Invalid(at, Text.concat(["no native layout for ", Ty.render(t)]))),

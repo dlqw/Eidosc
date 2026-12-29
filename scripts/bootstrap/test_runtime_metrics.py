@@ -51,6 +51,7 @@ SITE = re.compile(
     r'runtime copy-site kind=(\w+) function=("(?:[^"\\]|\\.)*") file=("(?:[^"\\]|\\.)*") '
     r'line=(\d+) column=(\d+) copies=(\d+) bytes=(\d+)'
 )
+ZERO_SITE = re.compile(SITE.pattern.replace("copy-site", "zero-site").replace("copies=", "fills="))
 
 
 class RuntimeMetrics(unittest.TestCase):
@@ -92,21 +93,42 @@ class RuntimeMetrics(unittest.TestCase):
         lines = stderr.splitlines()
         totals = self.report("\n".join(lines[:2]))
         sites = {}
+        zeros = {}
         for line in lines[2:]:
-            match = SITE.fullmatch(line)
+            match = SITE.fullmatch(line) or ZERO_SITE.fullmatch(line)
             self.assertIsNotNone(match, line)
             kind, name, path, row, col, copies, size = match.groups()
             self.assertEqual(Path(json.loads(path)).resolve(), self.src.resolve())
             key = (kind, json.loads(name), int(row), int(col))
-            self.assertNotIn(key, sites)
+            target = zeros if kind == "zero" else sites
+            self.assertNotIn(key, target)
             self.assertGreater(int(copies), 0)
             self.assertGreater(int(size), 0)
-            sites[key] = (int(copies), int(size))
+            target[key] = (int(copies), int(size))
+        self.assertEqual(totals["zeroFills"], sum(v[0] for v in zeros.values()))
+        self.assertEqual(totals["zeroBytes"], sum(v[1] for v in zeros.values()))
         for kind in ("record", "heap", "field", "result", "arraySpan"):
             counts = [v for k, v in sites.items() if k[0] == kind]
             self.assertEqual(totals[kind + "Copies"], sum(v[0] for v in counts))
             self.assertEqual(totals[kind + "Bytes"], sum(v[1] for v in counts))
         return totals, sites
+
+    def test_function_report_distinguishes_missing_tool_from_zero_relocations(self):
+        fields = ", ".join(f"f{i}: Text" for i in range(120))
+        args = ", ".join(["key"] * 120)
+        self.src.write_text(f"""Row :: union {{ Row({fields}) }}
+wrap :: Text -> Result(Text, Row) {{ (key) => Ok(Row({args})) }}
+main :: () {{ wrap("hello") }}""", encoding="utf-8")
+        command = (self.compiler, "build", self.src, "--standalone", "--offline", "--no-cache",
+                   "--function-report", "--opt-level", "0", "-o", self.exe)
+        if shutil.which(self.env.get("LLVM_OBJDUMP", "llvm-objdump")):
+            report = self.invoke(*command)[1]
+            self.assertRegex(report, r"object memory relocations memcpy=\d+ memmove=\d+ memset=\d+")
+            if os.name == "nt":
+                self.assertRegex(report, r"memset=[1-9]\d*\b")
+        self.env["LLVM_OBJDUMP"] = str(self.root / "missing-objdump")
+        self.assertIn("object memory relocations unavailable", self.invoke(*command)[1])
+        self.assertIn("hello", self.invoke(self.exe)[0])
 
     def test_source_sites_are_opt_in(self):
         self.src = self.root / "路径 with spaces.eidos"
@@ -130,6 +152,49 @@ class RuntimeMetrics(unittest.TestCase):
         totals, sites = self.sites(self.invoke(self.exe)[1])
         self.assertEqual(totals["heapUpdates"], 2)
         self.assertEqual(sites, {("heap", "swap", 8, 14): (1, totals["heapBytes"])})
+
+    def test_nested_constructors_write_once_without_counting_zeroes_as_copies(self):
+        fields = ", ".join(["key"] * 32)
+        source = WIDE + f"""wrap :: Text -> Result(Text, Option(Row)) {{
+    (key) => Ok(Some(Row({fields}))),
+}}
+readKey :: Result(Text, Option(Row)) -> Text {{
+    (Ok(Some(r))) => r.f5,
+    (_) => "missing",
+}}
+main :: () {{
+    a := wrap(show(11));
+    b := wrap(show(12));
+    (readKey(a), readKey(b), readKey(a))
+}}"""
+        for opt in ("0", "3"):
+            self.build(source, "--runtime-copy-sites", "--opt-level", opt)
+            output, report = self.invoke(self.exe)
+            self.assertEqual(output, '("11", "12", "11")\n')
+            totals, sites = self.sites(report)
+            self.assertFalse([key for key in sites if key[1] == "wrap"], sites)
+            self.assertEqual(totals["zeroFills"], 2, report)
+            self.assertGreater(totals["zeroBytes"], 512)
+            self.assertIn('runtime zero-site kind=zero function="wrap"', report)
+
+    def test_nested_tuple_saved_alias_and_shared_constructor_operand(self):
+        fields = ", ".join(["key"] * 32)
+        source = WIDE + f"""pair :: Text -> (Option(Row), Option(Row)) {{
+    (key) => (Some(Row({fields})), Some(Row({fields}))),
+}}
+main :: () {{
+    (a, b) := pair(show(41));
+    both := (a, a);
+    (a, b, both)
+}}"""
+        for flags in (("--opt-level", "0"), ("--opt-level", "3"), ("--debug",)):
+            self.build(source, "--runtime-copy-sites", *flags)
+            output, report = self.invoke(self.exe)
+            expected = self.invoke(self.compiler, "interpret", self.src, "--offline")[0]
+            self.assertEqual(output, expected)
+            _, sites = self.sites(report)
+            if "--debug" not in flags:
+                self.assertFalse([key for key in sites if key[1] == "pair"], sites)
 
     def test_array_sites_identify_callers_of_shared_helper(self):
         loop = """@tailrec

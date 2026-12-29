@@ -81,13 +81,18 @@ sum :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Library.Decl -> T
         )?;
         // Each arm includes the tag so differently aligned products
         // start at exactly the offset used by its own LLVM layout.
-        match (Layout.managed(Storage.of(ctx), t) && size(parts) > 2) {
+        compact := NativeLayout.overlay(NativeLayout.ty(ctx, 0, t)?);
+        match (compact || (Layout.managed(Storage.of(ctx), t) && size(parts) > 2)) {
             (false) => Ok(DebugMeta.product(done, name, parts)),
             (true) => {
                 (final, arms) := fold(match {
                     ((st, xs), (key, payload)) => {
+                        field := match (compact) {
+                            (true) => DebugMeta.Type(DebugMeta.number(payload), DebugMeta.bits(payload), 64),
+                            (false) => payload,
+                        };
                         (next, arm) := DebugMeta.product(
-                            st, Text.concat([name, ".", key, ".case"]), [("tag", tag), ("fields", payload)]
+                            st, Text.concat([name, ".", key, ".case"]), [("tag", tag), ("fields", field)]
                         );
                         (next, xs.append((key, arm)))
                     },

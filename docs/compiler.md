@@ -279,11 +279,15 @@ eidosc run style.eidos --offline --runtime-metrics
 
 `totalCopies` 和 `totalBytes` 只会统计编译器在 LLVM 中间表示中标记的大型值复制操作，包括记录快照、共享堆对象的复制、字段复制、返回值复制和写入数组快照时复制的连续区间。一次数组追加可能会复制多个区间，`arraySpanCopies` 会分别计数。报告不会统计引用计数操作、数组扩容或处理器实际执行的搬移指令。
 
+程序还会用 `zeroFills` 和 `zeroBytes` 分别报告已标记的清零操作次数和字节数。清零操作不会计入 `totalCopies` 和 `totalBytes`。
+
 第二行的 `kind=sampled` 会报告主线程的采样次数 `samples` 和观测到的最大栈用量 `sampledPeakBytes`。程序会以 `eidos_main` 中的栈指针为基准，在进入 Eidos 函数的首个基本块时采样。循环可能会多次进入该基本块。因为采样会改变栈布局，并且可能遗漏两次采样之间的峰值，所以该数值不能用作线程栈容量的上限。
 
 `build` 和 `run` 只会在整程序构建 LLVM 可执行文件时接受 `--runtime-metrics`。开发者可以同时使用 `--memory-report` 查看编译阶段的静态判断。编译器会拒绝同时使用 `--incremental` 或 `--adaptive`，并且 `run` 还会拒绝同时使用 `--performance-json`。
 
-如果开发者需要定位复制开销，就可以运行 `eidosc run style.eidos --offline --runtime-copy-sites`。程序会在汇总后为执行过的复制操作输出 `runtime copy-site` 记录。开发者可以按 `bytes` 找到累计复制量最大的操作，再根据 `function`、`file`、`line` 和 `column` 定位源码。`copies` 会给出执行次数。因为报告会包含文件路径并且计数会增加运行开销，所以开发者可以在排查问题时单独启用这个选项。
+开发者可以运行 `eidosc run style.eidos --offline --runtime-copy-sites` 定位开销。程序会在汇总后分别输出 `runtime copy-site` 和 `runtime zero-site` 记录。`copies` 和 `fills` 会分别给出复制和清零的执行次数。开发者可以按 `bytes` 找到累计字节数最大的操作，再根据 `function`、`file`、`line` 和 `column` 定位源码。因为报告会包含文件路径并且计数会增加运行开销，所以开发者可以在排查问题时单独启用这个选项。
+
+开发者还可以运行 `eidosc build style.eidos --offline --function-report` 查看目标文件中的引用。`object memory relocations` 会分别列出应用的目标文件中引用 `memcpy`、`memmove` 和 `memset` 的重定位项数量。这个统计不会包含已经内联的操作，也无法反映运行时的执行次数。如果报告显示 `unavailable`，开发者可以将环境变量 `LLVM_OBJDUMP` 设为可用的 `llvm-objdump` 路径后重试。
 
 ## 编辑器和构建工具怎样共用编译器进程
 
@@ -369,7 +373,9 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
 
-我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建的目标文件复用情况。调试构建和优化构建会分别保存缓存。即使只改动了行号，编译器也会更新受影响的调试信息。调试构建仍然不支持 `--adaptive`。
+我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建的目标文件复用情况。编译器需要处理函数时，`reusedLlvmFunctions` 和 `generatedLlvmFunctions` 会分别报告复用和重新生成的 LLVM 函数数量。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 `--adaptive`。
+
+如果开发者只在文件末尾追加注释，并且代码的位置和其他构建输入都没有变化，编译器就可以直接复用已经校验过的目标文件。开发者可以加上 `--explain-cache` 查看原因。如果注释改变了代码的行号，编译器就会更新受影响的调试信息。
 
 如果我们正在频繁修改界面，就可以用 `eidosc build . --opt-level 1 --timings` 试用较低的优化级别。`--opt-level` 会同时设置 LLVM 的优化级别和机器码生成级别。可选值为 `0`、`1`、`2` 和 `3`，默认值仍然是 `3`。不同级别会分别保存缓存。因为降低优化级别可能会影响程序的运行速度和体积，所以我们应该用实际应用比较结果。
 

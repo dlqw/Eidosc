@@ -128,16 +128,29 @@ pub identity :: Text -> NativePlan.Order -> Adapters.Table -> Dict.Map(Text, Ir.
     },
 }
 
-pub plan :: Store -> Llvm.Context -> Array(SimdSource.Need) -> Plan {
-    (Store(path, scope, read, _), Llvm.Context(p, _, _, _, _, NativeLoans.Table(entries, known), shared, _), []) => {
-        key := identity(scope, NativePlan.order(p), NativePlan.tables(p), Ir.bodies(NativePlan.program(p)), known, shared);
+// The location is deliberately absent. Moving a declaration changes the
+// current metadata graph, but need not change its instruction stream.
+debugBinding :: Array(u8) -> Ir.Binding -> Array(u8) {
+    (out, Ir.Binding(block, prior, r, name, _)) =>
+        writeBinary(out, Ir.Binding(block, prior, r, name, 0)),
+}
+
+bodyHash :: bool -> Ir.Body -> Text {
+    (false, b) => NativeProof.hash(b),
+    (true, b) => Digest.hex(Digest.hash(array(debugBinding, IrCodec.behavior([], b), Ir.bindings(b)))),
+}
+
+pub plan :: Store -> Llvm.Context -> Array(SimdSource.Need) -> bool -> Plan {
+    (Store(path, scope, read, _), Llvm.Context(p, _, _, _, _, NativeLoans.Table(entries, known), shared, _), [], debug) => {
+        mode := match (debug) { (true) => concat(["debug-scopes-v1", scope]), (false) => scope };
+        key := identity(mode, NativePlan.order(p), NativePlan.tables(p), Ir.bodies(NativePlan.program(p)), known, shared);
         rows := map(match {
             ((name, NativeLoans.Info(NativePlan.Definition(_, _, body), _, _, _))) =>
-                (name, NativeProof.hash(body)),
+                (name, bodyHash(debug, body)),
         }, Dict.entries(entries));
         Plan(match (read) { (true) => path, (false) => Paths("", "", None, false) }, key, rows)
     },
-    (_, _, _) => Disabled,
+    (_, _, _, _) => Disabled,
 }
 
 step :: Array(u8) -> EmitLog.Step -> Array(u8) {
@@ -301,6 +314,7 @@ pub effect :: Llvm.Unit -> (Text, Text) -> Result((), Llvm.Unit) {
     // Do not re-intern an omitted worker body. A dirty worker call
     // must match its complete original chunk or use regular emission.
     (unit, ("w", _) | ("h", _)) => Ok(unit),
+    (unit, (tag, _)) if (Text.startsWith("g", tag)) => Ok(unit),
     (Llvm.Unit(defs, names, _, debug, trace, log), (tagged, value)) => {
         key := Text.slice(tagged, 1, Text.byteLength(tagged)) orelse "";
         match (Text.slice(tagged, 0, 1)) {
@@ -332,6 +346,7 @@ pub effect :: Llvm.Unit -> (Text, Text) -> Result((), Llvm.Unit) {
 
 pub external :: (Text, Text) -> Option((Text, Text)) {
     (("h", _)) => None,
+    ((key, _)) if (Text.startsWith("g", key)) => None,
     ((key, _)) if (Text.startsWith("u", key)) => None,
     ((key, _)) if (Text.startsWith("s", key) || Text.startsWith("t", key)) => None,
     (pair) => Some(pair),
@@ -351,14 +366,30 @@ pub privateBody :: Text -> Text -> bool {
 
 pub State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text)) }
 
-pub replay :: (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
+// Ordinary definitions and borrowed workers have one scope each. Builtin
+// helpers use no source annotations. Only a fully planned debug build can
+// reconstruct scopes, because the sparse optimized plan can omit bodies.
+refresh :: Option(Llvm.Context) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((), Llvm.Unit) {
+    (Some(ctx), source, Llvm.Unit(defs, names, todo, info, trace, log), events) if (source != "") =>
+        match (Array.find(match { ((tag, _)) => Text.startsWith("g", tag) }, events)) {
+            (Some((tag, ids))) => {
+                symbol := Text.slice(tag, 1, Text.byteLength(tag)) orelse "";
+                next := Option.toResult((), DebugFlow.refresh(ctx, source, symbol, ids, info))?;
+                Ok(Llvm.Unit(defs, names, todo, next, trace, log))
+            },
+            (None) => Ok(Llvm.Unit(defs, names, todo, info, trace, log)),
+        },
+    (_, _, unit, _) => Ok(unit),
+}
+
+replay :: Option(Llvm.Context) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
     Set.Set(Text) -> Array((Text, Text)) -> State -> EmitLog.Step -> Result((), State) {
-    (_, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
+    (debug, _, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
         if (source == "" || !Set.contains(dirty, source)) => {
-        next := Array.tryFold(effect, unit, events)?;
+        next := Array.tryFold(effect, refresh(debug, source, unit, events)?, events)?;
         Ok(State(next, steps.append(EmitLog.Step(i, name, source, mask, events)), edits))
     },
-    (emit, _, index, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events)) => {
+    (_, emit, _, index, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events)) => {
         (digest, before) := Option.toResult((), index.at(i))?;
         fresh := Result.mapError(_ => (), emit(Llvm.recordCode(Llvm.begin(unit)), name, source, mask))?;
         (after, text) := Llvm.finish(fresh);
@@ -402,11 +433,12 @@ pub stored :: Text -> Text -> Option(Snapshot) ->{IO} Option((Text, Image)) {
     },
 }
 
-pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->{IO}
+pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Llvm.Context) ->
+    (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->{IO}
     Option((Llvm.Code, Array(LlvmParts.Group), Update)) {
-    (Disabled, _, _, _) => None,
-    (Plan(Paths("", _, _, _), _, _), _, _, _) => None,
-    (Plan(path, key, rows), prior, Llvm.Code(unit, _), emit) => {
+    (Disabled, _, _, _, _) => None,
+    (Plan(Paths("", _, _, _), _, _), _, _, _, _) => None,
+    (Plan(path, key, rows), prior, Llvm.Code(unit, _), debug, emit) => {
         (signature, image) := stored(path.image, key, prior)?;
         match (image) {
             (Image(base, groups, initialSteps, chunks, index)) if (size(base) == size(rows)) => {
@@ -417,7 +449,7 @@ pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> (Llvm.Code -> Text -> Te
                 }, Array.zip(rows, previous));
                 dirty := Items.set(changed);
                 initial := State(unit, [], edits);
-                state := Result.toOption(Array.tryFold(replay(emit, dirty, index), initial, steps))?;
+                state := Result.toOption(Array.tryFold(replay(debug, emit, dirty, index), initial, steps))?;
                 match (state) {
                     (State(last, updated, changes)) => {
                         code := Array.mapIndexed(fn(i, x) { Dict.get(changes, i) orelse x }, chunks);

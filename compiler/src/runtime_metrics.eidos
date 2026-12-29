@@ -41,7 +41,10 @@ location :: MemoryTrace.State -> Text {
 // string escape. Merge specializations of a single source-level site.
 pub site :: Llvm.Code -> Text -> (Llvm.Code, Text) {
     (code, kind) if (Llvm.known(code, "metrics.sites")) => {
-        text := concat(["runtime copy-site kind=", kind, location(Llvm.trace(code)), " copies="]);
+        text := match (kind) {
+            ("zero") => concat(["runtime zero-site kind=zero", location(Llvm.trace(code)), " fills="]),
+            (_) => concat(["runtime copy-site kind=", kind, location(Llvm.trace(code)), " copies="]),
+        };
         name := concat(["@metrics.site.", RegistryFiles.digest(text)]);
         next := match (Llvm.known(code, name)) {
             (true) => code,
@@ -64,8 +67,8 @@ pub site :: Llvm.Code -> Text -> (Llvm.Code, Text) {
 // The stores for a tail-loop patch and a result move can be emitted
 // after unrelated instructions. Charge the original defining expression.
 // A formal or a phi with no such expression belongs to the function.
-pub origin :: Llvm.Frame -> Llvm.Code -> Text -> usize -> (Llvm.Code, Text) {
-    (f, code, kind, r) if (Llvm.known(code, "metrics.sites")) => {
+pub expression :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+    (f, code, r) if (Llvm.known(code, "metrics.sites")) => {
         body := Llvm.body(f);
         at := match (Array.find(match {
             (Ir.Instruction(_, d, _, _, _)) => d == r,
@@ -73,11 +76,16 @@ pub origin :: Llvm.Frame -> Llvm.Code -> Text -> usize -> (Llvm.Code, Text) {
             (Some(Ir.Instruction(i, _, _, _, _))) => i,
             (None) => Ir.start(body),
         };
-        saved := Llvm.trace(code);
-        (next, tag) := site(Llvm.withTrace(code, MemoryTrace.location(saved, at)), kind);
-        (Llvm.withTrace(next, saved), tag)
+        Llvm.withTrace(code, MemoryTrace.location(Llvm.trace(code), at))
     },
-    (_, code, _, _) => (code, ""),
+    (_, code, _) => code,
+}
+
+pub origin :: Llvm.Frame -> Llvm.Code -> Text -> usize -> (Llvm.Code, Text) {
+    (f, code, kind, r) => {
+        (next, tag) := site(expression(f, code, r), kind);
+        (Llvm.withTrace(next, Llvm.trace(code)), tag)
+    },
 }
 
 pub update :: Llvm.Code -> Text -> Text {
@@ -100,6 +108,28 @@ pub copy :: Llvm.Code -> Text -> Text -> Text -> Text {
         "ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64)"
     ]), tag),
     (_, _, _, _) => "",
+}
+
+// Count only the zero fills explicitly emitted for aggregates and moved
+// heap fields. They do not contribute to either of the copy totals.
+pub zero :: Llvm.Code -> Text -> Text -> Text {
+    (code, layout, tag) if (enabled(code)) => concat([
+        "  call void @metrics.copy(ptr @metrics.zeroFills, ptr @metrics.zeroBytes, ",
+        "i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64)", tag, ")\n"
+    ]),
+    (_, _, _) => "",
+}
+
+pub clear :: Llvm.Code -> Text -> Text -> Llvm.Code {
+    (code, base, layout) => {
+        init := Llvm.declare(code, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
+        (tracked, tag) := site(init, "zero");
+        Llvm.emit(tracked, [
+            zero(tracked, layout, tag),
+            "  call void @llvm.memset.p0.i64(ptr ", base, ", i8 0, i64 ptrtoint (ptr getelementptr (",
+            layout, ", ptr null, i64 1) to i64), i1 false)\n"
+        ])
+    },
 }
 
 // A returned aggregate may already occupy the caller's destination.
@@ -243,7 +273,7 @@ report :: Llvm.Code -> Text {
         (increment, helper, writes) := siteReport(code);
         tag := parameter(code);
         counts := Array.flatMap(key => [concat([key, "Copies"]), concat([key, "Bytes"])], families());
-        fields := Items.concat(["recordUpdates", "heapUpdates"], counts);
+        fields := Items.concat(["recordUpdates", "heapUpdates"], counts).append("zeroFills").append("zeroBytes");
         stack := ["samples", "sampledPeakBytes"];
         all := Items.concat(fields, stack);
         loads := map(k => concat(["  %", k, " = load atomic i64, ptr @metrics.", k, " monotonic, align 8\n"]), all);

@@ -253,11 +253,15 @@ The first line, `kind=dynamic`, combines counts from all threads. In this exampl
 
 `totalCopies` and `totalBytes` count executions of specific large value transfers in LLVM IR. These include record snapshots, shared heap object copies, field and return value copies, and contiguous ranges copied into array snapshots. A single append can copy several ranges. Each one counts separately in `arraySpanCopies`. The totals exclude reference counting and array growth. They do not measure the number of machine instructions executed.
 
+The first line also reports instrumented zero fills in `zeroFills` and their combined size in `zeroBytes`. These counts are separate from `totalCopies` and `totalBytes`.
+
 The second line, `kind=sampled`, reports the main thread's sample count (`samples`) and largest observed stack usage (`sampledPeakBytes`). The program measures from the stack pointer in `eidos_main` whenever execution reaches the first basic block of an Eidos function. A loop can revisit that block. Instrumentation can change the stack layout and miss peaks between samples, so the result cannot establish a safe stack size.
 
 Use `--runtime-metrics` with `build` or `run` for whole-program LLVM executables. Add `--memory-report` to see the compiler's static decisions. Omit `--incremental` and `--adaptive`. With `run`, also omit `--performance-json`.
 
-Run `eidosc run style.eidos --offline --runtime-copy-sites` to locate copies. After the totals, each `runtime copy-site` line identifies an executed copy by `kind`, `function`, `file`, `line` and `column`. Sort by `bytes` to find the largest cumulative transfers and check `copies` for the execution count. Enable this option for diagnosis because it adds instrumentation and embeds source paths.
+Run `eidosc run style.eidos --offline --runtime-copy-sites` to locate copies and zero fills. After the totals, `runtime copy-site` and `runtime zero-site` identify each site by `kind`, `function`, `file`, `line` and `column`. Sort by `bytes` to find the largest cumulative transfers. Check `copies` or `fills` for the execution count. Enable this option for diagnosis because it adds instrumentation and embeds source paths.
+
+To inspect the generated application objects, run `eidosc build style.eidos --offline --function-report`. The `object memory relocations` line counts relocations referencing `memcpy`, `memmove` and `memset` before linking. It excludes inlined operations and cannot tell you how often the program calls each routine. If it shows `unavailable`, set `LLVM_OBJDUMP` to the path of a working `llvm-objdump` and retry.
 
 ## Share a compiler process
 
@@ -343,7 +347,9 @@ By default, `build` optimizes the whole program. For cached projects with multip
 
 Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
 
-Run `eidosc build . --debug --incremental --cache-stats` to check object reuse in a debug build. Debug and optimized builds have separate caches. Line changes alone can invalidate objects that carry the affected debug information. Debug builds do not support `--adaptive`.
+Run `eidosc build . --debug --incremental --cache-stats` to check object reuse in a debug build. When the compiler processes functions, `reusedLlvmFunctions` and `generatedLlvmFunctions` count the LLVM functions it reused and regenerated. Debug and optimized builds have separate caches. Debug builds do not support `--adaptive`.
+
+Appending a comment at the end of a file can reuse verified objects directly if code positions and other build inputs stay the same. Add `--explain-cache` to see why. If a comment changes line numbers, the compiler updates the affected debug information.
 
 For frequent edits, try `eidosc build . --opt-level 1 --timings`. The `--opt-level` option sets the level for both LLVM optimization and machine code generation. Choose `0`, `1`, `2` or `3`. The default remains `3`. Each level has a separate cache. Compare build time, runtime performance and executable size on your application.
 

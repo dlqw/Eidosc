@@ -431,6 +431,8 @@ pub run :: Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Tex
         match (hit) {
             ((true, count)) => {
                 match (flags.contains("--explain-cache")) {
+                    (true) if (BuildStore.equivalentHit(store, tools)) =>
+                        CheckStore.explain(["source tokens and positions unchanged, all object checksums verified"]),
                     (true) => CheckStore.explain(["all module inputs and object checksums verified"]),
                     (false) => (),
                 };

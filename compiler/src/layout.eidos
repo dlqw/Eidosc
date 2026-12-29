@@ -1,5 +1,5 @@
 // Recursive values point to a tag and the active variant's product.
-// Inline sums store all products. A single non-recursive record only
+// Wide sums share storage between arms. A single non-recursive record only
 // needs its fields. Integer signedness does not affect
 // the native calling convention at a given width.
 pub Context :: union { Context(Catalog.World, Set.Set(Text), Set.Set(Text)) }
@@ -11,6 +11,7 @@ pub Kind :: union {
     Vector(Kind, Text),
     Product(Array(Kind)),
     Packed(Array(Kind)),
+    Overlay(usize),
     Abstract(Ty.Type)
 }
 
@@ -87,6 +88,55 @@ width :: Ty.Type -> Text {
     (t) => Ty.render(t),
 }
 
+// The native targets all use 64-bit pointers. Only overlap arms when
+// every field has a known ABI size and at most word alignment. Keep the
+// ordinary representation for vectors and target-specific integer widths.
+roundUp :: usize -> usize -> usize {
+    (n, a) => (n + a - 1) / a * a,
+}
+
+sizeAlign :: Kind -> Option((usize, usize)) {
+    (Integer("1" | "8")) => Some((1, 1)),
+    (Integer("16")) => Some((2, 2)),
+    (Integer("32") | Real("f32")) => Some((4, 4)),
+    (Integer("64") | Real("f64") | Pointer) => Some((8, 8)),
+    (Overlay(n)) => Some((8 + 8 * n, 8)),
+    (Product(parts)) => {
+        (n, a) := fold(match {
+            (Some((offset, current)), field) => {
+                (width, align) := sizeAlign(field)?;
+                Some((roundUp(offset, align) + width, Ord.max(current, align)))
+            },
+            (None, _) => None,
+        }, Some((0, 1)), parts)?;
+        Some((roundUp(n, a), a))
+    },
+    (_) => None,
+}
+
+// Option and Result have dedicated intrinsic paths with fixed field
+// indices. Small products also remain in SSA. Larger unions use a tag
+// followed by one word-aligned region sized for the largest live case.
+pub sum :: Ty.Type -> Array(Kind) -> Kind {
+    (t, fields) if (Ty.root(t) == "Option" || Ty.root(t) == "Result") => Product(fields),
+    (_, fields) => {
+        sizes := Array.filterMap(sizeAlign, fields);
+        match (size(sizes) == size(fields)) {
+            (false) => Product(fields),
+            (true) => {
+                (extent, biggest) := fold(match {
+                    ((n, current), (width, align)) => (roundUp(n, align) + width, Ord.max(current, width)),
+                }, (0, 0), sizes);
+                words := roundUp(biggest, 8) / 8;
+                match (extent >= 96 && words * 8 + 24 <= extent) {
+                    (true) => Overlay(words),
+                    (false) => Product(fields),
+                }
+            },
+        }
+    },
+}
+
 pub storage :: Catalog.World -> Ty.Type -> Option(Ty.Type) {
     (w, t) => {
         name := match {
@@ -131,7 +181,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
             v := variants(d).at(0) orelse Library.node(d);
             Product(map(resolve(ctx, n + 1), Constraints.fields(d, t, v)))
         },
-        (Some(d)) => Product(
+        (Some(d)) => sum(t,
             map(resolve(ctx, n + 1), Items.concat([Ty.Name("i32")], payload(d, t)))
         ),
     }(Catalog.data(world(ctx), root(t))),

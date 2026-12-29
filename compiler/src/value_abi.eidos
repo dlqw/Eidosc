@@ -5,6 +5,7 @@ use Text.{concat, join};
 // corresponding C ABI would use a pointer. Keep small products in SSA.
 // Count scalar lanes, not members of the outermost record or source bytes.
 lanes :: Layout.Kind -> usize {
+    (Layout.Overlay(words)) => words + 1,
     (Layout.Product(xs) | Layout.Packed(xs)) => fold(fn(n, x) {
         match (n > 6) { (true) => n, (false) => n + lanes(x) }
     }, 0, xs),
@@ -14,6 +15,7 @@ lanes :: Layout.Kind -> usize {
 }
 
 pub indirect :: Layout.Kind -> bool {
+    (Layout.Overlay(words)) => words + 1 > 6,
     (Layout.Product(xs)) => lanes(Layout.Product(xs)) > 6,
     (Layout.Packed(xs)) => lanes(Layout.Packed(xs)) > 6,
     (_) => false,
@@ -34,13 +36,109 @@ pub Plan :: union {
         stores: Set.Set(usize),
         forwarded: Set.Set(usize),
         slots: ValueSlots.Plan,
-        patches: Dict.Map(usize, RecordPatch.Update)
+        patches: Dict.Map(usize, RecordPatch.Update),
+        nested: Nested
     )
 }
 
 empty :: () -> Plan {
     () => Plan(Set.empty(), false, Set.empty(), None, Set.empty(), Dict.empty(),
-        Set.empty(), Set.empty(), Set.empty(), ValueSlots.empty(), Dict.empty()),
+        Set.empty(), Set.empty(), Set.empty(), ValueSlots.empty(), Dict.empty(), separate()),
+}
+
+// A run of adjacent constructors in a single block can build a tree in
+// one private slot. Keep independent siblings in evaluation order. Only
+// the first child initializes the parent tag and its inactive fields.
+pub Nested :: opaque union {
+    Nested(
+        parents: Dict.Map(usize, (usize, Text, usize)),
+        first: Dict.Map(usize, usize),
+        fields: Dict.Map(usize, Set.Set(usize))
+    )
+}
+
+separate :: () -> Nested { () => Nested(Dict.empty(), Dict.empty(), Dict.empty()) }
+
+@tailrec
+attach :: usize -> Text -> Array(Ir.Operand) -> Nested -> List(usize) -> (Nested, List(usize)) {
+    (d, key, vs, tree, Cons(r, rest)) => match (Array.filterMap(match {
+        ((i, v)) if (Ir.reg(v) == r) => Some((i, v)),
+        (_) => None,
+    }, Items.indexed(vs))) {
+        ([(i, Ir.Take(_))]) => attach(d, key, vs, Nested(
+            Dict.insert(tree.parents, r, (d, key, i)),
+            Dict.insert(tree.first, d, r),
+            Dict.insert(tree.fields, d, Set.insert(Dict.get(tree.fields, d) orelse Set.empty(), i))
+        ), rest),
+        (_) => (tree, Cons(r, rest)),
+    },
+    (_, _, _, tree, Nil) => (tree, Nil),
+}
+
+nest :: Set.Set(usize) -> Nested -> Ir.Block -> Nested {
+    (locals, initial, Ir.Block(_, _, ops, _)) => {
+        (result, _) := fold(match {
+            ((tree, stack), Ir.Instruction(_, d, op, vs, false)) if (locals.contains(d)) => match (op) {
+                (Ir.Construct(_, None) | Ir.Tuple) => {
+                    key := match (op) { (Ir.Construct(k, _)) => k, (_) => "" };
+                    (next, rest) := attach(d, key, vs, tree, stack);
+                    (next, Cons(d, rest))
+                },
+                (_) => (tree, Nil),
+            },
+            ((tree, _), _) => (tree, Nil),
+        }, (initial, Nil), ops);
+        result
+    },
+}
+
+pub initialized :: Plan -> usize -> bool { (p, r) => p.nested.first.contains(r) }
+
+pub inPlace :: Plan -> usize -> usize -> bool {
+    (p, r, i) => match (Dict.get(p.nested.fields, r)) {
+        (Some(indices)) => indices.contains(i),
+        (None) => false,
+    },
+}
+
+@tailrec
+pub cleared :: Llvm.Frame -> usize -> bool {
+    (f, r) => match (Dict.get(Llvm.values(f).nested.parents, r)) {
+        (Some((d, key, _))) if (key != "" && !LlvmFlow.record(Llvm.context(f), Llvm.physical(f, d))) => true,
+        (Some((d, _, _))) => cleared(f, d),
+        (None) => false,
+    },
+}
+
+// Emit the outermost address first, before the first leaf writes into it.
+// The parent will be visited later by the normal instruction emitter.
+prepareChild :: Llvm.Frame -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
+    (f, code, r) => {
+        p := Llvm.values(f);
+        match (Dict.get(p.nested.parents, r)) {
+            (None) => Ok(code),
+            (Some((d, key, i))) => {
+                first := Dict.get(p.nested.first, d) == Some(r);
+                start := match (first) {
+                    (true) => prepareChild(f, code, d),
+                    (false) => Ok(code),
+                }?;
+                // Attribute an early parent clear to its own expression.
+                saved := Llvm.trace(start);
+                current := match (first) {
+                    (true) => RuntimeMetrics.expression(f, start, d),
+                    (false) => start,
+                };
+                next := LlvmData.prepareField(f, current, d, key, i, address(p, r), first)?;
+                Ok(Llvm.withTrace(next, saved))
+            },
+        }
+    },
+}
+
+pub prepare :: Llvm.Frame -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
+    (f, code, r) if (initialized(Llvm.values(f), r)) => Ok(code),
+    (f, code, r) => prepareChild(f, code, r),
 }
 
 // Workers using the dictionary ABI, target variants and library functions
@@ -251,7 +349,9 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
         // Materialize wide aggregates directly into their selected slots.
         locals := fold(match {
             (rs, Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, _)) if (
-                large.contains(d) && !patches.contains(d) && Text.byteLength(abi.at(d) orelse "") >= 128
+                large.contains(d) && !patches.contains(d) && (
+                    Text.byteLength(abi.at(d) orelse "") >= 128 || Text.contains("[0 x ptr]", abi.at(d) orelse "")
+                )
             ) => Set.insert(rs, d),
             // A projected value normally needs its own slot because the
             // following drop or move may clear or free the parent.
@@ -281,7 +381,15 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
             },
             (false) => Set.empty(),
         };
-        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, locals, views,
+        // A parent becomes live before its defining instruction. Keep its
+        // storage and all subobjects out of ordinary slot reuse. Back edges
+        // and named debug variables retain their original private locations.
+        tree := match (!debug && Set.isEmpty(backs) && Set.size(locals) >= 2) {
+            (true) => fold(nest(locals), separate(), Ir.blocks(b)),
+            (false) => separate(),
+        };
+        pinned := fold(Set.insert, fold(Set.insert, direct, Dict.keys(tree.first)), Dict.keys(tree.parents));
+        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, pinned, p.calls, locals, views,
             patches, reducers);
         pending := match (debug || Set.isEmpty(backs)) {
             (true) => None,
@@ -291,7 +399,7 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
             !slots.views.contains(r) && !slots.joins.contains(r), Set.toArray(places));
         p with {
             addresses = places, stores = Items.set(stores), forwarded = direct, slots = slots,
-            patches = patches, pending = pending
+            patches = patches, pending = pending, nested = tree
         }
     },
     (_, _, _, _, _, _, _, _, _, _, _) => empty(),
@@ -341,7 +449,7 @@ allocate :: Llvm.Frame -> Set.Set(usize) -> Llvm.Code -> usize -> Llvm.Code {
         place := address(p, r);
         match {
             (Some(RecordPatch.Pending(d, _, true))) if (d == r) => code,
-            (_) if (p.forwarded.contains(r) || p.slots.views.contains(r) ||
+            (_) if (p.nested.parents.contains(r) || p.forwarded.contains(r) || p.slots.views.contains(r) ||
                 p.slots.joins.contains(r) || p.slots.reuse.contains(r) || p.inputs.contains(r)) => code,
             (_) if (rotating.contains(r)) => line(code, [
                 place, ".a = alloca ", repr(f, r), "\n  ", place, ".b = alloca ", repr(f, r)

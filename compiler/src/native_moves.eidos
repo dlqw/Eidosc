@@ -271,7 +271,8 @@ project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool
                     }(last);
                     Scan(Plan(Set.insert(moved, d), masks), next)
                 },
-            }(unused || seen.contains(i) || Text.contains("ptr", Llvm.repr(f, d)) == false)
+            }(unused || seen.contains(i) || Text.contains("ptr", Llvm.repr(f, d)) == false ||
+                (NativeLayout.overlay(Llvm.repr(f, parent)) && !Llvm.values(f).addresses.contains(parent)))
         },
     }(Dict.get(pool, parent)),
 }
@@ -337,11 +338,12 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
         (defined, layout) := Llvm.addressType(ready, repr);
         init := Llvm.declare(defined, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
         Ok(Llvm.emit(init, [
-            "define internal void @", key, "(ptr %p) {\n",
+            "define internal void @", key, "(ptr %p", RuntimeMetrics.parameter(init), ") {\n",
             "  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
             payload, ", ptr %base, i32 0, i32 1, i32 ", show(i), "\n",
             "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n",
             "  br i1 %unique, label %move, label %share\nmove:\n",
+            RuntimeMetrics.zero(init, layout, RuntimeMetrics.parameter(init)),
             "  call void @llvm.memset.p0.i64(ptr %field, i8 0, i64 ptrtoint (ptr getelementptr (",
             layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void\nshare:\n",
             "  call void @", retain, "(ptr %field)\n  ret void\n}\n"
@@ -402,10 +404,11 @@ pub after :: Llvm.Frame -> Plan -> Llvm.Code -> usize -> usize -> Ir.Operand -> 
                     code,
                     Llvm.Transfer(owner, Llvm.physical(f, d), slot, i)
                 );
+                (tracked, source) := RuntimeMetrics.site(next, "zero");
                 Ok(
                     Llvm.line(
-                        next,
-                        ["call void @", key, "(", Llvm.param(f, r), ")"]
+                        tracked,
+                        ["call void @", key, "(", Llvm.param(f, r), source, ")"]
                     )
                 )
             },

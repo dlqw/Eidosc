@@ -486,7 +486,6 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     timed,
                     profile,
                     match (ready) {
-                        (_) if (debug) => NativeMemo.Off,
                         (Some(Prepared(_, _, image, _, _))) => NativeMemo.resident(store, image.evidence, clean, read),
                         (None) => NativeMemo.select(store, update, clean, read),
                     },
@@ -506,7 +505,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             };
             (unit, hint) := match (sources) {
                 (Some(_)) => {
-                    store := BuildStore.select(project, slot, common.append(show(split)));
+                    store := BuildStore.select(project, slot, common.append(show(split)), debug && split);
                     ir := match (split) {
                         (true) => store,
                         (false) => BuildStore.Off,
