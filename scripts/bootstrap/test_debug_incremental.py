@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -350,6 +351,43 @@ class DebugIncrementalTest(unittest.TestCase):
             self.assertIn("reusedTypeFunctions=0 ", stats)
             self.assertIn("reusedIrChecks=0 ", stats)
             self.assertEqual(self.invoke(self.output).stdout, "(36, 9)\n")
+
+    @unittest.skipUnless(os.name == "nt", "Windows accepts both SDK directory separators")
+    def test_windows_sysroot_separators(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--timings"]
+        state = self.dir / "state"
+        self.env["EIDOS_SYSROOT"] = str(ROOT.parent) + "/" + ROOT.name
+        self.invoke(*args)
+        receipt, = state.rglob("*.build")
+
+        self.env["EIDOS_SYSROOT"] = str(ROOT)
+        stats = self.invoke(*args).stderr
+        self.assertIn("LLVM cache hit", stats)
+        self.assertNotIn("build resolve ", stats)
+        self.lines(self.output, True, 1)
+
+        # Reuse the previous analysis for a real edit, including its unchanged
+        # module, while emitting the new source location for the changed one.
+        self.env["EIDOS_SYSROOT"] = ROOT.as_posix()
+        self.edit(2, moved=True)
+        stats = self.invoke(*args).stderr
+        self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
+        self.assertRegex(stats, r"reusedTypeFunctions=[1-9]\d* inferredTypeFunctions=1\b")
+        self.assertEqual(list(state.rglob("*.build")), [receipt])
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 6)\n")
+        self.lines(self.output, True, 13)
+
+        # Identical SDK contents at a different location are distinct inputs.
+        other = self.dir / "other sdk"
+        for folder in ("src", "stdlib"):
+            shutil.copytree(ROOT / folder, other / folder)
+        self.env["EIDOS_SYSROOT"] = other.as_posix()
+        stats = self.invoke(*args).stderr
+        self.assertIn("build resolve ", stats)
+        self.assertIn("reusedTypeFunctions=0 ", stats)
+        self.assertEqual(len(list(state.rglob("*.build"))), 2)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 6)\n")
+        self.lines(self.output, True, 13)
 
     def test_syntax_reuse_across_processes(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]

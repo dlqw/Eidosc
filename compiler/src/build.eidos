@@ -141,6 +141,16 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
     },
 }
 
+// Library inputs and debug locations already use the host's path separators.
+// Match that spelling in the build key without changing the root used for
+// file access, folding case, or resolving any directory segments.
+cacheRoot :: CheckStore.Store -> Text -> Text {
+    (CheckStore.Slot(Location.Root(Path.Windows, _), _, _, _), root) if (
+        Text.contains("/", root) && Result.unwrapOr(false, Path.isAbsolute(Path.Windows, root))
+    ) => Text.replace("/", "\\", root),
+    (_, root) => root,
+}
+
 pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
     (project, output, debug) => protectFiles(Project.protected(project)?, output, debug),
 }
@@ -423,7 +433,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             };
             root := Targets.setting("EIDOS_SYSROOT", ".")?;
             common := [
-                root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
+                cacheRoot(slot, root), Targets.triple(target), show(format), show(mode), entry, show(explicit),
                 show(packed), show(debug), show(budget), show(flags.contains("--no-node-reuse")),
                 show(flags.contains("--native")), show(flags.contains("--scalar")), units, level
             ];
