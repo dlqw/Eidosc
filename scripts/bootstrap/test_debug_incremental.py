@@ -1032,12 +1032,13 @@ pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
             timer.start()
             number = 0
 
-            def ask(method="eidos/build", flags=("-g",), status=0):
+            def ask(method="eidos/build", flags=("-g",), status=0, keep=False):
                 nonlocal number
                 number += 1
                 params = {"path": str(self.dir), "args": ["--offline"]}
                 if method == "eidos/build":
-                    remove_output()
+                    if not keep:
+                        remove_output()
                     params.update(output=str(self.output), args=[*self.options, "--timings", *flags])
                 request = {"jsonrpc": "2.0", "id": number, "method": method, "params": params}
                 offset = log.stat().st_size
@@ -1048,8 +1049,10 @@ pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
                 self.assertEqual(response.get("result", {}).get("status"), status, response)
                 if status:
                     self.assertIn("E202", str(response))
-                    self.assertFalse(self.output.exists())
-                    self.assertFalse(self.output.with_suffix(".pdb").exists())
+                    self.assertNotIn("output", response["result"])
+                    if not keep:
+                        self.assertFalse(self.output.exists())
+                        self.assertFalse(self.output.with_suffix(".pdb").exists())
                 return log.read_bytes()[offset:].decode(errors="replace")
 
             def build(value, name, line, changed=None, flag="-g", cold=False):
@@ -1092,6 +1095,11 @@ pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
                 edit(2, "replaced", "\n\n")
                 ask("eidos/check")
                 edit('"bad"', "replaced", "\n\n")
+                previous = {f: f.read_bytes() for f in (self.output, self.output.with_suffix(".pdb"))
+                            if f.exists()}
+                ask(status=1, keep=True)
+                for path, content in previous.items():
+                    self.assertEqual(path.read_bytes(), content)
                 ask(status=1)
                 edit(3, "replaced", "\n\n")
                 build(7, "replaced", 3, 1, cold=True)

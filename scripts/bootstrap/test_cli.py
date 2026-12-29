@@ -243,6 +243,10 @@ test_tail :: () => { _ := print(7); _ := println(9); true };
             "test_tail": "79\n",
         })
 
+        expr = "Array.all(n => { _ := println(n); true }, range(0, 4096))"
+        self.assertEqual(self.invoke("eval", expr)[0],
+                         "".join(f"{i}\n" for i in range(4096)) + "true\n")
+
     def test_project_tests(self):
         self.assertIn("includes two tests", self.invoke("new", "demo", "--with-tests", "--dry-run")[0])
         self.assertFalse((self.root / "demo").exists())
