@@ -78,25 +78,7 @@ variable :: Storage.Context -> DebugMeta.State -> Source.Buffer -> usize -> usiz
             (0) => Ok((step, None)),
             (_) => {
                 (line, col) := Source.position(source, at);
-                (next, var) := DebugMeta.local(
-                    step,
-                    scope,
-                    concat(
-                        [
-                            "distinct !DILocalVariable(name: \"",
-                            DebugMeta.escape(name),
-                            "\", scope: !",
-                            show(scope),
-                            ", file: !",
-                            show(file),
-                            ", line: ",
-                            show(line),
-                            ", type: !",
-                            show(DebugMeta.number(desc)),
-                            ")"
-                        ]
-                    )
-                );
+                (next, var) := DebugMeta.variable(step, scope, name, file, line, DebugMeta.number(desc));
                 (done, site) := DebugMeta.location(next, scope, line, col);
                 Ok((done, Some((var, site))))
             },

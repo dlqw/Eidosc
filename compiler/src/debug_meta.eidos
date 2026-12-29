@@ -10,7 +10,17 @@ pub Description :: union { Type(usize, usize, usize) }
 // The owner of a function-local node is its DISubprogram number. Zero
 // is reserved for the compilation unit and all shared nodes, including
 // types that another function can reference through the type cache.
-pub Payload :: union { Raw(Text), Locations(usize, usize, Array((usize, usize))) }
+// Keep the physical type and the current coordinates until object selection.
+// A local or subprogram needs its LLVM spelling only in an emitted module.
+@derive(BinaryCodec)
+pub Payload :: union {
+    Raw(Text),
+    Locations(usize, usize, Array((usize, usize))),
+    Site(usize, usize),
+    Variable(Text, usize, usize, usize),
+    Subprogram(Text, Text, usize, usize, bool)
+}
+Entry :: alias (usize, usize, Payload);
 pub Nodes :: union { Nodes(usize, List((usize, usize, Payload)), Dict.Map(usize, Text), Dict.Map(usize, Text), usize, usize) }
 
 pub Tables :: union { Tables(Dict.Map(Text, Description), Dict.Map(Text, Text)) }
@@ -40,21 +50,21 @@ pub cache :: State -> Ty.Type -> Description -> State {
 }
 
 pub node :: State -> Text -> (State, usize) {
-    (state, value) => local(state, 0, value),
+    (state, value) => local(state, 0, Raw(value)),
 }
 
 // A local edit must not renumber every later function's metadata.
 // Reserve one page at scope entry and another only when the page fills.
 // Unused IDs have no serialized nodes. Shared types use the global cursor
 // even while a scope is open. The exact emitted IDs remain in cache keys.
-pub local :: State -> usize -> Text -> (State, usize) {
+local :: State -> usize -> Payload -> (State, usize) {
     (State(Nodes(i, xs, edits, owners, cursor, limit), table, flag), owner, value) => {
         (id, next, pos, end) := match {
             (0, _) => (i, i + 1, cursor, limit),
             (_, true) => (cursor, i, cursor + 1, limit),
             (_, false) => (i, i + 64, i + 1, i + 64),
         }(owner, cursor < limit);
-        nodes := Nodes(next, Cons((id, owner, Raw(value)), xs), edits, owners, pos, end);
+        nodes := Nodes(next, Cons((id, owner, value), xs), edits, owners, pos, end);
         (State(nodes, table, flag), id)
     },
 }
@@ -137,34 +147,15 @@ pub start :: Text -> bool -> bool -> State {
 
 pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
     (State(Nodes(i, xs, edits, owners, _, _), table, opt), name, symbol, source, line) => {
-        flags := match {
-            (true) => " | DISPFlagOptimized",
-            (false) => "",
-        }(opt);
         local(
             State(Nodes(i, xs, edits, Dict.insert(owners, i, symbol), 0, 0), table, opt),
-            i,
-            concat(
-                [
-                    "distinct !DISubprogram(name: \"",
-                    escape(name),
-                    "\", linkageName: \"",
-                    escape(symbol),
-                    "\", scope: !",
-                    show(source),
-                    ", file: !",
-                    show(source),
-                    ", line: ",
-                    show(line),
-                    ", type: !3, scopeLine: ",
-                    show(line),
-                    ", spFlags: DISPFlagDefinition",
-                    flags,
-                    ", unit: !0)"
-                ]
-            )
+            i, Subprogram(name, symbol, source, line, opt)
         )
     },
+}
+
+pub variable :: State -> usize -> Text -> usize -> usize -> usize -> (State, usize) {
+    (state, scope, name, file, line, ty) => local(state, scope, Variable(name, file, line, ty)),
 }
 
 locationText :: usize -> usize -> usize -> Text {
@@ -174,7 +165,7 @@ locationText :: usize -> usize -> usize -> Text {
 }
 
 pub location :: State -> usize -> usize -> usize -> (State, usize) {
-    (state, scope, line, col) => local(state, scope, locationText(scope, line, col)),
+    (state, scope, line, col) => local(state, scope, Site(line, col % 65536)),
 }
 
 // Immediately after the subprogram and entry location, no shared type
@@ -201,7 +192,7 @@ pub instructions :: State -> usize -> Source.Buffer -> Array(usize) -> State {
 // in order, but a spill to another page may skip shared type nodes. Compare
 // the complete number sequence before reusing any instruction attachments.
 @tailrec
-localIds :: List((usize, usize, Payload)) -> usize -> Array(u8) -> Array(u8) {
+localIds :: List(Entry) -> usize -> Array(u8) -> Array(u8) {
     (Cons((id, _, _), _), owner, out) if (id == owner) => IrCodec.number(out, id),
     // Zero is never a local ID. A tagged first ID and length identify
     // the entire contiguous range without storing one operand per site.
@@ -221,26 +212,40 @@ pub references :: State -> usize -> Text {
 // Each scope owns its locations and variables exclusively. Only its
 // DISubprogram is referenced by the signature of an unreachable stub.
 // Shared nodes (owner zero) never depend on function-local nodes.
-pub Metadata :: opaque union { Complete(Text), Sections(Text, Array((Text, Array(Payload)))) }
+pub Metadata :: opaque union { Complete(Text), Sections(Text, Array((Text, Array(Entry)))) }
 
 formatNode :: usize -> Text -> Text {
     (id, text) => concat(["!", show(id), " = ", text, "\n"]),
 }
 
-display :: Payload -> Text {
-    (Raw(text)) => text,
-    (Locations(first, scope, points)) => concat(Array.mapIndexed(match {
+display :: Entry -> Text {
+    ((_, _, Raw(text))) => text,
+    ((id, owner, Site(line, col))) => formatNode(id, locationText(owner, line, col)),
+    ((id, owner, Variable(name, file, line, ty))) => formatNode(id, concat([
+        "distinct !DILocalVariable(name: \"", escape(name), "\", scope: !", show(owner),
+        ", file: !", show(file), ", line: ", show(line), ", type: !", show(ty), ")"
+    ])),
+    ((id, _, Subprogram(name, symbol, source, line, opt))) => {
+        flags := match (opt) { (true) => " | DISPFlagOptimized", (false) => "" };
+        formatNode(id, concat([
+            "distinct !DISubprogram(name: \"", escape(name), "\", linkageName: \"", escape(symbol),
+            "\", scope: !", show(source), ", file: !", show(source), ", line: ", show(line),
+            ", type: !3, scopeLine: ", show(line), ", spFlags: DISPFlagDefinition", flags, ", unit: !0)"
+        ]))
+    },
+    ((_, _, Locations(first, scope, points))) => concat(Array.mapIndexed(match {
         (i, (line, column)) => formatNode(first + i, locationText(scope, line, column)),
     }, points)),
 }
 
-// Hash the lossless, length-delimited representation. Only definitions
-// selected for LLVM extraction need their individual DILocation strings.
-fingerprint :: Array(u8) -> Payload -> Array(u8) {
-    (bytes, Raw(text)) => IrCodec.string(bytes.append(0), text),
-    (bytes, Locations(first, scope, points)) => IrCodec.array(match {
+// The structural encoding includes both IDs, every emitted field and
+// the node kind. Keep the existing encodings for text and location runs.
+fingerprint :: Array(u8) -> Entry -> Array(u8) {
+    (bytes, (_, _, Raw(text))) => IrCodec.string(bytes.append(0), text),
+    (bytes, (_, _, Locations(first, scope, points))) => IrCodec.array(match {
         (out, (line, col)) => IrCodec.number(IrCodec.number(out, line), col % 65536),
     }, IrCodec.number(IrCodec.number(bytes.append(1), first), scope), points),
+    (bytes, entry) => writeBinary(bytes.append(2), entry),
 }
 
 pub render :: Metadata -> Dict.Map(Text, bool) -> Text {
@@ -255,23 +260,33 @@ pub render :: Metadata -> Dict.Map(Text, bool) -> Text {
     }, parts))]),
 }
 
+// Nodes are prepended in emission order. Every subprogram opens its
+// own scope, so a reverse walk encounters that scope's header last.
+// Collect interleaved shared nodes separately and preserve their order.
+@tailrec
+sections :: Dict.Map(usize, Text) -> List(Entry) -> List(Entry) -> List(Entry) -> List((usize, Array(Entry))) ->
+    Array((usize, Array(Entry))) {
+    (edits, Cons((id, 0, Raw(value)), rest), common, body, groups) => {
+        text := formatNode(id, Dict.get(edits, id) orelse value);
+        sections(edits, rest, Cons((id, 0, Raw(text)), common), body, groups)
+    },
+    (edits, Cons((id, owner, value), rest), common, body, groups) if (id == owner) => {
+        part := List.toArray(Cons((id, owner, value), body));
+        sections(edits, rest, common, Nil, Cons((owner, part), groups))
+    },
+    (edits, Cons(entry, rest), common, body, groups) => sections(edits, rest, common, Cons(entry, body), groups),
+    (_, Nil, common, _, groups) => List.toArray(Cons((0, List.toArray(common)), groups)),
+}
+
 pub finish :: State -> bool -> (Metadata, Array((Text, Text))) {
     (State(Nodes(0, _, _, _, _, _), _, _), _) => (Complete(""), []),
     (State(Nodes(_, xs, edits, owners, _, _), _, _), split) => {
         header := "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n";
-        nodes := List.toArray(List.reverse(xs));
-        lines := map(match {
-            ((i, _, Raw(s))) => Raw(formatNode(i, Dict.get(edits, i) orelse s)),
-            ((_, _, run)) => run,
-        }, nodes);
         match (split) {
             (true) => {
-                byScope := Array.groupBy(match { ((owner, _)) => owner }, Array.zip(
-                    map(match { ((_, owner, _)) => owner }, nodes), lines
-                ));
+                byScope := sections(edits, xs, Nil, Nil, Nil);
                 (parts, hashes) := Array.unzip(map(match {
-                    ((owner, entries)) => {
-                        body := map(match { ((_, line)) => line }, entries);
+                    ((owner, body)) => {
                         hash := Digest.hex(Digest.hash(fold(fingerprint, [], body)));
                         id := match (owner) { (0) => "", (_) => show(owner) };
                         ((id, body), (Dict.get(owners, owner) orelse "", hash))
@@ -279,7 +294,13 @@ pub finish :: State -> bool -> (Metadata, Array((Text, Text))) {
                 }, byScope));
                 (Sections(header, parts), hashes.append(("", RegistryFiles.digest(header))))
             },
-            (false) => (Complete(concat([header, concat(map(display, lines))])), []),
+            (false) => {
+                lines := map(match {
+                    ((i, _, Raw(s))) => formatNode(i, Dict.get(edits, i) orelse s),
+                    (entry) => display(entry),
+                }, List.toArray(List.reverse(xs)));
+                (Complete(concat([header, concat(lines)])), [])
+            },
         }
     },
 }
