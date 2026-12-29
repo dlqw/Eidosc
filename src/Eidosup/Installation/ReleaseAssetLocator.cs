@@ -33,13 +33,42 @@ public sealed class ReleaseAssetLocator
 
     public EidosReleaseAsset ResolveToolchainManifestAsset(EidosReleaseInfo release, PlatformContext platform)
     {
-        var expected = GetToolchainManifestAssetName(release.NormalizedVersion, platform);
-        return release.Assets.FirstOrDefault(asset => string.Equals(asset.Name, expected, StringComparison.Ordinal))
-            ?? throw new EidosupException(
+        var version = release.NormalizedVersion;
+        var expected = GetToolchainManifestAssetName(version, platform);
+        var manifest = release.Assets.FirstOrDefault(asset => string.Equals(asset.Name, expected, StringComparison.Ordinal));
+        if (manifest is not null)
+        {
+            return manifest;
+        }
+
+        var sdk = platform.Rid switch
+        {
+            "win-x64" => $"eidosc-{version}-windows-x64.zip",
+            "linux-x64" or "linux-arm64" => $"eidosc-{version}-{platform.Rid}.tar.gz",
+            _ => null
+        };
+        var bundle = GetEidoscBundleAssetName(version, platform);
+        if (sdk is not null && release.Assets.Any(asset => asset.Name == sdk) &&
+            !release.Assets.Any(asset => asset.Name == bundle))
+        {
+            var verify = release.Assets.Any(asset => asset.Name == "SHA256SUMS.txt")
+                ? "Verify the SDK against SHA256SUMS.txt"
+                : "Verify the SDK's SHA-256";
+            var command = platform.IsWindows
+                ? @"run '.\Enable-Eidos.ps1' in PowerShell"
+                : "run 'EIDOS_SYSROOT=\"$PWD\" EIDOS_RUNTIME_ROOT=\"$PWD\" ./bin/eidosc doctor'";
+            throw new EidosupException(
                 EidosupErrorCode.MissingReleaseAsset,
                 EidosupExitCodes.MissingAsset,
-                $"Release '{release.TagName}' does not contain asset '{expected}'.",
-                "Select a release that publishes a signed component manifest for the detected host RID.");
+                $"Eidosup requires '{expected}'. Release '{release.TagName}' only provides the standalone SDK '{sdk}' for this host.",
+                $"{verify} before extracting it. From the SDK root, {command}.");
+        }
+
+        throw new EidosupException(
+            EidosupErrorCode.MissingReleaseAsset,
+            EidosupExitCodes.MissingAsset,
+            $"Release '{release.TagName}' does not contain asset '{expected}'.",
+            "Select a release that publishes a signed component manifest for the detected host RID.");
     }
 
     public EidosReleaseAsset ResolveChecksumAsset(EidosReleaseInfo release) =>
