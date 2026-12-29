@@ -257,11 +257,7 @@ reconstruct :: Llvm.Context -> Text -> Sites -> DebugMeta.State -> Result(Ir.Err
         (line, col) := Source.position(src, start);
         (begin, scope) := DebugMeta.scope(head, key, symbol, file, line);
         (first, _) := DebugMeta.location(begin, scope, line, col);
-        points := fold(fn(st, at) {
-            (row, column) := Source.position(src, at);
-            (next, _) := DebugMeta.location(st, scope, row, column);
-            next
-        }, first, offsets);
+        points := DebugMeta.instructions(first, scope, src, offsets);
         storage := Llvm.storage(ctx);
         done := Array.tryFold(fn(st, v) {
             (next, _) := variable(storage, st, src, scope, file, v)?;
@@ -302,13 +298,12 @@ metadata :: Llvm.Context -> Option(Llvm.Frame) -> Text -> NativePlan.Definition 
         (line, col) := Source.position(source, Ir.start(b));
         (begin, scope) := DebugMeta.scope(initial, key, symbol, file, line);
         (first, loc) := DebugMeta.location(begin, scope, line, col);
-        (next, points, live) := fold(
+        (offsets, points, live) := fold(
             match {
-                ((st, sites, regs), Ir.Instruction(at, r, _, _, unused)) => {
-                    (row, column) := Source.position(source, at);
-                    (added, id) := DebugMeta.location(st, scope, row, column);
+                ((positions, sites, regs), Ir.Instruction(at, r, _, _, unused)) => {
+                    id := loc + 1 + size(positions);
                     (
-                        added,
+                        positions.append(at),
                         match (frame) {
                             (Some(_)) => Dict.insert(sites, r, id),
                             (None) => sites,
@@ -320,9 +315,10 @@ metadata :: Llvm.Context -> Option(Llvm.Frame) -> Text -> NativePlan.Definition 
                     )
                 },
             },
-            (first, Dict.empty(), Items.set(Array.flatMap(Ir.params, Ir.blocks(b)))),
+            ([], Dict.empty(), Items.set(Array.flatMap(Ir.params, Ir.blocks(b)))),
             TailCalls.code(b)
         );
+        next := DebugMeta.instructions(first, scope, source, offsets);
         plan := On(scope, loc, points, Dict.empty(), Dict.empty(), []);
         bindings := match {
             (true) => [],

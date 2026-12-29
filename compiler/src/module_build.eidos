@@ -151,6 +151,35 @@ publish :: Built ->{IO} Result(Driver.Failure, BuildStore.Piece) {
     },
 }
 
+// The analysis and native images use disjoint files. Both writers start
+// after linking and finish before record() can select the new generation.
+// Keep the native memo's deferred rendering on the foreground thread.
+saveImages :: BuildStore.Store -> Text -> ModuleIr.Update -> NativeMemo.Update ->{IO} () {
+    (BuildStore.Off, _, _, _) => (),
+    (store, output, update, memo) => {
+        analysis := BuildStore.forAnalysis(store);
+        save := fn() { ModuleIr.publish(analysis, output, update) };
+        done := match (update) {
+            (ModuleIr.Update(_, rows, _, _, _, _)) if (size(rows) >= 64) =>
+                Result.toOption(Async.withTask(fn(_) { save() }, fn(task) {
+                    NativeMemo.publish(store, output, memo);
+                    match (Async.await(task, Async.Forever)) {
+                        (Ok(_)) => (),
+                        (Err(_)) => save(),
+                    }
+                })),
+            (_) => None,
+        };
+        match (done) {
+            (Some(_)) => (),
+            (None) => {
+                save();
+                NativeMemo.publish(store, output, memo)
+            },
+        }
+    },
+}
+
 report :: Dict.Map(Text, Text) -> Text -> usize -> usize -> usize -> ModuleIr.Update -> NativeMemo.Update ->{IO} () {
     (flags, tools, total, hits, skipped, update, memo) if (flags.contains("--cache-stats")) => {
         status := match {
@@ -248,8 +277,7 @@ build :: Context -> Dict.Map(Text, Text) -> Array(Job) -> Array(Text) -> Array(S
                 checked := match (update) { (ModuleIr.Skip) => false, (_) => true };
                 target := BuildStore.next(store, checked, NativeMemo.changes(memo));
                 BuildStore.remember(target, tools, keys, pieces, files, output);
-                ModuleIr.publish(BuildStore.forAnalysis(target), output, update);
-                NativeMemo.publish(target, output, memo);
+                saveImages(target, output, update, memo);
                 BuildStore.record(target, tools, pieces, files, output);
                 Ok(())
             },

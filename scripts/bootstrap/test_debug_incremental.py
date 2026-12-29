@@ -25,15 +25,19 @@ def pdb_lines(dump, name):
     return found
 
 
-def dwarf_lines(dump, name):
+def dwarf_points(dump, name):
     # File indexes are local to each extracted compilation unit.
     found = set()
     for unit in dump.split("debug_line["):
         indexes = re.findall(r'file_names\[\s*(\d+)\]:\s+name: "' + re.escape(name) + '"', unit)
-        for line, index in re.findall(r"^0x[0-9a-fA-F]+\s+(\d+)\s+\d+\s+(\d+)\s", unit, re.M):
+        for line, col, index in re.findall(r"^0x[0-9a-fA-F]+\s+(\d+)\s+(\d+)\s+(\d+)\s", unit, re.M):
             if index in indexes and int(line):
-                found.add(int(line))
+                found.add((int(line), int(col)))
     return found
+
+
+def dwarf_lines(dump, name):
+    return {line for line, _ in dwarf_points(dump, name)}
 
 
 class DebugIncrementalTest(unittest.TestCase):
@@ -295,6 +299,70 @@ class DebugIncrementalTest(unittest.TestCase):
         self.assertIn("reusedIrChecks=0 ", stats)
         self.assertEqual(self.invoke(self.output).stdout, "(36, 8)\n")
 
+    def test_cached_types_bind_current_origin(self):
+        # delta can move with its facts. The rewritten update in make needs
+        # fresh type evidence at a new origin even if its tokens are equal.
+        source = """Pair :: union { Pair(at: i64, total: i64) }
+delta :: i64 -> i64 { (n) => n + 2 }
+pub make :: i64 -> i64 {
+    (n) => {
+        next := Pair(n, 7) with { at += delta(n) };
+        next.at
+    },
+}
+"""
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        original = None
+        for blanks, amount in [(0, 2), (2, 2), (1, 2), (1, 3), (3, 3)]:
+            text = "\n" * blanks + source.replace("n + 2", f"n + {amount}")
+            (self.dir / "changed.eidos").write_bytes(text.encode())
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f"(24, {8 + amount})\n")
+            if os.name == "nt":
+                dump = self.invoke("llvm-pdbutil", "dump", "-l", self.output.with_suffix(".pdb"))
+                lines = pdb_lines(dump.stdout, "changed.eidos")
+            else:
+                dump = self.invoke("llvm-dwarfdump", "--debug-line", self.output)
+                lines = dwarf_lines(dump.stdout, "changed.eidos")
+            if original is None:
+                self.assertIn(5, lines)
+                original = lines
+            else:
+                self.assertEqual(lines, {line + blanks for line in original})
+                self.assertIn("inferredTypeFunctions=1 ", stats)
+                self.assertIn("compiledModules=1 ", stats)
+
+    def test_large_analysis_and_debug_images_advance_together(self):
+        # Exercise both cache writers. Keep most exports unreachable
+        # so that the native test stays small while inference sees all 2048.
+        manifest = (self.dir / "Eidos.toml").read_text(encoding="utf-8")
+        for i in range(64):
+            manifest += f'M{i} = "m{i}.eidos"\n'
+            source = ["step0 :: i64 -> i64 { (n) => n + 1 }"]
+            for j in range(1, 32):
+                prefix = "pub " if j == 31 else ""
+                source.append(f"{prefix}step{j} :: i64 -> i64 {{ (n) => step{j-1}(n) + 1 }}")
+            (self.dir / f"m{i}.eidos").write_text("\n".join(source), encoding="utf-8")
+        (self.dir / "Eidos.toml").write_text(manifest, encoding="utf-8")
+        call = " + ".join(f"M{i}.step31(0)" for i in range(8))
+        (self.dir / "main.eidos").write_text(
+            f"main :: () => Stable.twice(Changed.make({call}));", encoding="utf-8")
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        for value in (1, 2, 3):
+            self.edit(value)
+            stats = self.invoke(*args).stderr
+            counts = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", stats)}
+            self.assertGreaterEqual(counts["typeFunctions"], 2048)
+            self.assertGreaterEqual(counts["irModules"], 64)
+            self.assertEqual(self.invoke(self.output).stdout, f"{2 * (256 + value)}\n")
+            if value > 1:
+                self.assertEqual(counts["inferredTypeFunctions"], 1, stats)
+                self.assertEqual(counts["reusedIrChecks"], counts["irModules"] - 1, stats)
+                self.assertEqual(counts["reusedInstances"], counts["plannedInstances"] - 1, stats)
+                self.assertEqual(counts["generatedLlvmFunctions"], 1, stats)
+                self.assertEqual(counts["compiledModules"], 1, stats)
+        self.assertIn("LLVM cache hit", self.invoke(*args).stderr)
+
     def test_corrupt_object(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         self.assertIn("LLVM cache miss", self.invoke(*args).stderr)
@@ -376,6 +444,28 @@ class DebugIncrementalTest(unittest.TestCase):
             self.assertIn(f"llvmFunctions=3 reusedLlvmFunctions={hits} generatedLlvmFunctions={3-hits}", stats)
             self.lines(self.output, os.name == "nt", 1)
             self.assertEqual(self.invoke(self.output).stdout, f"(24, {4 * (count + 1)})\n")
+
+    def test_instruction_locations_across_pages(self):
+        # Only the last operator moves. The enclosing function, bindings
+        # and every instruction keep their original byte offsets.
+        target = "x86_64-unknown-linux-gnu"
+        if not (self.runtime / "objects" / target / "standalone").is_dir():
+            self.skipTest("no Linux runtime in this SDK")
+        output = self.dir / "cross"
+        args = [self.compiler, "build", self.dir, "-o", output, *self.options, "-g", "--target", target]
+        for gap, column in [("    ", None), ("\n   ", 4), (" \n  ", 3)]:
+            expression = "n" + " + n" * 75 + gap + "+ n"
+            (self.dir / "changed.eidos").write_bytes(
+                f"pub make :: i64 -> i64 {{ (n) => {expression} }}".encode())
+            stats = self.invoke(*args).stderr
+            if column is not None:
+                self.assertRegex(stats, r"reusedModules=[1-9]\d* compiledModules=1\b")
+                self.assertIn("reusedLlvmFunctions=3 generatedLlvmFunctions=0", stats)
+            self.invoke("llvm-dwarfdump", "--verify", output)
+            dump = self.invoke("llvm-dwarfdump", "--debug-line", output).stdout
+            points = dwarf_points(dump, "changed.eidos")
+            self.assertIn(1, {line for line, _ in points})
+            self.assertEqual({p for p in points if p[0] != 1}, {(2, column)} if column else set())
 
     def test_indirect_calls_with_simd(self):
         src = """vector :: i32 -> Array(i32) {

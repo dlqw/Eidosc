@@ -142,7 +142,7 @@ pub bodyHash :: bool -> Ir.Body -> Text {
 
 pub plan :: Store -> Llvm.Context -> Array(SimdSource.Need) -> bool -> Plan {
     (Store(path, scope, read, _), Llvm.Context(p, _, _, _, _, NativeLoans.Table(entries, known), shared, _), [], debug) => {
-        mode := match (debug) { (true) => concat(["debug-scopes-v1", scope]), (false) => scope };
+        mode := match (debug) { (true) => concat(["debug-scopes-v2", scope]), (false) => scope };
         key := identity(mode, NativePlan.order(p), NativePlan.tables(p), Ir.bodies(NativePlan.program(p)), known, shared);
         rows := map(match {
             ((name, NativeLoans.Info(NativePlan.Definition(_, _, body), _, _, _))) =>

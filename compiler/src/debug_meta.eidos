@@ -10,7 +10,8 @@ pub Description :: union { Type(usize, usize, usize) }
 // The owner of a function-local node is its DISubprogram number. Zero
 // is reserved for the compilation unit and all shared nodes, including
 // types that another function can reference through the type cache.
-pub Nodes :: union { Nodes(usize, List((usize, usize, Text)), Dict.Map(usize, Text), Dict.Map(usize, Text), usize, usize) }
+pub Payload :: union { Raw(Text), Locations(usize, usize, Array((usize, usize))) }
+pub Nodes :: union { Nodes(usize, List((usize, usize, Payload)), Dict.Map(usize, Text), Dict.Map(usize, Text), usize, usize) }
 
 pub State :: union { State(Nodes, Dict.Map(Text, Description), bool) }
 
@@ -49,7 +50,7 @@ pub local :: State -> usize -> Text -> (State, usize) {
             (_, true) => (cursor, i, cursor + 1, limit),
             (_, false) => (i, i + 64, i + 1, i + 64),
         }(owner, cursor < limit);
-        nodes := Nodes(next, Cons((id, owner, value), xs), edits, owners, pos, end);
+        nodes := Nodes(next, Cons((id, owner, Raw(value)), xs), edits, owners, pos, end);
         (State(nodes, table, flag), id)
     },
 }
@@ -59,13 +60,16 @@ pub replace :: State -> usize -> Text -> State {
         State(Nodes(n, xs, Dict.insert(edits, i, value), owners, cursor, limit), table, flag),
 }
 
+printable :: u8 -> bool { (b) => b >= 32 && b <= 126 && b != 34 && b != 92 }
+
 pub escape :: Text -> Text {
+    (s) if (Array.all(printable, Text.bytes(s))) => s,
     (s) => {
         hex := Text.bytes("0123456789ABCDEF");
         digit := fn(i) { hex.at(Int.wrapCast(i)) orelse 0 };
         bytes := Array.flatMap(
             match {
-                (b) if (b >= 32 && b <= 126 && b != 34 && b != 92) => [b],
+                (b) if (printable(b)) => [b],
                 (b) => [92, digit(b / 16), digit(b % 16)],
             },
             Text.bytes(s)
@@ -147,30 +151,46 @@ pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
     },
 }
 
+locationText :: usize -> usize -> usize -> Text {
+    (scope, line, col) => concat([
+        "!DILocation(line: ", show(line), ", column: ", show(col % 65536), ", scope: !", show(scope), ")"
+    ]),
+}
+
 pub location :: State -> usize -> usize -> usize -> (State, usize) {
-    (state, scope, line, col) => local(
-        state,
-        scope,
-        concat(
-            [
-                "!DILocation(line: ",
-                show(line),
-                ", column: ",
-                show(col % 65536),
-                ", scope: !",
-                show(scope),
-                ")"
-            ]
-        )
-    ),
+    (state, scope, line, col) => local(state, scope, locationText(scope, line, col)),
+}
+
+// Immediately after the subprogram and entry location, no shared type
+// has been allocated yet. Instruction sites therefore occupy consecutive
+// IDs, including when they span several pages. Variables are added later.
+pub instructions :: State -> usize -> Source.Buffer -> Array(usize) -> State {
+    (state, _, _, []) => state,
+    (State(Nodes(i, xs, edits, owners, cursor, limit), table, flag), scope, source, offsets)
+        if (i == limit && cursor == scope + 2) => {
+        points := map(Source.position(source), offsets);
+        end := cursor + size(points);
+        next := scope + round(end - scope, 64);
+        run := Locations(cursor, scope, points);
+        State(Nodes(next, Cons((cursor, scope, run), xs), edits, owners, end, next), table, flag)
+    },
+    (state, scope, source, offsets) => fold(fn(st, at) {
+        (line, col) := Source.position(source, at);
+        (next, _) := location(st, scope, line, col);
+        next
+    }, state, offsets),
 }
 
 // Each scope starts with its own DISubprogram. Its local IDs are allocated
 // in order, but a spill to another page may skip shared type nodes. Compare
 // the complete number sequence before reusing any instruction attachments.
 @tailrec
-localIds :: List((usize, usize, Text)) -> usize -> Array(u8) -> Array(u8) {
+localIds :: List((usize, usize, Payload)) -> usize -> Array(u8) -> Array(u8) {
     (Cons((id, _, _), _), owner, out) if (id == owner) => IrCodec.number(out, id),
+    // Zero is never a local ID. A tagged first ID and length identify
+    // the entire contiguous range without storing one operand per site.
+    (Cons((_, scope, Locations(first, _, points)), rest), owner, out) if (scope == owner) =>
+        localIds(rest, owner, IrCodec.number(IrCodec.number(out.append(0), first), size(points))),
     (Cons((id, scope, _), rest), owner, out) if (scope == owner) =>
         localIds(rest, owner, IrCodec.number(out, id)),
     (Cons(_, rest), owner, out) => localIds(rest, owner, out),
@@ -185,15 +205,35 @@ pub references :: State -> usize -> Text {
 // Each scope owns its locations and variables exclusively. Only its
 // DISubprogram is referenced by the signature of an unreachable stub.
 // Shared nodes (owner zero) never depend on function-local nodes.
-pub Metadata :: opaque union { Complete(Text), Sections(Text, Array((Text, Text, Text))) }
+pub Metadata :: opaque union { Complete(Text), Sections(Text, Array((Text, Array(Payload)))) }
+
+formatNode :: usize -> Text -> Text {
+    (id, text) => concat(["!", show(id), " = ", text, "\n"]),
+}
+
+display :: Payload -> Text {
+    (Raw(text)) => text,
+    (Locations(first, scope, points)) => concat(Array.mapIndexed(match {
+        (i, (line, column)) => formatNode(first + i, locationText(scope, line, column)),
+    }, points)),
+}
+
+// Hash the lossless, length-delimited representation. Only definitions
+// selected for LLVM extraction need their individual DILocation strings.
+fingerprint :: Array(u8) -> Payload -> Array(u8) {
+    (bytes, Raw(text)) => IrCodec.string(bytes.append(0), text),
+    (bytes, Locations(first, scope, points)) => IrCodec.array(match {
+        (out, (line, col)) => IrCodec.number(IrCodec.number(out, line), col % 65536),
+    }, IrCodec.number(IrCodec.number(bytes.append(1), first), scope), points),
+}
 
 pub render :: Metadata -> Dict.Map(Text, bool) -> Text {
     (Complete(text), _) => text,
     (Sections(header, parts), stubs) => concat([header, concat(map(match {
-        (("", _, text)) => text,
-        ((id, scope, text)) => match (Dict.get(stubs, id)) {
-            (None) => text,
-            (Some(true)) => scope,
+        (("", body)) => concat(map(display, body)),
+        ((id, body)) => match (Dict.get(stubs, id)) {
+            (None) => concat(map(display, body)),
+            (Some(true)) => Option.map(display, body.at(0)) orelse "",
             (Some(false)) => "",
         },
     }, parts))]),
@@ -205,7 +245,8 @@ pub finish :: State -> bool -> (Metadata, Array((Text, Text))) {
         header := "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n";
         nodes := List.toArray(List.reverse(xs));
         lines := map(match {
-            ((i, _, s)) => concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"]),
+            ((i, _, Raw(s))) => Raw(formatNode(i, Dict.get(edits, i) orelse s)),
+            ((_, _, run)) => run,
         }, nodes);
         match (split) {
             (true) => {
@@ -215,14 +256,14 @@ pub finish :: State -> bool -> (Metadata, Array((Text, Text))) {
                 (parts, hashes) := Array.unzip(map(match {
                     ((owner, entries)) => {
                         body := map(match { ((_, line)) => line }, entries);
-                        text := concat(body);
+                        hash := Digest.hex(Digest.hash(fold(fingerprint, [], body)));
                         id := match (owner) { (0) => "", (_) => show(owner) };
-                        ((id, body.at(0) orelse "", text), (Dict.get(owners, owner) orelse "", RegistryFiles.digest(text)))
+                        ((id, body), (Dict.get(owners, owner) orelse "", hash))
                     },
                 }, byScope));
                 (Sections(header, parts), hashes.append(("", RegistryFiles.digest(header))))
             },
-            (false) => (Complete(concat([header, concat(lines)])), []),
+            (false) => (Complete(concat([header, concat(map(display, lines))])), []),
         }
     },
 }
