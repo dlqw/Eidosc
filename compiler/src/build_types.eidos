@@ -68,21 +68,25 @@ pub fragments :: Update -> Option((Text, Evidence.Shapes)) {
     (Skip) => None,
 }
 
-writeRow :: Array(u8) -> (Text, Row) -> Array(u8) {
-    (out, (k, Row(hash, sig, proof, data))) => {
+writeRow :: Array(u8) -> Text -> Row -> Array(u8) {
+    (out, k, Row(hash, sig, proof, data)) => {
         header := string(string(string(out, k), hash), sig);
         string(Evidence.write(header, proof), data)
     },
 }
 
-readRow :: IrCodec.Input -> Option((IrCodec.Input, (Text, Row))) {
-    (input) => {
+// Build the index as the rows arrive. Compare its final size with the
+// encoded count so duplicate names still invalidate the entire image.
+@tailrec
+readRows :: IrCodec.Input -> usize -> Dict.Map(Text, Row) -> Option((IrCodec.Input, Dict.Map(Text, Row))) {
+    (input, 0, rows) => Some((input, rows)),
+    (input, count, rows) => {
         (a, k) := readString(input)?;
         (b, hash) := readString(a)?;
         (c, sig) := readString(b)?;
         (d, proof) := Evidence.read(c)?;
         (e, text) := readString(d)?;
-        Some((e, (k, Row(hash, sig, proof, text))))
+        readRows(e, count - 1, Dict.insert(rows, k, Row(hash, sig, proof, text)))
     },
 }
 
@@ -96,7 +100,7 @@ pub packet :: (Text, Text) -> Update -> Option(CheckStore.Packet) {
     (receipts, Update(key, Image(shape, stamp, Evidence.Shapes(types), rows, Checks(scope, _, _)), _, _, _, _)) => {
         header := IrCodec.section(string(string(string([], shape), stamp), scope), receipts);
         head := array(IrCodec.section, header, Dict.entries(types));
-        data := Text.fromBytes(array(writeRow, head, Dict.entries(rows))) orelse "";
+        data := Text.fromBytes(Dict.foldLeft(writeRow, IrCodec.number(head, size(rows)), rows)) orelse "";
         Some(CheckStore.packet(key, data))
     },
     (_, _) => None,
@@ -115,10 +119,10 @@ load :: Option(Text) -> Text ->{IO} Option(Image) {
         (d, scope) := readString(b)?;
         (next, receipts) := IrCodec.readSection(d)?;
         (c, layouts) := readArray(IrCodec.readSection, next)?;
-        (end, rows) := readArray(readRow, c)?;
-        indexed := table(rows);
+        (start, count) := IrCodec.readNumber(c)?;
+        (end, indexed) := readRows(start, count, Dict.empty())?;
         types := table(layouts);
-        match (IrCodec.done(end) && size(indexed) == size(rows) && size(types) == size(layouts)) {
+        match (IrCodec.done(end) && size(indexed) == count && size(types) == size(layouts)) {
             (true) => Some(Image(shape, stamp, Evidence.Shapes(types), indexed, Checks(scope, receipts, Set.empty()))),
             (false) => None,
         }
@@ -186,8 +190,8 @@ proof :: Evidence.Interfaces -> Evidence.Shapes -> Catalog.World -> Library.Decl
     (saved, shapes, w, d, def) => Evidence.certify(saved, shapes, w, Evidence.uses(shapes, w, d, def)),
 }
 
-types :: Array(Text) -> Text -> Row -> Array(Text) {
-    (xs, _, Row(_, _, p, _)) => Items.concat(xs, Evidence.types(p)),
+types :: Set.Set(Text) -> Text -> Evidence.Proof -> Set.Set(Text) {
+    (xs, _, p) => fold(Set.insert, xs, Evidence.types(p)),
 }
 
 changedType :: Evidence.Shapes -> Evidence.Shapes -> Text -> bool {
@@ -216,15 +220,13 @@ cause :: Evidence.Shapes -> Evidence.Shapes -> Dict.Map(Text, Row) -> Dict.Map(T
     },
 }
 
-reasonsFor :: Evidence.Shapes -> Dict.Map(Text, Row) -> Set.Set(Text) -> Option(Image) -> Array(Text) {
-    (_, _, _, None) => ["no matching type record"],
-    (shapes, rows, reused, Some(Image(_, _, old, before, _))) => {
-        dirty := filter(k => !Set.contains(reused, k), Dict.keys(rows));
+reasonsFor :: Evidence.Shapes -> Dict.Map(Text, Row) -> Array(Text) -> Array(Text) -> Option(Image) -> Array(Text) {
+    (_, _, _, _, None) => ["no matching type record"],
+    (shapes, rows, dirty, gone, Some(Image(_, _, old, before, _))) => {
         fresh := Array.filterMap(fn(k) {
             Some(cause(old, shapes, before, rows, k, Dict.get(rows, k)?))
         }, dirty);
-        removed := map(k => concat([k, " removed declaration"]),
-            filter(k => !Dict.contains(rows, k), Dict.keys(before)));
+        removed := map(k => concat([k, " removed declaration"]), gone);
         Items.concat(Evidence.changes(old, shapes), Items.concat(fresh, removed))
     },
 }
@@ -271,16 +273,16 @@ context :: Evidence.Interfaces -> Text -> Array(Library.Decl) -> Catalog.World -
 }
 
 checks :: Evidence.Interfaces -> Text -> Text -> Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) ->
-    Option(Image) -> Checks {
-    (_, _, shape, stamp, _, _, _, Some(Image(before, old, _, _, ids))) if (
+    Array(Text) -> Array(Text) -> Option(Image) -> Checks {
+    (_, _, shape, stamp, _, _, _, _, _, Some(Image(before, old, _, _, ids))) if (
         before == shape && old == stamp && stamp != ""
     ) => ids,
-    (saved, key, _, _, decls, world, rows, prior) => {
+    (saved, key, _, _, decls, world, rows, dirty, gone, prior) => {
         scope := context(saved, key, decls, world, rows);
         match (prior) {
             (Some(Image(_, _, _, previous, Checks(old, receipts, _)))) if (scope == old) => {
-                keys := Items.concat(Dict.keys(previous), Dict.keys(rows));
-                changed := Items.set(filter(changedCall(previous, rows), keys));
+                // A restored row still has the exact prior signature.
+                changed := Items.set(Items.concat(gone, filter(changedCall(previous, rows), dirty)));
                 Checks(scope, receipts, changed)
             },
             (_) => Checks(scope, ("", ""), Set.empty()),
@@ -305,20 +307,27 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
             (Some(Image(_, _, _, rows, _))) => rows,
             (None) => Dict.empty(),
         };
-        rows := Dict.foldLeft(match {
-            (out, name, (decl, hash)) => match (Set.contains(restored, name), Dict.get(previous, name)) {
-                (true, Some(row)) => Dict.insert(out, name, row),
-                (_, _) => match (Dict.get(defs, name)) {
-                    (Some(def)) => {
-                        p := proof(saved, shapes, world, decl, def);
-                        sig := Evidence.preparedSignature(saved, name) orelse signature(world, name);
-                        item := Row(hash, sig, p, encode(world, decl, def));
-                        Dict.insert(out, name, item)
-                    },
-                    (None) => out,
+        // Only Groups.reuseBuild can put a name in restored. It must
+        // have loaded that row from previous for this declaration.
+        (patched, dirty) := Dict.foldLeft(match {
+            (state, name, _) if (Set.contains(restored, name)) => state,
+            ((out, names), name, (decl, hash)) => match (Dict.get(defs, name)) {
+                (Some(def)) => {
+                    p := proof(saved, shapes, world, decl, def);
+                    sig := Evidence.preparedSignature(saved, name) orelse signature(world, name);
+                    item := Row(hash, sig, p, encode(world, decl, def));
+                    (Dict.insert(out, name, item), names.append(name))
                 },
+                (None) => (out, names),
             },
-        }, Dict.empty(), inputs);
+        }, (previous, []), inputs);
+        // Every current row is now present. An excess means some old
+        // names disappeared, even if the number of declarations is stable.
+        gone := match (size(patched) == size(restored) + size(dirty)) {
+            (true) => [],
+            (false) => filter(k => !Dict.contains(inputs, k) || !Dict.contains(defs, k), Dict.keys(previous)),
+        };
+        rows := fold(Dict.remove, patched, gone);
         // Methods are independently checked, never restored as ordinary
         // functions. Their layout still belongs to both IR and native code.
         extra := Dict.foldLeft(fn(out, k, d) {
@@ -327,16 +336,17 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
                 (false) => Dict.insert(out, k, proof(saved, shapes, world, Typed.decl(d), d)),
             }
         }, Dict.empty(), defs);
-        used := Dict.foldLeft(fn(xs, _, p) { Items.concat(xs, Evidence.types(p)) },
-            Dict.foldLeft(types, [], rows), extra);
-        nativeKey := concat([key, Evidence.layouts(shapes, Items.sortedUnique(used)), boundary(world)]);
-        notes := reasonsFor(shapes, rows, restored, prior);
+        used := Dict.foldLeft(types, Dict.foldLeft(match {
+            (xs, k, Row(_, _, p, _)) => types(xs, k, p),
+        }, Set.empty(), rows), extra);
+        nativeKey := concat([key, Evidence.layouts(shapes, Set.toArray(used)), boundary(world)]);
+        notes := reasonsFor(shapes, rows, dirty, gone, prior);
         // On a full or certified check the rows above already contain
         // every inferred function's current signature.
         stamp := known orelse ModuleIr.scope(shape, world, fn(k) {
             Option.orElse(fn() { Evidence.preparedSignature(saved, k) }, rowSignature(rows, k))
         });
-        verified := checks(saved, key, shape, stamp, decls, world, rows, prior);
+        verified := checks(saved, key, shape, stamp, decls, world, rows, dirty, gone, prior);
         Update(key, Image(shape, stamp, shapes, rows, verified), extra, nativeKey, size(restored), notes)
     },
 }
@@ -468,8 +478,8 @@ pub invalidate :: Set.Set(Text) -> EvidenceCache -> EvidenceCache {
 
 layoutKey :: Evidence.Shapes -> Dict.Map(Text, Evidence.Proof) -> Text {
     (shapes, proofs) => {
-        names := Dict.foldLeft(fn(xs, _, p) { Items.concat(xs, Evidence.types(p)) }, [], proofs);
-        Evidence.layouts(shapes, Items.sortedUnique(names))
+        names := Dict.foldLeft(types, Set.empty(), proofs);
+        Evidence.layouts(shapes, Set.toArray(names))
     },
 }
 

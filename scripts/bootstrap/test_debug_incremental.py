@@ -520,6 +520,38 @@ pub view :: Pair -> i64 { (m) => pick(m) }
         self.assertIn("reusedFiles=2 reusedResolutions=4", self.invoke(*args).stderr)
         self.assertEqual(self.invoke(self.output).stdout, "(6, true, false, 6)\n")
 
+    def test_type_rows_after_name_replacement(self):
+        source = self.dir / "main.eidos"
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug", "--explain-cache"]
+
+        def build(name, value):
+            code = "kept :: () -> i64 { () => 5 }\n"
+            if name:
+                code += f"{name} :: () -> i64 {{ () => {value} }}\nmain :: () => kept() + {name}();\n"
+            else:
+                code += "main :: () => kept();\n"
+            source.write_text(code, encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f"{5 + value}\n")
+            counts = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", stats)}
+            return stats, counts["typeFunctions"]
+
+        _, count = build("goneTag", 7)
+        # A rename changes membership even when the table size is stable.
+        stats, same = build("nextTag", 8)
+        self.assertEqual(same, count)
+        self.assertIn("goneTag removed declaration", stats)
+        self.assertIn("nextTag new declaration", stats)
+        self.assertIn("inferredTypeFunctions=2 ", stats)
+        stats, smaller = build("", 0)
+        self.assertEqual(smaller, count - 1)
+        self.assertIn("nextTag removed declaration", stats)
+        self.assertNotIn("goneTag removed declaration", stats)
+        stats, restored = build("goneTag", 9)
+        self.assertEqual(restored, count)
+        self.assertIn("goneTag new declaration", stats)
+        self.assertIn("inferredTypeFunctions=2 ", stats)
+
     def test_fusion_selection_after_edits(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         changed = self.dir / "changed.eidos"
