@@ -263,6 +263,61 @@ main :: () {
         self.assertEqual(totals["resultCopies"], 1)
         self.assertEqual(sites["result", "swap", 8, 47], (1, 512))
 
+    def test_terminal_constructors_after_reading_wide_inputs(self):
+        fields = ", ".join(["key"] * 32)
+        source = WIDE + f"""wrap :: Row -> bool -> Result(Text, Option(Row)) {{
+    (item, true) => {{
+        key := item.f31;
+        Ok(Some(Row({fields})))
+    }},
+    (item, false) => Err(item.f0),
+}}
+readKey :: Result(Text, Option(Row)) -> Text {{
+    (Ok(Some(r))) => r.f5,
+    (Err(key)) => key,
+    (_) => "missing",
+}}
+main :: () {{
+    original := make(11);
+    a := wrap(original, true);
+    b := wrap(original, false);
+    c := wrap(make(20), true);
+    (readKey(a), readKey(b), readKey(c), original.f0, readKey(a))
+}}"""
+        for flags in (("--opt-level", "0"), ("--opt-level", "3"), ("--debug",)):
+            with self.subTest(flags=flags):
+                self.build(source, "--runtime-copy-sites", *flags)
+                output, report = self.invoke(self.exe)
+                self.assertEqual(output, '("42", "11", "51", "11", "42")\n')
+                totals, sites = self.sites(report)
+                if "--debug" not in flags:
+                    self.assertFalse([key for key in sites if key[1] == "wrap"], sites)
+                    self.assertEqual(totals["zeroFills"], 3)
+
+    def test_forwarded_output_may_alias_nested_input_view(self):
+        # relay forwards its result to repack. A taken Envelope can supply
+        # that slot even though repack sees only the inner pair as an input.
+        source = WIDE + """Envelope :: union { Envelope(pair: (Row, Row), key: Text) }
+pack :: i32 -> Envelope { (n) => Envelope((make(n), make(n+10)), show(n)) }
+repack :: (Row, Row) -> Text -> Envelope { ((a,b), key) => Envelope((b,a), key) }
+relay :: Envelope -> Envelope { (Envelope(pair, key)) => repack(pair, key) }
+read :: Envelope -> (Text, Text, Text) { (Envelope((a,b), key)) => (pick(a), pick(b), key) }
+main :: () {
+    original := pack(7);
+    saved := relay(original);
+    moved := relay(pack(5));
+    (read(original), read(saved), read(moved), read(original))
+}"""
+        for opt in ("0", "3"):
+            with self.subTest(opt=opt):
+                self.build(source, "--runtime-copy-sites", "--opt-level", opt)
+                output, report = self.invoke(self.exe)
+                self.assertEqual(output, '(("10", "20", "7"), ("20", "10", "7"), '
+                                 '("18", "8", "5"), ("10", "20", "7"))\n')
+                _, sites = self.sites(report)
+                self.assertEqual(sum(count for (kind, name, _, _), (count, _) in sites.items()
+                                     if kind == "result" and name == "repack"), 2)
+
     def test_static_and_dynamic_reports(self):
         for flags in ((), ("--debug",), ("--opt-level", "0")):
             with self.subTest(flags=flags):

@@ -290,22 +290,51 @@ forward :: Set.Set(usize) -> Ir.Block -> Option(usize) {
     (_, _) => None,
 }
 
-// The caller may reuse a taken input for the result. With no address
-// inputs, a terminal aggregate can instead fill the output directly:
-// none of its fields can alias it, and no later operation can observe
-// the partially assembled result.
-terminal :: Set.Set(usize) -> Array(Text) -> Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
-    (locals, abi, rs, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (
+// The caller may reuse a taken input for the result, including through a
+// forwarding call that passes a view of that input. From the first write
+// (which may clear the entire output), every field must already be in SSA
+// or be a child constructed in place. Check the whole constructor suffix.
+@tailrec
+firstWrite :: Nested -> usize -> usize {
+    (tree, r) => match (Dict.get(tree.first, r)) {
+        (Some(child)) => firstWrite(tree, child),
+        (None) => r,
+    },
+}
+
+ready :: Set.Set(usize) -> Nested -> usize -> Array(Ir.Instruction) -> bool {
+    (large, tree, r, ops) => {
+        first := firstWrite(tree, r);
+        writes := Array.dropWhile(match {
+            (Ir.Instruction(_, d, _, _, _)) => d != first,
+        }, ops);
+        Array.all(match {
+            (Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, vs, false)) => Array.all(match {
+                (Ir.Take(x)) if (large.contains(x)) => match (Dict.get(tree.parents, x)) {
+                    (Some((parent, _, _))) => parent == d,
+                    (None) => false,
+                },
+                (v) => !large.contains(Ir.reg(v)),
+            }, vs),
+            (_) => false,
+        }, writes)
+    },
+}
+
+terminal :: Set.Set(usize) -> Array(Text) -> bool -> Set.Set(usize) -> Nested -> Set.Set(usize) ->
+    Ir.Block -> Set.Set(usize) {
+    (locals, abi, private, large, tree, rs, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (
         locals.contains(r) && !isEmpty(ops)
     ) => match (ops.at(size(ops) - 1)) {
-        (Some(Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, false))) if (d == r) =>
-            Set.insert(rs, r),
+        (Some(Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, false))) if (
+            d == r && (private || ready(large, tree, r, ops))
+        ) => Set.insert(rs, r),
         (Some(Ir.Instruction(_, d, Ir.Project(_, _), [v], false))) if (
-            d == r && abi.at(Ir.reg(v)) == Some("ptr")
+            private && d == r && abi.at(Ir.reg(v)) == Some("ptr")
         ) => Set.insert(rs, r),
         (_) => rs,
     },
-    (_, _, rs, _) => rs,
+    (_, _, _, _, _, rs, _) => rs,
 }
 
 pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text -> Ir.Body -> Dict.Map(usize, Ir.Instruction) ->
@@ -361,8 +390,12 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
             ) => Set.insert(rs, d),
             (rs, _) => rs,
         }, p.addresses, TailCalls.code(b));
-        direct := match (p.output && !debug && Set.isEmpty(params) && Set.isEmpty(backs)) {
-            (true) => fold(terminal(locals, abi), forwarded, Ir.blocks(b)),
+        tree := match (!debug && Set.isEmpty(backs) && Set.size(locals) >= 2) {
+            (true) => fold(nest(locals), separate(), Ir.blocks(b)),
+            (false) => separate(),
+        };
+        direct := match (p.output && !debug && Set.isEmpty(backs)) {
+            (true) => fold(terminal(locals, abi, Set.isEmpty(params), large, tree), forwarded, Ir.blocks(b)),
             (false) => forwarded,
         };
         // Only formal heap loans keep the entire allocation alive for
@@ -384,10 +417,6 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
         // A parent becomes live before its defining instruction. Keep its
         // storage and all subobjects out of ordinary slot reuse. Back edges
         // and named debug variables retain their original private locations.
-        tree := match (!debug && Set.isEmpty(backs) && Set.size(locals) >= 2) {
-            (true) => fold(nest(locals), separate(), Ir.blocks(b)),
-            (false) => separate(),
-        };
         pinned := fold(Set.insert, fold(Set.insert, direct, Dict.keys(tree.first)), Dict.keys(tree.parents));
         (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, pinned, p.calls, locals, views,
             patches, reducers);
