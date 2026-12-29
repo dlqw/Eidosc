@@ -561,6 +561,78 @@ pub mainValue :: i64 -> i64 {{
         self.assertNotIn(b"construct Cons reuse ", ordinary)
         self.assertIn(b"construct Cons(", ordinary)
 
+    def test_text_field_consumers(self):
+        # The last index is computed after its split. The other producers
+        # can share reads, including two projections of the same trim slot.
+        self.source.write_text(r"""fields :: Text -> usize -> (
+    usize, Option(Text), Option(Text), Option(Text), Option(Text),
+    Option(Text), Option(Text), Option(Text), Array(Text)
+) {
+    (s, n) => {
+        words := Text.split("|", s);
+        clean := Text.split("|", s).map(Text.trim);
+        lines := Text.lines(s);
+        symbols := Unicode.graphemes(s);
+        later := Text.split("|", s);
+        custom := Text.split("|", s).map(x => Text.concat([x, "!"]));
+        index := n + 1;
+        (size(words), words.at(0), Array.get(words, n), clean.at(1), clean.at(1),
+         lines.at(1), symbols.at(n), later.at(index), custom)
+    },
+}
+main :: () => fields("a| b |c", 1);
+""", encoding="utf-8")
+        ir, _ = self.invoke(self.compiler, "ir", self.source, "--offline", "--optimized")
+        for op in (b"#Text.splitFields", b"#Text.splitTrimPrefixFields",
+                   b"#Text.linesPrefixFields", b"#Unicode.graphemesPrefixFields"):
+            self.assertEqual(ir.count(b"direct " + op + b" "), 1, ir)
+        self.assertEqual(ir.count(b"direct Text.split "), 2, ir)
+        expected = (b'(3, Some("a"), Some(" b "), Some("b"), Some("b"), None, '
+                    b'Some("|"), Some("c"), ["a!", " b !", "c!"])\n')
+        self.assertEqual(self.invoke(self.compiler, "run", self.source, "--offline",
+                                     "--standalone", "--no-cache"), (expected, b""))
+
+    def test_text_field_limit(self):
+        parts = []
+        for width in (32, 33):
+            reads = ", ".join(f"Array.get(xs, {i})" for i in range(width))
+            parts.append(f"pick{width} :: Text -> Array(Option(Text)) {{ "
+                         f'(s) => {{ xs := Text.split("|", s); [{reads}] }} }}')
+        fields = "|".join(map(str, range(33)))
+        parts.append(f'main :: () {{ s := "{fields}"; (pick32(s).at(31), pick33(s).at(32)) }}')
+        self.source.write_text("\n".join(parts), encoding="utf-8")
+        ir, _ = self.invoke(self.compiler, "ir", self.source, "--offline", "--optimized")
+        self.assertEqual(ir.count(b"direct #Text.splitPrefixFields "), 1, ir)
+        self.assertEqual(ir.count(b"direct Text.split "), 1, ir)
+        self.assertEqual(self.invoke(self.compiler, "run", self.source, "--offline",
+                                     "--standalone", "--no-cache"),
+                         (b'(Some(Some("31")), Some(Some("32")))\n', b""))
+
+    def test_list_pipeline_reuse(self):
+        self.source.write_text(r"""wrap :: Text -> List(Text) -> List(Text) {
+    (x, xs) => Cons(Text.concat([x, "?"]), xs),
+}
+replaceHead :: List(Text) -> List(Text) {
+    (Nil) => Nil,
+    (Cons(x, rest)) => wrap(x, rest),
+}
+main :: () {
+    xs := List.fromArray(["a", "bbb"]);
+    changed := replaceHead(xs);
+    lengths := mapEffect(x => trace(Text.byteLength(x)), changed);
+    mapped := map(n => n + 1, lengths);
+    total := List.foldLeft(fn(acc, x) { acc + x }, 0, mapped);
+    (List.toArray(changed), List.toArray(xs), List.toArray(mapped), total)
+}
+""", encoding="utf-8")
+        for flags in ([], ["--no-node-reuse"]):
+            with self.subTest(flags=flags):
+                ir, _ = self.invoke(self.compiler, "ir", self.source, "--offline", *flags)
+                self.assertEqual(b"wrap$lambdaReuse" in ir, not flags, ir)
+                self.assertEqual(self.invoke(self.compiler, "run", self.source, "--offline",
+                                             "--standalone", "--no-cache", *flags),
+                                 (b'2\n3\n(["a?", "bbb"], ["a", "bbb"], [3, 4], 7)\n', b""))
+
     def dependencies(self, triple):
         args = ["--needed-libs"]
         if "linux" in triple:

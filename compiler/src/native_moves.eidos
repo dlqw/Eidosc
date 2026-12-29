@@ -92,10 +92,14 @@ reuse :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Candidates -> I
         Candidates(fresh, xs.append(Ir.Instruction(at, d, action, operands, unused)))
     },
 }
+usedRegister :: Set.Set(usize) -> Ir.Operand -> Set.Set(usize) {
+    (seen, v) => Set.insert(seen, Ir.reg(v)),
+}
+
 use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
     (seen, Ir.Instruction(_, _, Ir.Construct(_, Some(v)), args, _)) =>
-        fold(Set.insert, Set.insert(seen, Ir.reg(v)), map(Ir.reg, args)),
-    (seen, Ir.Instruction(_, _, _, args, _)) => fold(Set.insert, seen, map(Ir.reg, args)),
+        fold(usedRegister, usedRegister(seen, v), args),
+    (seen, Ir.Instruction(_, _, _, args, _)) => fold(usedRegister, seen, args),
 }
 
 allocates :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
@@ -133,8 +137,9 @@ pub schedule :: Layout.Context -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
 
 select :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Array(usize) -> Array(Ir.Block) {
     (helpers, layout, b, order) => {
-        links := Array.flatMap(part => Ir.successors(Ir.end(part)), blocks(b));
-        counts := fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, empty(), links);
+        counts := fold(fn(out, part) {
+            fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, out, Ir.successors(Ir.end(part)))
+        }, empty(), blocks(b));
         roots := fold(chain(layout, b, counts), empty(), order);
         // Pools never cross a block boundary. A helper pass can only
         // change a direct call, and a local pass only a constructor.
@@ -212,8 +217,8 @@ install :: Catalog.World -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) -
 }
 
 forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) ->
-    (Text, Ir.Body) -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
-    (layout, helpers, bs, (key, b)) if (
+    Text -> Ir.Body -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (layout, helpers, bs, key, b) if (
         Array.any(possible(layout, b), blocks(b)) && Ir.anyInstruction(needs(helpers), b)
     ) => {
         parts := select(helpers, layout, b, Flow.order(b)?);
@@ -228,7 +233,7 @@ forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) 
             },
         }
     },
-    (_, _, bs, _) => Ok(bs),
+    (_, _, bs, _, _) => Ok(bs),
 }
 
 pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
@@ -255,7 +260,10 @@ reuseNodes :: bool -> Layout.Context -> Ir.Module -> Result(Ir.Error, Ir.Module)
     (true, layout, m) => {
         helpers := Rebuilders.helpers(layout, m);
         bs := Ir.bodies(m);
-        next := Array.tryFold(forward(layout, helpers), bs, Dict.entries(bs))?;
+        next := match (Dict.isEmpty(helpers)) {
+            (true) => Ok(bs),
+            (false) => Dict.tryFold(forward(layout, helpers), bs, bs),
+        }?;
         Ok(Ir.Module(Ir.world(m), next))
     },
 }
@@ -305,6 +313,11 @@ project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool
     }(Dict.get(pool, parent)),
 }
 
+forget :: Dict.Map(usize, Group) -> Array(Ir.Operand) -> Dict.Map(usize, Group) {
+    (pool, _) if (Dict.isEmpty(pool)) => pool,
+    (pool, args) => fold(fn(out, v) { remove(out, Ir.reg(v)) }, pool, args),
+}
+
 scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
     (f, borrowed, Scan(plan, pool), Ir.Instruction(_, d, Ir.Project(tag, i), args, u)) => {
         v := Array.get(args, 0) orelse Ir.Take(0);
@@ -321,7 +334,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
     },
     (_, borrowed, Scan(plan, pool), Ir.Instruction(_, _, Ir.Invoke(name, _), args, _))
         if (Rebuilders.supplied(name)) => {
-        fresh := fold(remove, pool, map(Ir.reg, args));
+        fresh := forget(pool, args);
         match (args.at(0)) {
             (Some(Ir.Take(r))) if (!borrowed.contains(r)) =>
                 Scan(plan, insert(fresh, r, Group(None, None, Set.empty()))),
@@ -333,7 +346,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
             (Ir.Construct(_, Some(Ir.Take(r)))) => insert(pool, r, Group(None, None, Set.empty())),
             (_) => pool,
         }(op);
-        Scan(plan, fold(remove, fresh, map(Ir.reg, args)))
+        Scan(plan, forget(fresh, args))
     },
 }
 
@@ -342,7 +355,7 @@ pub analyze :: Llvm.Frame -> Set.Set(usize) -> Plan {
         fn(plan, b) {
             match {
                 (Scan(next, _)) => next,
-            }(fold(scan(f, borrowed), Scan(plan, empty()), reverse(Ir.code(b))))
+            }(Array.foldRight(fn(op, state) { scan(f, borrowed, state, op) }, Scan(plan, empty()), Ir.code(b)))
         },
         Plan(Set.empty(), empty()),
         Ir.blocks(Llvm.body(f))

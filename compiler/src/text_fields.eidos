@@ -180,24 +180,42 @@ select :: Ir.Body -> usize -> Index -> Array(Address) -> Option(Selection) {
     },
 }
 
-read :: Catalog.World -> usize -> Ir.Instruction -> Option(Address) {
-    (w, src, Ir.Instruction(_, d, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), [xs], _))
-        if (reg(xs) == src && builtin(w, "Array.size")) => Some((d, None)),
-    (w, src, Ir.Instruction(_, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [xs, i], _))
-        if (reg(xs) == src && (name == "Array.get" || name == "get") && builtin(w, name)) =>
-        Some((d, Some(reg(i)))),
-    (_, _, _) => None,
+// Collect all consumers once, preserving instruction order for each source.
+// Only literal positions and trim callbacks need a definition lookup.
+Reads :: alias Dict.Map(usize, Array(Address));
+Accesses :: union { Accesses(Index, Array((usize, Text)), Index, Reads) }
+
+observe :: Ir.Module -> Accesses -> Ir.Instruction -> Accesses {
+    (m, Accesses(index, sources, maps, reads), original) => {
+        op := NativePlan.arrayCall(m, original);
+        match (op) {
+            (Ir.Instruction(_, d, Ir.Literal(_) | Ir.Partial(Ir.Callee("Text.trim", _, Ir.Ordinary)), [], _)) =>
+                Accesses(Dict.insert(index, d, op), sources, maps, reads),
+            (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), _, _))
+                if (TextParts.producer(name) && builtin(world(m), name)) =>
+                Accesses(index, sources.append((d, name)), maps, reads),
+            (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("map", _, Ir.Static("#map_array"))), [_, xs], _)) =>
+                Accesses(index, sources, Dict.insert(maps, reg(xs), op), reads),
+            (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), [xs], _))
+                if (builtin(world(m), "Array.size")) =>
+                Accesses(index, sources, maps, Dict.updateWith(reads, reg(xs), [], rs => rs.append((d, None)))),
+            (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), [xs, i], _))
+                if ((name == "Array.get" || name == "get") && builtin(world(m), name)) =>
+                Accesses(index, sources, maps, Dict.updateWith(reads, reg(xs), [], rs => rs.append((d, Some(reg(i)))))),
+            (_) => Accesses(index, sources, maps, reads),
+        }
+    },
 }
 
-plan :: Catalog.World -> Ir.Body -> Uses -> Index -> Array(Ir.Instruction) -> Ir.Instruction -> Option(Plan) {
-    (w, b, uses, index, ops, Ir.Instruction(_, d, Ir.Direct(Ir.Callee(source, _, Ir.Ordinary)), _, _))
-        if (TextParts.producer(source) && builtin(w, source)) => {
-        target := match (Fusion.reads(uses, d)) {
-            (Some(1)) => Array.get(Array.filterMap(trimmed(w, uses, index, d), ops), 0),
-            (_) => None,
+plan :: Catalog.World -> Ir.Body -> Uses -> Index -> Index -> Reads -> (usize, Text) -> Option(Plan) {
+    (w, b, uses, index, maps, reads, (d, source)) => {
+        // A single use also guarantees a single potential map consumer.
+        target := match (Fusion.reads(uses, d), Dict.get(maps, d)) {
+            (Some(1), Some(op)) => trimmed(w, uses, index, d, op),
+            (_, _) => None,
         };
         (src, remove) := target orelse (d, []);
-        queries := Array.filterMap(read(w, src), ops);
+        queries := Dict.get(reads, src) orelse [];
         // Fusion.references includes return values, branch arguments and
         // captures. A single unmatched use disqualifies the entire scan.
         choice := match (!isEmpty(queries) && Fusion.reads(uses, src) == Some(size(queries))) {
@@ -231,7 +249,6 @@ plan :: Catalog.World -> Ir.Body -> Uses -> Index -> Array(Ir.Instruction) -> Ir
             },
         }
     },
-    (_, _, _, _, _, _) => None,
 }
 
 rewrite :: Plan -> usize -> Ir.Instruction -> Array(Ir.Instruction) {
@@ -266,25 +283,26 @@ install :: Ir.Body -> Plan -> Ir.Body {
     },
 }
 
-update :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
-    (m, bodies, (name, b)) if (Ir.anyInstruction(candidate, b)) => {
-        ops := map(NativePlan.arrayCall(m), TailCalls.code(b));
+update :: Ir.Module -> Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (m, bodies, name, b) if (Ir.anyInstruction(candidate, b)) => {
+        initial := Accesses(Dict.empty(), [], Dict.empty(), Dict.empty());
+        accesses := fold(fn(acc, part) { fold(observe(m), acc, Ir.code(part)) }, initial, Ir.blocks(b));
         uses := Fusion.references(b);
-        index := fold(match {
-            (acc, Ir.Instruction(at, r, op, args, u)) => Dict.insert(acc, r, Ir.Instruction(at, r, op, args, u)),
-        }, Dict.empty(), ops);
-        plans := Array.filterMap(plan(world(m), b, uses, index, ops), ops);
+        plans := match (accesses) {
+            (Accesses(index, sources, maps, reads)) =>
+                Array.filterMap(plan(world(m), b, uses, index, maps, reads), sources),
+        };
         match (isEmpty(plans)) {
             (true) => Ok(bodies),
             (false) => Ok(Dict.insert(bodies, name, Verify.schedule(m, fold(install, b, plans))?)),
         }
     },
-    (_, bodies, _) => Ok(bodies),
+    (_, bodies, _, _) => Ok(bodies),
 }
 
 pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
     (m) => {
         bodies := Ir.bodies(m);
-        Ok(Ir.Module(world(m), Array.tryFold(update(m), bodies, Dict.entries(bodies))?))
+        Ok(Ir.Module(world(m), Dict.tryFold(update(m), bodies, bodies)?))
     },
 }
