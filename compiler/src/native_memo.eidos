@@ -303,9 +303,12 @@ patch :: IrCodec.Input -> Option((IrCodec.Input, (usize, (Text, Text)))) {
     },
 }
 
-pub overlay :: Paths -> Text -> Image ->{IO} Option((Array((Text, Text)), Array(EmitLog.Step), Dict.Map(usize, Text))) {
+pub Stamps :: alias Dict.Map(usize, (Text, Text));
+pub Overlay :: union { Overlay(Array((Text, Text)), Array(EmitLog.Step), Dict.Map(usize, Text), Stamps) }
+
+overlay :: Paths -> Text -> Image ->{IO} Option(Overlay) {
     (Paths(_, _, _, false), _, _) => None,
-    (Paths(path, _, _, true), signature, Image(base, _, steps, _, _)) => {
+    (Paths(path, _, _, true), signature, Image(base, _, steps, _, index)) => {
         data := CheckStore.read(concat([path, ".delta"]), signature, 16777216)?;
         (a, patches) := readArray(patch, IrCodec.start(data))?;
         (b, edits) := readArray(readEdit, a)?;
@@ -322,12 +325,19 @@ pub overlay :: Paths -> Text -> Image ->{IO} Option((Array((Text, Text)), Array(
                         (Dict.insert(table, i, item), Dict.insert(values, i, text))
                     },
                 }, (Dict.empty(), Dict.empty()), edits);
-                actual := map(match {
-                    (EmitLog.Step(i, name, source, mask, events)) if (source != "") =>
-                        Dict.get(updated, i) orelse EmitLog.Step(i, name, source, mask, events),
-                    (item) => item,
+                actual := map(fn(item) {
+                    match (item) {
+                        (EmitLog.Step(i, _, source, _, _)) if (source != "") => Dict.get(updated, i) orelse item,
+                        (_) => item,
+                    }
                 }, steps);
-                Some((rows, actual, changes))
+                hashes := Dict.foldLeft(fn(out, i, text) {
+                    match (i < size(index)) {
+                        (true) => Dict.insert(out, i, LlvmParts.index(text)),
+                        (false) => out,
+                    }
+                }, Dict.empty(), changes);
+                Some(Overlay(rows, actual, changes, hashes))
             },
             (false) => None,
         }
@@ -418,7 +428,7 @@ pub privateBody :: Text -> Text -> bool {
     (_, _) => false,
 }
 
-pub State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text)) }
+State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text), Stamps) }
 
 // A sparse debug plan carries a verified description of every scope.
 // A full plan can recover the same descriptions from its bodies directly.
@@ -439,12 +449,12 @@ refresh :: Option(DebugFlow.Replay) -> Text -> Llvm.Unit -> Array((Text, Text)) 
 
 replay :: Option(DebugFlow.Replay) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
     Set.Set(Text) -> Array((Text, Text)) -> State -> EmitLog.Step -> Result((), State) {
-    (debug, _, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
+    (debug, _, dirty, _, State(unit, steps, edits, stamps), EmitLog.Step(i, name, source, mask, events))
         if (source == "" || !Set.contains(dirty, source)) => {
         next := Array.tryFold(effect, refresh(debug, source, unit, events)?, events)?;
-        Ok(State(next, steps.append(EmitLog.Step(i, name, source, mask, events)), edits))
+        Ok(State(next, steps.append(EmitLog.Step(i, name, source, mask, events)), edits, stamps))
     },
-    (_, emit, _, index, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events)) => {
+    (_, emit, _, index, State(unit, steps, edits, stamps), EmitLog.Step(i, name, source, mask, events)) => {
         (digest, before) := Option.toResult((), index.at(i))?;
         fresh := Result.mapError(_ => (), emit(Llvm.recordCode(Llvm.begin(unit)), name, source, mask))?;
         (after, text) := Llvm.finish(fresh);
@@ -462,7 +472,7 @@ replay :: Option(DebugFlow.Replay) -> (Llvm.Code -> Text -> Text -> Array(usize)
                     (true) => Ok(State(
                         Llvm.Unit(defs, names, Nil, debug, trace, EmitLog.pause(log)),
                         steps.append(EmitLog.Step(i, name, source, mask, actual)),
-                        Dict.insert(edits, i, text)
+                        Dict.insert(edits, i, text), Dict.insert(stamps, i, (stamp, current))
                     )),
                     (false) => Err(()),
                 }
@@ -471,21 +481,34 @@ replay :: Option(DebugFlow.Replay) -> (Llvm.Code -> Text -> Text -> Array(usize)
     },
 }
 
-pub Snapshot :: opaque union { Snapshot(Text, Text, Text, Image) }
+// Read and validate the edit journal in the same task as the image. Its
+// path can change independently of the archive shared across edits.
+pub Snapshot :: opaque union { Snapshot(Paths, Text, Text, Image, Overlay) }
 
-pub load :: Text -> Text ->{IO} Option(Snapshot) {
+pub load :: Paths -> Text ->{IO} Option(Snapshot) {
     (path, key) => {
-        (signature, bytes) := CheckStore.signed(path, key, 268435456)?;
-        Some(Snapshot(path, key, signature, decode(bytes)?))
+        (signature, bytes) := CheckStore.signed(path.image, key, 268435456)?;
+        image := decode(bytes)?;
+        match (image) {
+            (Image(rows, _, steps, _, _)) => {
+                prior := overlay(path, signature, image) orelse Overlay(rows, steps, Dict.empty(), Dict.empty());
+                Some(Snapshot(path, key, signature, image, prior))
+            },
+        }
     },
 }
 
-pub stored :: Text -> Text -> Option(Snapshot) ->{IO} Option((Text, Image)) {
-    (path, key, Some(Snapshot(source, prior, signature, image))) if (path == source && key == prior) =>
-        Some((signature, image)),
+pub stored :: Paths -> Text -> Option(Snapshot) ->{IO} Option((Text, Image, Overlay)) {
+    (path, key, Some(Snapshot(source, prior, signature, image, edits))) if (path == source && key == prior) =>
+        Some((signature, image, edits)),
     (path, key, _) => match (load(path, key)?) {
-        (Snapshot(_, _, signature, image)) => Some((signature, image)),
+        (Snapshot(_, _, signature, image, edits)) => Some((signature, image, edits)),
     },
+}
+
+pub replace :: Dict.Map(usize, a) -> Array(a) -> Array(a) {
+    (changes, rows) if (Dict.isEmpty(changes)) => rows,
+    (changes, rows) => Array.mapIndexed(fn(i, row) { Dict.get(changes, i) orelse row }, rows),
 }
 
 pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Debug) ->
@@ -494,27 +517,21 @@ pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Debug) ->
     (Disabled, _, _, _, _) => None,
     (Plan(Paths("", _, _, _), _, _), _, _, _, _) => None,
     (Plan(path, key, rows), prior, Llvm.Code(unit, _), debug, emit) => {
-        (signature, image) := stored(path.image, key, prior)?;
-        match (image) {
-            (Image(base, groups, initialSteps, chunks, index)) if (size(base) == size(rows)) => {
-                (previous, steps, edits) := overlay(path, signature, image) orelse (base, initialSteps, Dict.empty());
+        (signature, image, cached) := stored(path, key, prior)?;
+        match (image, cached) {
+            (Image(base, groups, _, chunks, index), Overlay(previous, steps, edits, hashes)) if (size(base) == size(rows)) => {
                 changed := Array.filterMap(match {
                     (((name, digest), (old, before))) if (name != old || digest != before) => Some(name),
                     (_) => None,
                 }, Array.zip(rows, previous));
                 dirty := Items.set(changed);
-                initial := State(unit, [], edits);
+                initial := State(unit, [], edits, hashes);
                 info := Option.map(DebugFlow.replay, debug);
                 state := Result.toOption(Array.tryFold(replay(info, emit, dirty, index), initial, steps))?;
                 match (state) {
-                    (State(last, updated, changes)) => {
-                        code := Array.mapIndexed(fn(i, x) { Dict.get(changes, i) orelse x }, chunks);
-                        stamps := Array.mapIndexed(fn(i, row) {
-                            match (Dict.get(changes, i)) {
-                                (Some(text)) => LlvmParts.index(text),
-                                (None) => row,
-                            }
-                        }, index);
+                    (State(last, updated, changes, computed)) => {
+                        code := replace(changes, chunks);
+                        stamps := replace(computed, index);
                         update := saved(key, signature, base, size(rows) - size(changed), changes,
                             Image(rows, groups, updated, code, stamps));
                         match (LlvmArchive.separate(groups, chunks), update) {
@@ -528,7 +545,7 @@ pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Debug) ->
                     },
                 }
             },
-            (_) => None,
+            (_, _) => None,
         }
     },
 }

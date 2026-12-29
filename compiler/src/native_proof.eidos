@@ -454,7 +454,7 @@ load :: NativeMemo.Paths -> Text ->{IO} Input {
         content := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864);
         match (Option.andThen(decode, content)) {
             (Some(Image(key, stamp, rows, records, scopes))) => Loaded(
-                path, scope, Image(key, stamp, rows, records, scopes), indices(records), NativeMemo.load(path.image, key)
+                path, scope, Image(key, stamp, rows, records, scopes), indices(records), NativeMemo.load(path, key)
             ),
             (None) => Missing,
         }

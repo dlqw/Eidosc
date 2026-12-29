@@ -62,10 +62,6 @@ stamps :: Dict.Map(usize, Text) -> Array((Text, Text)) -> Array((Text, Text)) {
     }, index),
 }
 
-fill :: Dict.Map(usize, Text) -> Array(Text) -> Array(Text) {
-    (edits, chunks) => Array.mapIndexed(fn(i, text) { Dict.get(edits, i) orelse text }, chunks),
-}
-
 // LlvmParts.header prefixes the chunk with a newline to find definitions
 // at offset zero. Remove only that extra newline for partitioning.
 header :: (Text, Text) -> Text {
@@ -80,13 +76,11 @@ pub restore :: NativeMemo.Plan -> (Text, Set.Set(Text)) -> Option(NativeMemo.Sna
     Option((Llvm.Code, Array(LlvmParts.Group), NativeMemo.Update)) {
     (NativeMemo.Plan(path, key, rows), (old, changedCalls), snapshot, order, Llvm.Code(unit, _), emit, render, partition, refresh)
         if (path.plan != "" && old != "") => {
-        (signature, image) := NativeMemo.stored(path.image, old, snapshot)?;
-        match (image) {
-            (Image(base, groups, initial, chunks, index)) if (
+        (_, image, cached) := NativeMemo.stored(path, old, snapshot)?;
+        match (image, cached) {
+            (Image(base, groups, initial, chunks, index), NativeMemo.Overlay(prior, steps, edits, hashes)) if (
                 size(base) < size(initial)
             ) => {
-                (prior, steps, edits) := NativeMemo.overlay(path, signature, image) orelse
-                    (base, initial, Dict.empty());
                 n := size(prior);
                 names := map(match { ((name, _)) => name }, order);
                 (slots, prefix) := positions(names, Array.take(n, steps), index)?;
@@ -95,12 +89,12 @@ pub restore :: NativeMemo.Plan -> (Text, Set.Set(Text)) -> Option(NativeMemo.Sna
                     ((name, hash)) if (Dict.get(table, name) != Some(hash) || Set.contains(changedCalls, name)) => Some(name),
                     (_) => None,
                 }, rows));
-                before := stamps(edits, index);
+                before := NativeMemo.replace(hashes, index);
                 next := NativeHelpers.replay(unit, before, steps, n, slots, prefix, dirty, emit, render)?;
                 match (next) {
                     (NativeHelpers.Restored(last, updated, positions, changes)) => {
                         current := stamps(changes, relocate(positions, ("", ""), before));
-                        code := fill(changes, relocate(positions, "", fill(edits, chunks)));
+                        code := NativeMemo.replace(changes, relocate(positions, "", NativeMemo.replace(edits, chunks)));
                         units := partition(Llvm.Code(last, map(header, current)), updated);
                         proofs := refresh(old, base, slots, edits, dirty);
                         hits := size(rows) - size(dirty);
@@ -123,7 +117,7 @@ pub restore :: NativeMemo.Plan -> (Text, Set.Set(Text)) -> Option(NativeMemo.Sna
                     },
                 }
             },
-            (_) => None,
+            (_, _) => None,
         }
     },
     (_, _, _, _, _, _, _, _, _) => None,

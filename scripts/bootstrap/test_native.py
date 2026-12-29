@@ -471,6 +471,46 @@ pub mainValue :: i64 -> i64 {{
                 self.assertRegex(stats, rb"reusedLlvmFunctions=[1-9]\d*")
             self.assertEqual(self.invoke(self.output), (f"(12, {4 + n})\n".encode(), b""))
 
+    def test_native_overlay_recovery(self):
+        state = self.dir / "state"
+        self.env.update(LOCALAPPDATA=str(state), XDG_CACHE_HOME=str(state))
+        (self.dir / "Eidos.toml").write_text(
+            '[package]\nname = "delta"\nversion = "0.1.0"\nentry = "main.eidos"\n'
+            '[modules]\nStable = "stable.eidos"\nChanged = "changed.eidos"\n', encoding="utf-8")
+        (self.dir / "main.eidos").write_text(
+            "main :: () => (Stable.step191(12), Changed.make(4));", encoding="utf-8")
+        # Keep the plan large enough for prefetch, with one small edited module.
+        chain = ["step0 :: i64 -> i64 { (n) => n + 1 }"]
+        for i in range(1, 192):
+            prefix = "pub " if i == 191 else ""
+            chain.append(f"{prefix}step{i} :: i64 -> i64 {{ (n) => step{i-1}(n) + 1 }}")
+        (self.dir / "stable.eidos").write_text("\n".join(chain), encoding="utf-8")
+        args = [self.compiler, "build", self.dir, "--standalone", "--entry-only", "--debug",
+                "--offline", "--incremental", "--cache-dir", self.dir / "cache",
+                "--cache-stats", "-o", self.output]
+
+        def build(a, b, c, generated=None):
+            (self.dir / "changed.eidos").write_text(
+                f"left :: i64 -> i64 {{ (n) => n + {a} }}\n"
+                f"right :: i64 -> i64 {{ (n) => n + {b} }}\n"
+                f"pub make :: i64 -> i64 {{ (n) => left(n) + right(n) + {c} }}", encoding="utf-8")
+            _, stats = self.invoke(*args)
+            if generated is not None:
+                self.assertRegex(stats, rb"generatedLlvmFunctions=" + str(generated).encode() + rb"\b")
+            self.assertEqual(self.invoke(self.output), (f"(204, {8+a+b+c})\n".encode(), b""))
+
+        build(1, 1, 1)
+        build(2, 1, 1, 1)
+        build(2, 3, 1, 1)
+        # Losing the edits must recover both modified functions from source,
+        # then the next edit must again reuse them against the original image.
+        deltas = list(state.rglob("*.llvm.delta"))
+        self.assertTrue(deltas)
+        for path in deltas:
+            path.write_bytes(path.read_bytes()[:-1])
+        build(2, 3, 4, 3)
+        build(2, 5, 4, 1)
+
     def test_debug_receipt_and_function_report(self):
         args = [self.compiler, "build", self.source, "--standalone", "--offline",
                 "--cache-dir", self.dir / "cache", "--cache-stats", "-o", self.output]
