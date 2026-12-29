@@ -1,242 +1,152 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Eidosc.Bindgen.Models;
 
 namespace Eidosc.Bindgen;
 
-public sealed class EidosBindingGenerator
+internal static class Names
 {
-    private readonly CHeaderIr _ir;
-    private readonly string _libraryName;
-
-    public EidosBindingGenerator(CHeaderIr ir, string libraryName)
+    public static void Identifier(string value)
     {
-        _ir = ir;
-        _libraryName = libraryName;
-        TypeMapper.RegisterStructNames(ir.Structs);
+        if (!Regex.IsMatch(value, @"\A[A-Za-z_][A-Za-z_0-9]*\z"))
+            throw new InvalidDataException($"invalid or missing C identifier '{value}'");
     }
 
-    public string Generate()
+    public static bool Reserved(string name) => name is "fn" or "match" or "union" or "module"
+        or "pub" or "unsafe" or "extern" or "opaque" or "impl" or "protocol" or "forall" or "dyn"
+        or "where" or "if" or "orelse" or "quote" or "macro" or "true" or "false" or "_";
+
+    public static string Type(string name)
     {
-        var sb = new StringBuilder();
-
-        sb.AppendLine($"// Auto-generated Eidos FFI bindings for {_libraryName}");
-        sb.AppendLine($"// Source: {_ir.Header}");
-        sb.AppendLine($"// Generated: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC");
-        sb.AppendLine();
-
-        // Module declaration
-        sb.AppendLine($"{_libraryName}_ffi :: module {{");
-        sb.AppendLine();
-
-        // Enums → val constants
-        GenerateEnums(sb);
-
-        // Structs → typed repr declarations
-        GenerateStructs(sb);
-
-        // Functions → typed extern declarations
-        GenerateFunctions(sb);
-
-        sb.AppendLine("}");
-
-        return sb.ToString();
+        Identifier(name);
+        return name[0] == '_' ? "C" + name : char.ToUpperInvariant(name[0]) + name[1..];
     }
 
-    private void GenerateEnums(StringBuilder sb)
+    public static string Module(string library)
     {
-        if (_ir.Enums.Count == 0) return;
-
-        sb.AppendLine("// === Enums ===");
-        sb.AppendLine();
-
-        foreach (var en in _ir.Enums)
-        {
-            sb.AppendLine($"// {en.EffectiveName}");
-
-            foreach (var v in en.Values)
-            {
-                var eidosName = TypeMapper.EidosFunctionName(v.Name);
-                sb.AppendLine($"export {eidosName} :: Int = {v.Value};");
-            }
-
-            sb.AppendLine();
-        }
+        if (!Regex.IsMatch(library, @"\A[A-Za-z_0-9][A-Za-z_0-9.-]*\z"))
+            throw new InvalidDataException($"invalid library name '{library}'");
+        var name = library.Replace('-', '_').Replace('.', '_');
+        return Type((char.IsAsciiDigit(name[0]) ? "C_" : "") + name) + "_ffi";
     }
 
-    private void GenerateStructs(StringBuilder sb)
+    public static string Value(string name)
     {
-        if (_ir.Structs.Count == 0) return;
+        Identifier(name);
+        var value = Regex.Replace(name, @"([A-Z]+)([A-Z][a-z])", "$1_$2");
+        value = Regex.Replace(value, @"([a-z0-9])([A-Z])", "$1_$2").ToLowerInvariant();
+        return Reserved(value) ? value + "_" : value;
+    }
+}
 
-        sb.AppendLine("// === Structs ===");
-        sb.AppendLine();
+internal sealed record Bindings(string Source, string? LayoutChecks, List<string> Diagnostics);
 
-        foreach (var st in _ir.Structs)
-        {
-            var name = st.EffectiveName;
+internal sealed class EidosBindingGenerator
+{
+    private readonly CHeaderIr ir;
+    private readonly string module;
+    private readonly TypeMapper types;
+    private readonly StringBuilder code = new();
+    private readonly CShimGenerator checks = new();
+    private readonly HashSet<string> used = new(StringComparer.Ordinal);
+    private readonly List<string> diagnostics = [];
 
-            sb.AppendLine($"// {name} (size: {st.Size}, alignment: {st.Alignment})");
-            sb.AppendLine("@[repr(c)]");
-            sb.AppendLine($"export {name} :: type {{");
-
-            foreach (var field in st.Fields)
-            {
-                var mapping = TypeMapper.MapCType(field.Type);
-                var eidosField = ToEidosFieldName(field.Name);
-                sb.AppendLine($"    {eidosField} :: {mapping.EidosType},  // offset: {field.Offset}, size: {field.Size}");
-            }
-
-            sb.AppendLine("}");
-            sb.AppendLine();
-        }
+    public EidosBindingGenerator(CHeaderIr ir, string library, string? target)
+    {
+        this.ir = ir;
+        module = Names.Module(library);
+        types = new(ir, target);
     }
 
-    private void GenerateFunctions(StringBuilder sb)
+    public Bindings Generate()
     {
-        if (_ir.Functions.Count == 0) return;
-
-        sb.AppendLine("// === Functions ===");
-        sb.AppendLine();
-
-        int directCount = 0, shimCount = 0, skipCount = 0;
-
-        foreach (var fn in _ir.Functions)
-        {
-            var (canBind, reason) = CanBindFunction(fn);
-
-            if (!canBind)
-            {
-                sb.AppendLine($"// SKIP: {fn.Name} — {reason}");
-                skipCount++;
-                continue;
-            }
-
-            bool needsShim = NeedsShimFunction(fn);
-
-            if (needsShim)
-            {
-                GenerateShimmedFunction(sb, fn);
-                shimCount++;
-            }
-            else
-            {
-                GenerateDirectFunction(sb, fn);
-                directCount++;
-            }
-        }
-
-        sb.AppendLine($"// Summary: {directCount} direct, {shimCount} shim, {skipCount} skipped");
+        code.AppendLine($"pub {module} :: module {{");
+        foreach (var en in ir.Enums)
+            Generate($"enum {en.EffectiveName}", () => Enum(en));
+        foreach (var st in ir.Structs)
+            Generate($"struct {st.EffectiveName}", () => Record(types.Layout(st)));
+        foreach (var fn in ir.Functions)
+            Generate($"function {fn.Name}", () => Function(fn));
+        code.AppendLine("}");
+        return new(code.ToString(), checks.Generate(ir.Header), diagnostics);
     }
 
-    private void GenerateDirectFunction(StringBuilder sb, CFunctionInfo fn)
+    private void Generate(string context, Action emit)
     {
-        var eidosName = TypeMapper.EidosFunctionName(fn.Name);
-        var retMapping = TypeMapper.MapCType(fn.ReturnType);
-
-        sb.AppendLine($"@[extern(c, name: \"{fn.Name}\")]");
-        sb.Append($"export {eidosName} :: ");
-
-        if (fn.Params.Count == 0)
-        {
-            sb.Append($"Unit -> {retMapping.EidosType}");
-        }
-        else
-        {
-            for (int i = 0; i < fn.Params.Count; i++)
-            {
-                var paramMapping = TypeMapper.MapCType(fn.Params[i].Type);
-                sb.Append($"{paramMapping.EidosType} -> ");
-            }
-            sb.Append(retMapping.EidosType);
-        }
-
-        sb.AppendLine(" need ffi;");
+        try { emit(); }
+        catch (InvalidDataException e) { diagnostics.Add($"{context}: {e.Message}"); }
     }
 
-    private void GenerateShimmedFunction(StringBuilder sb, CFunctionInfo fn)
+    private void Reserve(string name)
     {
-        var eidosName = TypeMapper.EidosFunctionName(fn.Name);
-        var retMapping = TypeMapper.MapCType(fn.ReturnType);
-
-        sb.Append($"// Needs C shim (struct-by-value params)");
-        sb.AppendLine();
-        sb.Append($"// export {eidosName} :: ");
-
-        if (fn.Params.Count == 0)
-        {
-            sb.Append($"Unit -> {retMapping.EidosType}");
-        }
-        else
-        {
-            for (int i = 0; i < fn.Params.Count; i++)
-            {
-                var paramMapping = TypeMapper.MapCType(fn.Params[i].Type);
-                var shimType = paramMapping.Category == EidosTypeCategory.StructByValue
-                    ? "RawPtr" : paramMapping.EidosType;
-                sb.Append($"{shimType} -> ");
-            }
-            sb.Append(retMapping.EidosType);
-        }
-
-        sb.AppendLine(" need ffi;");
+        // A conflict cannot be skipped independently. It could change which
+        // record a previously emitted signature refers to.
+        if (!used.Add(name))
+            throw new ArgumentException($"duplicate Eidos declaration '{name}'");
     }
 
-    private static (bool canBind, string reason) CanBindFunction(CFunctionInfo fn)
+    private void Enum(CEnumInfo en)
     {
-        if (fn.IsVariadic)
-            return (false, "variadic function");
-
-        // Check return type
-        var retMapping = TypeMapper.MapCType(fn.ReturnType);
-        if (retMapping.Category == EidosTypeCategory.Unsupported)
-            return (false, $"unsupported return type: {fn.ReturnType.Spelling}");
-
-        // Check parameters
-        foreach (var param in fn.Params)
+        var t = TypeMapper.EnumType(en);
+        var names = en.Values.Select(v => Names.Value(v.Name)).ToArray();
+        foreach (var name in names) Reserve(name);
+        foreach (var (item, name) in en.Values.Zip(names))
         {
-            var mapping = TypeMapper.MapCType(param.Type);
-            if (mapping.Category == EidosTypeCategory.Unsupported)
-                return (false, $"unsupported param type: {param.Type.Spelling}");
+            var literal = item.Value.ToString(CultureInfo.InvariantCulture);
+            code.AppendLine($"    pub {name} :: () -> {t.Name} {{ () => {literal} }}");
         }
-
-        return (true, "");
+        checks.Enum(en, t);
     }
 
-    private static bool NeedsShimFunction(CFunctionInfo fn)
+    private void Record(RecordLayout layout)
     {
-        // Check if any parameter or return type is struct-by-value
-        var retMapping = TypeMapper.MapCType(fn.ReturnType);
-        if (retMapping.Category == EidosTypeCategory.StructByValue)
-            return true;
-
-        foreach (var param in fn.Params)
+        var name = layout.Type.Name;
+        var fields = layout.Fields.Select(f => Names.Value(f.Source.Name)).ToArray();
+        if (fields.Distinct(StringComparer.Ordinal).Count() != fields.Length)
+            throw new ArgumentException($"duplicate Eidos field in {name}");
+        Reserve(name);
+        code.AppendLine("    @repr(C)");
+        code.AppendLine($"    pub {name} :: union {{");
+        code.AppendLine($"        {name}(");
+        for (var i = 0; i < fields.Length; i++)
         {
-            var mapping = TypeMapper.MapCType(param.Type);
-            if (mapping.Category == EidosTypeCategory.StructByValue)
-                return true;
+            var type = layout.Fields[i].Type;
+            var comma = i == fields.Length - 1 ? "" : ",";
+            var callback = type.Callback == null ? "" : $" // C function address: {type.Callback}";
+            code.AppendLine($"            {fields[i]}: {type.Name}{comma}{callback}");
         }
-
-        return false;
+        code.AppendLine("        )");
+        code.AppendLine("    }");
+        checks.Record(layout);
     }
 
-    private static string ToEidosFieldName(string cName)
+    private void Function(CFunctionInfo fn)
     {
-        // Eidos field names should be lowercase with underscores
-        if (string.IsNullOrEmpty(cName)) return cName;
+        Names.Identifier(fn.Name);
+        if (Names.Reserved(fn.Name) || fn.Name is "main" or "eidos_host_abort" or "eidos_host_alloc"
+            or "eidos_host_realloc" or "eidos_host_free" or "eidos_host_putchar")
+            throw new InvalidDataException("reserved symbol requires a C wrapper with another name");
+        if (fn.IsStatic || fn.IsInline)
+            throw new InvalidDataException("static or inline function requires an externally linked C wrapper");
+        TypeMapper.Convention(fn.IsVariadic, fn.CallingConvention);
+        var args = types.Parameters(fn.Params);
+        var result = types.Map(fn.ReturnType);
+        Reserve(fn.Name);
+        var signature = TypeMapper.Signature(args.Select(t => t.Name), result.Name);
+        if (result.Callback != null)
+            code.AppendLine($"    // Returns a C function address: {result.Callback}");
+        // The identifier on an Eidos extern is also its exact linker symbol.
+        code.AppendLine($"    pub extern \"C\" {fn.Name}: {signature};");
 
-        var sb = new StringBuilder();
-        for (int i = 0; i < cName.Length; i++)
-        {
-            char c = cName[i];
-            if (char.IsUpper(c))
-            {
-                if (i > 0) sb.Append('_');
-                sb.Append(char.ToLowerInvariant(c));
-            }
-            else
-            {
-                sb.Append(c);
-            }
-        }
-        return sb.ToString();
+        if (!args.Any(t => t.Callback != null)) return;
+        var wrapper = Names.Value(fn.Name) + "_with_callback";
+        Reserve(wrapper);
+        var checkedArgs = args.Select(t => t.Callback == null ? t.Name : $"Memory.FunctionAddress({t.Callback})");
+        var names = args.Select((_, i) => $"arg{i}" == fn.Name ? $"_arg{i}" : $"arg{i}").ToArray();
+        var pass = args.Select((t, i) => t.Callback == null ? names[i] : $"Memory.functionValue({names[i]})");
+        code.AppendLine($"    pub {wrapper} :: {TypeMapper.Signature(checkedArgs, result.Name)} {{");
+        code.AppendLine($"        ({string.Join(", ", names)}) => unsafe {{ {fn.Name}({string.Join(", ", pass)}) }},");
+        code.AppendLine("    }");
     }
 }

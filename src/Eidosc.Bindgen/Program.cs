@@ -1,12 +1,24 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Eidosc.Bindgen.Models;
-using System.Reflection;
 
 namespace Eidosc.Bindgen;
 
 public static class Program
 {
+    private const string Help = """
+        Usage: Eidosc.Bindgen <ir.json> [--library <name>] [--output <dir>] [--target <triple>] [--allow-partial]
+
+        --library <name>  Output stem and module name (default: header stem)
+        --output <dir>    Output directory (default: current directory)
+        --target <triple> C ABI for platform-sized types (default: IR target or host)
+        --allow-partial   Report and skip unsupported declarations instead of failing
+
+        The generated <name>_ffi.eidos exposes the C symbols under an uppercase module.
+        Compile <name>_shim.c when present to check layout against the original header.
+        """;
+
     public static int Main(string[] args)
     {
         if (args is ["--version"])
@@ -18,80 +30,120 @@ public static class Program
                 ?? "unknown");
             return 0;
         }
-
-        if (args.Length < 1)
+        if (args is ["--help"] or ["-h"])
         {
-            Console.Error.WriteLine("Usage: Eidosc.Bindgen <ir.json> [--library <name>] [--output <dir>]");
-            Console.Error.WriteLine();
-            Console.Error.WriteLine("Options:");
-            Console.Error.WriteLine("  --library <name>  Library name for link directive (default: derived from header)");
-            Console.Error.WriteLine("  --output <dir>    Output directory (default: current directory)");
+            Console.WriteLine(Help);
+            return 0;
+        }
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine(Help);
             return 1;
         }
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                   or JsonException or ArgumentException or OverflowException)
+        {
+            Console.Error.WriteLine($"Error: {e.Message}");
+            return 1;
+        }
+    }
 
-        var irPath = args[0];
-        string? libraryName = null;
-        string? outputDir = null;
-
+    private static int Run(string[] args)
+    {
+        string? library = null, target = null;
+        string output = Directory.GetCurrentDirectory();
+        bool partial = false;
         for (int i = 1; i < args.Length; i++)
         {
-            if (args[i] == "--library" && i + 1 < args.Length)
-                libraryName = args[++i];
-            else if (args[i] == "--output" && i + 1 < args.Length)
-                outputDir = args[++i];
-        }
-
-        if (!File.Exists(irPath))
-        {
-            Console.Error.WriteLine($"Error: IR file not found: {irPath}");
-            return 1;
+            var flag = args[i];
+            if (flag == "--allow-partial") { partial = true; continue; }
+            if (flag is not ("--library" or "--output" or "--target"))
+                throw new ArgumentException($"unknown option '{flag}'");
+            if (++i == args.Length || args[i].StartsWith("--", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(args[i]))
+                throw new ArgumentException($"missing value for {flag}");
+            switch (flag)
+            {
+                case "--library": library = args[i]; break;
+                case "--output": output = args[i]; break;
+                case "--target": target = args[i]; break;
+            }
         }
 
         var options = new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
-            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+            RespectNullableAnnotations = true,
+            AllowDuplicateProperties = false,
+            Converters = { new KindConverter() }
         };
+        using var input = JsonDocument.Parse(File.ReadAllText(args[0]));
+        CheckLists(input.RootElement);
+        var ir = input.Deserialize<CHeaderIr>(options) ?? throw new JsonException("expected C header IR");
+        library ??= Path.GetFileNameWithoutExtension(ir.Header.Replace('\\', '/'));
+        var bindings = new EidosBindingGenerator(ir, library, target).Generate();
+        foreach (var diagnostic in bindings.Diagnostics)
+            Console.Error.WriteLine($"{(partial ? "Skipped" : "Error")}: {diagnostic}");
+        if (!partial && bindings.Diagnostics.Count != 0) return 1;
 
-        string json = File.ReadAllText(irPath);
-        var ir = JsonSerializer.Deserialize<CHeaderIr>(json, options);
-
-        if (ir == null)
-        {
-            Console.Error.WriteLine("Error: Failed to deserialize IR JSON");
-            return 1;
-        }
-
-        // Derive library name from header filename if not specified
-        libraryName ??= Path.GetFileNameWithoutExtension(ir.Header) ?? "unknown";
-
-        outputDir ??= Directory.GetCurrentDirectory();
-        Directory.CreateDirectory(outputDir);
-
-        // Generate Eidos bindings
-        var eidosGen = new EidosBindingGenerator(ir, libraryName);
-        string eidosCode = eidosGen.Generate();
-        string eidosPath = Path.Combine(outputDir, $"{libraryName}_ffi.eidos");
-        File.WriteAllText(eidosPath, eidosCode);
-        Console.WriteLine($"Generated: {eidosPath}");
-
-        // Generate C shim if needed
-        var shimGen = new CShimGenerator(ir, libraryName);
-        if (shimGen.HasShims())
-        {
-            string shimCode = shimGen.Generate();
-            string shimPath = Path.Combine(outputDir, $"{libraryName}_shim.c");
-            File.WriteAllText(shimPath, shimCode);
-            Console.WriteLine($"Generated: {shimPath}");
-        }
-
-        // Print summary
-        Console.WriteLine();
+        Directory.CreateDirectory(output);
+        var source = Path.Combine(output, $"{library}_ffi.eidos");
+        var checks = Path.Combine(output, $"{library}_shim.c");
+        if (bindings.LayoutChecks != null) Write(checks, bindings.LayoutChecks);
+        else if (File.Exists(checks))
+            Console.Error.WriteLine($"No layout checks generated. Exclude the previous file {checks} from this build.");
+        Write(source, bindings.Source);
         Console.WriteLine($"Functions: {ir.Functions.Count}");
         Console.WriteLine($"Structs:   {ir.Structs.Count}");
         Console.WriteLine($"Enums:     {ir.Enums.Count}");
         Console.WriteLine($"Typedefs:  {ir.Typedefs.Count}");
-
         return 0;
+    }
+
+    // System.Text.Json enforces non-null properties but not collection elements.
+    private static void CheckLists(JsonElement node)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+            foreach (var item in node.EnumerateObject()) CheckLists(item.Value);
+        if (node.ValueKind != JsonValueKind.Array) return;
+        foreach (var item in node.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Null) throw new JsonException("null list entry in IR");
+            CheckLists(item);
+        }
+    }
+
+    private static void Write(string path, string text)
+    {
+        var staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(staged, text);
+            File.Move(staged, path, overwrite: true);
+        }
+        finally { File.Delete(staged); }
+        Console.WriteLine($"Generated: {path}");
+    }
+
+    private sealed class KindConverter : JsonConverter<CTypeKind>
+    {
+        public override CTypeKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var n) && Enum.IsDefined((CTypeKind)n))
+                return (CTypeKind)n;
+            if (reader.TokenType == JsonTokenType.String)
+            {
+                var key = reader.GetString()!.Replace("_", "");
+                foreach (var kind in Enum.GetValues<CTypeKind>())
+                    if (kind.ToString().Equals(key, StringComparison.OrdinalIgnoreCase)) return kind;
+            }
+            throw new JsonException("unrecognized C type kind");
+        }
+
+        public override void Write(Utf8JsonWriter writer, CTypeKind value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString());
     }
 }
