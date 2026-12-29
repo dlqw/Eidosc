@@ -67,13 +67,13 @@ encode :: Dict.Map(Text, Text) -> Text -> Set.Set(Text) -> Ir.Body -> bool -> Te
     },
 }
 
-reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> Text -> Ir.Body -> Option(Ir.Body) {
+reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> Text -> Ir.Body -> Option((Ir.Body, bool)) {
     (m, versions, verified, edits, key, data, original) => {
         (a, signature) := readString(IrCodec.start(data))?;
         (b, reads) := readArray(readString, a)?;
         (c, text) := readString(b)?;
         match (IrCodec.done(c) && stamp(versions, key, reads) == signature, text) {
-            (true, "") => Some(original),
+            (true, "") => Some((original, false)),
             (true, _) => match (IrCodec.decode(text)?) {
                 ([(name, body)]) if (name == key && Ir.signature(original) == Ir.signature(body) &&
                     Ir.start(original) == Ir.start(body) && Ir.arity(original) == Ir.arity(body) &&
@@ -82,7 +82,7 @@ reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> T
                         (false) => Result.toOption(Verify.verify(m, body)),
                         (true) => Some(()),
                     }?;
-                    Some(body)
+                    Some((body, true))
                 },
                 (_) => None,
             },
@@ -91,40 +91,60 @@ reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> T
     },
 }
 
-// Only the absence of a local trigger is independent of other bodies.
-// In particular, a failed attempt to inline a callee is never a proof.
-// A restored saturation has already validated all of its external reads.
-classify :: Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) ->
-    Text -> Ir.Body -> Dict.Map(Text, Text) {
-    (versions, prior, idle, key, b) => {
-        version := Dict.get(versions, key) orelse "";
-        match (version != "" && (Dict.get(prior, key) == Some(version) ||
-            (!Ir.anyInstruction(CollectionFusion.possible, b) && isEmpty(FoldFusion.candidates(b))))) {
-            (true) => Dict.insert(idle, key, version),
-            (false) => idle,
-        }
+// A new or re-expanded body must replace its classification, including
+// a previous exclusion that no longer holds after a callee changed.
+classify :: Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> Text -> Ir.Body -> Dict.Map(Text, Text) {
+    (versions, idle, key, b) => match (Dict.get(versions, key)) {
+        (Some(version)) if (version != "" && !Ir.anyInstruction(CollectionFusion.possible, b) &&
+            isEmpty(FoldFusion.candidates(b))) => Dict.insert(idle, key, version),
+        (_) => Dict.remove(idle, key),
     },
 }
 
 State :: union { State(Dict.Map(Text, Ir.Body), Array((Text, Text)), usize, Dict.Map(Text, Text)) }
 
-one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) ->
-    Dict.Map(Text, Text) -> State -> (Text, Ir.Body) -> Result(Driver.Failure, State) {
-    (m, defs, versions, previous, verified, edits, prior, State(out, rows, hits, idle), (key, b)) if (Ir.anyInstruction(Saturate.candidate, b)) => {
-        data := Dict.get(previous, key) orelse "";
-        match (reuse(m, versions, verified, edits, key, data, b)) {
-            (Some(body)) => Ok(State(Dict.insert(out, key, body), rows.append((key, data)), hits + 1,
-                classify(versions, prior, idle, key, body))),
-            (None) => {
-                (body, trace, changed) := Saturate.transform(Saturate.Verified, m, defs, key, b, Some(Set.empty()))?;
-                record := encode(versions, key, trace orelse Set.empty(), body, changed);
-                Ok(State(Dict.insert(out, key, body), rows.append((key, record)), hits,
-                    classify(versions, Dict.empty(), idle, key, body)))
+one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) ->
+    bool -> Set.Set(Text) -> State -> Text -> Ir.Body -> Result(Driver.Failure, State) {
+    (m, defs, versions, previous, verified, edits, State(out, rows, hits, idle), key, b) => {
+        saved := Dict.get(previous, key);
+        known := Dict.contains(idle, key);
+        // A verified archive includes a row for every saturation candidate.
+        // An unchanged input with a retained exclusion and no row therefore
+        // needs neither an instruction scan nor a new map entry.
+        match {
+            (true) if (saved == None) => Ok(State(out, rows, hits, idle)),
+            (false) if (!Ir.anyInstruction(Saturate.candidate, b)) =>
+                Ok(State(out, rows, hits, classify(versions, idle, key, b))),
+            (_) => {
+                data := saved orelse "";
+                match (reuse(m, versions, verified, edits, key, data, b)) {
+                    (Some((body, changed))) => {
+                        next := match (changed) { (true) => Dict.insert(out, key, body), (false) => out };
+                        kept := match (known) {
+                            (true) => idle,
+                            (false) => classify(versions, idle, key, body),
+                        };
+                        Ok(State(next, rows.append((key, data)), hits + 1, kept))
+                    },
+                    (None) => {
+                        (body, trace, changed) := Saturate.transform(Saturate.Verified, m, defs, key, b, Some(Set.empty()))?;
+                        record := encode(versions, key, trace orelse Set.empty(), body, changed);
+                        Ok(State(Dict.insert(out, key, body), rows.append((key, record)), hits,
+                            classify(versions, idle, key, body)))
+                    },
+                }
             },
-        }
+        }(known)
     },
-    (_, _, versions, _, _, _, prior, State(out, rows, hits, idle), (key, b)) =>
-        Ok(State(out, rows, hits, classify(versions, prior, idle, key, b))),
+}
+
+active :: Dict.Map(Text, Text) -> Ir.Module -> Array((Text, Ir.Body)) {
+    (idle, m) => Dict.foldLeft(fn(out, key, body) {
+        match (Dict.contains(idle, key)) {
+            (true) => out,
+            (false) => out.append((key, body)),
+        }
+    }, [], Ir.bodies(m)),
 }
 
 // Preserve each pass's ordering and full module view. Collection updates
@@ -132,9 +152,8 @@ one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> 
 pub fuse :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Update -> Result(Driver.Failure, Ir.Module) {
     (m, defs, Skip) => Lower.fuse(m, defs),
     (m, defs, Update(_, _, idle)) => {
-        active := match { ((key, _)) => !Dict.contains(idle, key) };
-        collections := CollectionFusion.selected(m, defs, filter(active, Dict.entries(Ir.bodies(m))))?;
-        folds := FoldFusion.selected(collections, defs, filter(active, Dict.entries(Ir.bodies(collections))))?;
+        collections := CollectionFusion.selected(m, defs, active(idle, m))?;
+        folds := FoldFusion.selected(collections, defs, active(idle, collections))?;
         TextFusion.optimize(folds, defs)
     },
 }
@@ -147,10 +166,12 @@ pub apply :: Option(Text) -> Text -> Text -> Set.Set(Text) -> Ir.Module -> Dict.
         (previous, verified, known) := load(path, key, expected) orelse (Dict.empty(), false, Dict.empty());
         // Lowering may reject an implicit call despite an unchanged module
         // key. Never carry the old classification into a rebuilt module.
-        prior := Dict.filter(fn(_, version) { !Set.contains(fresh, version) }, known);
+        prior := Dict.filter(fn(name, version) {
+            version != "" && !Set.contains(fresh, version) && Dict.get(versions, name) == Some(version)
+        }, known);
         bodies := Ir.bodies(m);
-        state := Array.tryFold(one(m, defs, versions, previous, verified, edits, prior),
-            State(bodies, [], 0, Dict.empty()), Dict.entries(bodies))?;
+        state := Dict.tryFold(one(m, defs, versions, previous, verified, edits),
+            State(bodies, [], 0, prior), bodies)?;
         match (state) {
             (State(out, rows, hits, idle)) => Ok((Ir.Module(Ir.world(m), out), Update(rows, hits, idle))),
         }

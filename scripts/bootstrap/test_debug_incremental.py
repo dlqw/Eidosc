@@ -552,6 +552,47 @@ pub view :: Pair -> i64 { (m) => pick(m) }
         self.assertIn("goneTag new declaration", stats)
         self.assertIn("inferredTypeFunctions=2 ", stats)
 
+    def test_fusion_exclusions_after_body_removal(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        source = self.dir / "main.eidos"
+
+        def build(prefix, expr, value):
+            source.write_text(prefix + f"main :: () => ({expr}, Changed.make(4));\n", encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f'("{value}", 5)\n')
+            return int(re.search(r"\bskippedFusionBodies=(\d+)", stats)[1])
+
+        initial = build("", '"x"', "x")
+        # Removing an idle helper must also remove its saved exclusion.
+        self.assertEqual(build('label :: () => "a";\n', "label()", "a"), initial + 1)
+        self.assertEqual(build("", '"y"', "y"), initial)
+        # A later declaration under the same name contains a text fold.
+        helper = 'label :: () => fold(fn(s, x) { Text.concat([s, x]) }, "", ["a", "b"]);\n'
+        build(helper, "label()", "ab")
+        build(helper, 'Text.concat([label(), "!"])', "ab!")
+        self.assertEqual(build("", '"z"', "z"), initial)
+
+    def test_fusion_exclusions_after_callee_edit(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        (self.dir / "main.eidos").write_text(
+            "main :: () => Changed.apply(fn(a,b) { a + b }, 4);", encoding="utf-8")
+
+        def build(expr, value):
+            (self.dir / "changed.eidos").write_text(
+                f"pub apply :: (i64 -> i64 -> i64) -> i64 -> i64 {{ (f,n) => {expr} }}", encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f"{value}\n")
+            return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", stats)}
+
+        idle = build("f(n, n)", 8)["skippedFusionBodies"]
+        # Only apply changes. Inlining its fold makes both apply and main
+        # eligible for fusion, then both exclusions must return.
+        for expr, value, skipped in [("fold(f, n, [n, n])", 12, idle - 2), ("f(n, n + 1)", 9, idle)]:
+            counts = build(expr, value)
+            self.assertEqual(counts["loweredIrModules"], 1)
+            self.assertEqual(counts["saturationCandidates"] - counts["reusedSaturations"], 1)
+            self.assertEqual(counts["skippedFusionBodies"], skipped)
+
     def test_fusion_selection_after_edits(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         changed = self.dir / "changed.eidos"
