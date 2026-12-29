@@ -70,19 +70,22 @@ patternDependencies :: Array(Text) -> Tree.Node -> Array(Text) {
     },
 }
 
-pub order :: Array(Library.Decl) -> Array(Array(Text)) {
+pub edges :: Array(Library.Decl) -> Dict.Map(Text, Array(Text)) {
     (decls) => {
         table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), decls);
-        edges := Dict.mapValues(
+        Dict.mapValues(
             fn(_, d) {
                 Items.sortedUnique(
                     filter(Dict.contains(table), references([], [], Library.node(d)))
                 )
             },
             table
-        );
-        ordered(edges, map(Library.key, filter(contextual, decls)))
+        )
     },
+}
+
+pub order :: Array(Library.Decl) -> Array(Array(Text)) {
+    (decls) => ordered(edges(decls), map(Library.key, filter(contextual, decls))),
 }
 
 pub ordered :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Array(Array(Text)) {
@@ -570,6 +573,16 @@ pub local :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Tex
     Array(Array(Text)) -> Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
     (world, functions, pass, previous, groups) => solved(
         world, functions, pass, previous, groups, Execution.active(Execution.All, false), fn(_, _) { true }, false, false
+    ),
+}
+
+// BuildTypes has already selected all executable functions, including
+// library code, and ruled out every unquoted macro call (including eval).
+pub reuseBuild :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Text, Saved) ->
+    Array(Array(Text)) -> (Catalog.World -> Text -> bool) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, functions, pass, previous, groups, valid) => solved(
+        world, functions, pass, previous, groups, Execution.active(Execution.All, true), valid, false, true
     ),
 }
 

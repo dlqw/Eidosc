@@ -1,0 +1,202 @@
+// This file lives beside the private check records, never in the project's
+// object directory. The slot identifies the ordered units, owners, paths,
+// diagnostic bases, resource names and every SDK input. A row adds the exact
+// source digest. No source buffer or resource value comes from disk.
+use Text.concat;
+use RegistryFiles.digest;
+
+@derive(Binary)
+Row :: union { Row(source: Text, interface: Text, parsed: Text, resolved: Text) }
+
+File :: union { File(usize, Row, bool, bool, Array(Library.Decl)) }
+Base :: union { Base(Text, Array(Row)) }
+pub Input :: opaque union { Disabled, Input(Text, Text, Array(File), bool, Base) }
+pub Update :: opaque union { Skip, Write(Text, Text, Array(u8)) }
+
+pub skip :: () -> Update { () => Skip }
+
+key :: Text -> Text { (seed) => concat(["source-trees-v1", seed]) }
+
+read :: Text -> Text ->{IO} Option(Base) {
+    (path, scope) => {
+        (stamp, data) := CheckStore.signed(path, scope, 67108864)?;
+        rows := Result.toOption(Binary.decodeWithLimits(8, 1048576, Text.bytes(data)))?;
+        Some(Base(stamp, rows))
+    },
+}
+
+// A single replacement contains all edits relative to one verified base,
+// never an unbounded chain. A concurrent base replacement or a damaged
+// overlay simply leaves some files to be parsed from current source.
+overlay :: Text -> Base ->{IO} Option(Dict.Map(usize, Row)) {
+    (_, Base("", _)) => None,
+    (path, Base(stamp, rows)) => {
+        data := CheckStore.read(concat([path, ".edits"]), stamp, 8388608)?;
+        edits: Array((usize, Row)) = Result.toOption(Binary.decodeWithLimits(8, size(rows), Text.bytes(data)))?;
+        fold(match {
+            (out, (i, Row(hash, shape, text, names))) => {
+                known := out?;
+                Row(_, expected, _, _) := rows.at(i)?;
+                match (shape == expected && !Dict.contains(known, i)) {
+                    (true) => Some(Dict.insert(known, i, Row(hash, shape, text, names))),
+                    (false) => None,
+                }
+            },
+        }, Some(Dict.empty()), edits)
+    },
+}
+
+// Only function bodies are private to their own name-resolution pass.
+// Keep imports, visibility, signatures, attributes and all other declarations
+// in order. A changed interface discards all saved resolutions, even in files
+// whose syntax can still be reused.
+header :: Tree.Node -> Tree.Node {
+    (Tree.Node(Tree.Function, _, _, name, parts)) =>
+        Tree.Node(Tree.Function, 0, 0, name, filter(n => Tree.form(n) != Tree.Branch, parts)),
+    (Tree.Node(Tree.Module, _, _, name, parts)) => Tree.Node(Tree.Module, 0, 0, name, map(header, parts)),
+    (n) => n,
+}
+
+parse :: Array(Row) -> Dict.Map(usize, Row) -> (usize, Project.Unit) -> Result(Driver.Failure, File) {
+    (old, edits, (i, Project.Unit(name, owner, base, src, assets))) => {
+        unit := Project.Unit(name, owner, base, src, assets);
+        hash := digest(src.text);
+        row := Option.orElse(fn() { old.at(i) }, Dict.get(edits, i));
+        cached := match (row) {
+            (Some(Row(before, shape, text, names))) if (hash == before) =>
+                match (Binary.decodeWithLimits(1024, 4194304, Text.bytes(text))) {
+                    (Ok(Tree.Node(Tree.FileUnit, start, end, "", parts))) if (end <= size(src.bytes)) =>
+                        Some((Row(hash, shape, text, names), Tree.Node(Tree.FileUnit, start, end, "", parts))),
+                    (_) => None,
+                },
+            (_) => None,
+        };
+        (entry, node, hit, same) := match (cached) {
+            (Some((saved, tree))) => Ok((saved, tree, true, true)),
+            (None) => {
+                tree := Library.parseFile(src)?;
+                shape := Digest.hex(Digest.hash(Binary.encode(map(header, Tree.parts(tree)))));
+                same := match (row) {
+                    (Some(Row(_, previous, _, _))) => previous == shape,
+                    (_) => false,
+                };
+                text := Text.fromBytes(Binary.encode(tree)) orelse "";
+                Ok((Row(hash, shape, text, ""), tree, false, same))
+            },
+        }?;
+        Ok(File(base, entry, hit, same, Library.fromTree(Library.User, [], unit, node)))
+    },
+}
+
+function :: Library.Decl -> bool {
+    (d) => Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function,
+}
+
+// Pair by ordinal within the exact source, then use the current qualified
+// key. Ambiguous declarations are diagnosed by Names.extend before lookup.
+restore :: Dict.Map(Text, Tree.Node) -> File -> Option(Dict.Map(Text, Tree.Node)) {
+    (known, File(_, Row(_, _, _, data), true, _, decls)) => {
+        nodes: Array(Tree.Node) = Result.toOption(Binary.decodeWithLimits(1024, 4194304, Text.bytes(data)))?;
+        functions := filter(function, decls);
+        match (size(nodes) == size(functions)) {
+            (false) => None,
+            (true) => fold(match {
+                (Some(out), (d, n)) if (Tree.form(n) == Tree.Function &&
+                    Tree.value(n) == Tree.value(Library.node(d)) &&
+                    Tree.start(n) == Tree.start(Library.node(d)) && Tree.end(n) == Tree.end(Library.node(d))) =>
+                    Some(Dict.insert(out, Library.key(d), n)),
+                (_, _) => None,
+            }, Some(known), Array.zip(functions, nodes)),
+        }
+    },
+    (known, _) => Some(known),
+}
+
+pub load :: CheckStore.Store -> Array(Project.Unit) ->{IO} Result(
+    Driver.Failure, (Array(Library.Decl), Dict.Map(Text, Tree.Node), Input)
+) {
+    (CheckStore.Slot(_, base, seed, _), files) => {
+        path := concat([base, ".syntax"]);
+        scope := key(seed);
+        baseImage := read(path, scope) orelse Base("", []);
+        Base(_, old) := baseImage;
+        edits := overlay(path, baseImage) orelse Dict.empty();
+        parsed := Array.tryMap(parse(old, edits), Array.mapIndexed(fn(i, unit) { (i, unit) }, files))?;
+        users := Array.flatMap(match { (File(_, _, _, _, items)) => items }, parsed);
+        stable := size(old) == size(files) && Array.all(match { (File(_, _, _, same, _)) => same }, parsed);
+        previous := match (stable) {
+            (true) => fold(fn(acc, file) { restore(acc?, file) }, Some(Dict.empty()), parsed),
+            (false) => None,
+        };
+        Ok((users, previous orelse Dict.empty(), Input(path, scope, parsed, Option.isSome(previous), baseImage)))
+    },
+    (_, files) => Ok((Resolve.parse(files)?, Dict.empty(), Disabled)),
+}
+
+collect :: Dict.Map(usize, Array(Tree.Node)) -> Library.Decl -> Dict.Map(usize, Array(Tree.Node)) {
+    (out, Library.Decl(Library.User, Project.Unit(_, _, base, _, _), _, n)) if (Tree.form(n) == Tree.Function) =>
+        Dict.updateWith(out, base, [], xs => xs.append(n)),
+    (out, _) => out,
+}
+
+save :: Text -> Text -> Base -> bool -> Array(Row) -> Update {
+    (path, scope, Base(stamp, base), true, rows) if (stamp != "") => {
+        edits := Array.filterMap(match {
+            ((i, Row(hash, shape, text, names))) => match (base.at(i)) {
+                (Some(Row(original, _, _, _))) if (original == hash) => None,
+                (_) => Some((i, Row(hash, shape, text, names))),
+            },
+        }, Array.mapIndexed(fn(i, row) { (i, row) }, rows));
+        data := Binary.encode(edits);
+        match (size(data) < 8388544) {
+            (true) => Write(concat([path, ".edits"]), stamp, data),
+            (false) => Write(path, scope, Binary.encode(rows)),
+        }
+    },
+    (path, scope, _, _, rows) => Write(path, scope, Binary.encode(rows)),
+}
+
+pub prepare :: Input -> Array(Library.Decl) -> bool -> usize ->{IO} Update {
+    (Disabled, _, _, _) => Skip,
+    (Input(path, scope, files, stable, baseImage), resolved, stats, reused) => {
+        hits := size(filter(match { (File(_, _, hit, _, _)) => hit }, files));
+        match (stats) {
+            (true) => {
+                _ := Console.errorText(concat(["syntax cache sourceFiles=", show(size(files)),
+                    " reusedFiles=", show(hits), " reusedResolutions=", show(reused), "\n"]));
+                ()
+            },
+            (false) => (),
+        };
+        match (stable && hits == size(files)) {
+            (true) => Skip,
+            (false) => {
+                groups := fold(collect, Dict.empty(), resolved);
+                rows := map(match {
+                    (File(_, row, true, _, _)) if (stable) => row,
+                    (File(base, Row(hash, shape, text, _), _, _, _)) => {
+                        nodes := Dict.get(groups, base) orelse [];
+                        Row(hash, shape, text, Text.fromBytes(Binary.encode(nodes)) orelse "")
+                    },
+                }, files);
+                save(path, scope, baseImage, stable, rows)
+            },
+        }
+    },
+}
+
+pub publish :: CheckStore.Store -> Update -> Text ->{IO} () {
+    (CheckStore.Slot(root, _, _, paths), Write(path, scope, data), output) => {
+        match (size(data) < 67108800) {
+            (true) => match (Text.fromBytes(data)) {
+                (Some(text)) => {
+                    _ := CheckStore.save(root, paths.append(output), path, scope, text);
+                    ()
+                },
+                (None) => (),
+            },
+            (false) => (),
+        }
+    },
+    (_, _, _) => (),
+}

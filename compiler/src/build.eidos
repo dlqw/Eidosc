@@ -184,16 +184,25 @@ pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.
     },
 }
 
-resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> bool ->{IO} Result(
-    Driver.Failure, Resolve.Program
-) {
-    (project, None, _, _) => Resolve.project(project),
-    (project, Some(sources), store, explain) => {
-        user := Resolve.parse(Project.files(project))?;
+resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> BuildStore.Store ->
+    Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Resolve.Program, SyntaxStore.Update)) {
+    (project, None, _, _, _) => Ok((Resolve.project(project)?, SyntaxStore.skip())),
+    (project, Some(sources), store, native, flags) => {
+        slot := match (native) {
+            (BuildStore.Off) => CheckStore.Off,
+            (_) => store,
+        };
+        timed := flags.contains("--timings");
+        before := BuildTime.start(timed);
+        (user, known, syntax) := SyntaxStore.load(slot, Project.files(project))?;
+        after := BuildTime.phase(before, "syntax");
         library := Library.loadWith(Library.snapshot(sources))?;
-        (isolated, base, program) := Resolve.indexed(library, user)?;
-        (expanded, _) := Schedule.stored(store, explain, isolated, base, program, None)?;
-        Ok(expanded)
+        (isolated, index, resolved) := Resolve.rawWith(library, user, known)?;
+        program := Aliases.expand(index, resolved)?;
+        update := SyntaxStore.prepare(syntax, resolved, flags.contains("--cache-stats"), size(known));
+        _ := BuildTime.phase(after, "names");
+        (expanded, _) := Schedule.stored(store, flags.contains("--explain-cache"), isolated, library, program, None)?;
+        Ok((expanded, update))
     },
 }
 
@@ -436,9 +445,9 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     (None) => {
                         before := BuildTime.start(timed);
                         (resolved, prefetched) := BuildTypes.alongside(store, timed, fn() {
-                            resolve(project, sources, slot, settings.contains("--explain-cache"))
+                            resolve(project, sources, slot, store, settings)
                         });
-                        program := resolved?;
+                        (program, syntax) := resolved?;
                         solved := BuildTime.phase(before, "resolve");
                         (checked, scope, types, macros) := BuildTypes.solve(store, program, prefetched)?;
                         match (settings.contains("--explain-cache"), store) {
@@ -449,6 +458,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                         lower := BuildTime.phase(solved, "solve");
                         (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked, BuildTypes.archive(prefetched))?;
                         MacroCache.publish(slot, settings.contains("--cache-stats"), macros);
+                        SyntaxStore.publish(slot, syntax, Dict.get(settings, "-o") orelse defaultOutput(source, target, format));
                         Ok((checked, m, update, lower))
                     },
                 }?;

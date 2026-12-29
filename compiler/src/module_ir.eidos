@@ -61,9 +61,15 @@ archive :: Option(Text) -> Text -> Text -> Option(Archive) ->{IO} (Dict.Map(Text
     },
 }
 
-pub scope :: Text -> Catalog.World -> Text {
-    (shape, Catalog.World(names, _, _, _)) => {
-        Digest.hex(Digest.hash(Dict.foldLeft(Evidence.interface, Text.bytes(shape), names)))
+// Use the same complete interface digest for newly inferred and restored
+// functions. Enumerate the current catalog, including non-function entries.
+pub scope :: Text -> Catalog.World -> (Text -> Option(Text)) -> Text {
+    (shape, Catalog.World(names, _, _, _), restored) => {
+        data := Dict.foldLeft(fn(out, key, sym) {
+            sig := restored(key) orelse Evidence.signature(key, sym);
+            string(string(out, key), sig)
+        }, Text.bytes(shape), names);
+        Digest.hex(Digest.hash(data))
     },
 }
 

@@ -299,6 +299,154 @@ class DebugIncrementalTest(unittest.TestCase):
         self.assertIn("reusedIrChecks=0 ", stats)
         self.assertEqual(self.invoke(self.output).stdout, "(36, 8)\n")
 
+    def test_syntax_reuse_across_processes(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        stats = self.invoke(*args).stderr
+        self.assertIn("sourceFiles=3 reusedFiles=0 reusedResolutions=0", stats)
+        record, = (self.dir / "state").rglob("*.syntax")
+        self.assertFalse(list((self.dir / "cache").rglob("*.syntax")))
+        base = record.read_bytes()
+        # A same-length edit must be detected even on a coarse filesystem.
+        changed = self.dir / "changed.eidos"
+        previous = changed.stat()
+        self.edit(2)
+        os.utime(changed, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        self.assertEqual(changed.stat().st_size, previous.st_size)
+        self.assertIn("sourceFiles=3 reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
+        self.assertEqual(record.read_bytes(), base)
+        delta = record.with_suffix(".syntax.edits")
+        self.assertTrue(delta.is_file())
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 6)\n")
+        self.edit(2, True)
+        self.assertIn("reusedFiles=2", self.invoke(*args).stderr)
+        self.lines(self.output, os.name == "nt", 13)
+
+        # A damaged image cannot supply a tree or a name. Rebuild and
+        # republish it, then check that a subsequent process can use it.
+        content = record.read_bytes()
+        record.write_bytes(content[:len(content) // 2])
+        self.edit(3)
+        self.assertIn("reusedFiles=0 reusedResolutions=0", self.invoke(*args).stderr)
+        self.edit(4)
+        self.assertIn("reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 8)\n")
+        before = record.read_bytes()
+        previous_edits = delta.read_bytes()
+        self.edit(5)
+        self.assertNotIn("syntax cache", self.invoke(*args, "--no-cache").stderr)
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(delta.read_bytes(), previous_edits)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 9)\n")
+
+    def test_syntax_edits_follow_their_base(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]
+        stable = self.dir / "stable.eidos"
+        original = stable.read_text(encoding="utf-8")
+        self.invoke(*args)
+        record, = (self.dir / "state").rglob("*.syntax")
+        base = record.read_bytes()
+        self.edit(2)
+        self.invoke(*args)
+        delta = record.with_suffix(".syntax.edits")
+        # A second file changes. Its predecessor must remain in the overlay.
+        stable.write_text(original.replace("* 2", "* 3"), encoding="utf-8")
+        self.assertIn("reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 6)\n")
+        self.assertEqual(record.read_bytes(), base)
+        both = delta.read_bytes()
+        self.edit(3)
+        self.assertIn("reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 7)\n")
+        delta.write_bytes(both[:-1])
+        self.edit(4)
+        self.assertIn("reusedFiles=1 reusedResolutions=1", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 8)\n")
+
+        # A new declaration changes the lookup environment. Even an intact
+        # overlay from the earlier generation must not populate the new one.
+        stable.write_text(original + "\npub extra :: () -> i64 { () => 8 }", encoding="utf-8")
+        self.assertIn("reusedFiles=2 reusedResolutions=0", self.invoke(*args).stderr)
+        self.assertNotEqual(record.read_bytes(), base)
+        delta.write_bytes(both)
+        self.edit(5)
+        self.assertIn("reusedFiles=2 reusedResolutions=3", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 9)\n")
+
+    def test_syntax_reuse_checks_scope_and_diagnostic_order(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        self.invoke(*args)
+        record, = (self.dir / "state").rglob("*.syntax")
+        before = record.read_bytes()
+        stable = self.dir / "stable.eidos"
+        visible = stable.read_text(encoding="utf-8")
+
+        def compare_error():
+            def reject(options):
+                run = subprocess.run(options, cwd=self.dir, env=self.env, capture_output=True, timeout=180)
+                self.assertNotEqual(run.returncode, 0)
+                return run.stderr
+            self.assertEqual(reject(args), reject([*args, "--no-cache"]))
+            self.assertEqual(record.read_bytes(), before)
+            self.assertEqual(self.invoke(self.output).stdout, "(24, 5)\n")
+
+        # The caller's bytes stay the same. Recheck visibility and lookup
+        # before permitting any function from that file to bypass resolution.
+        stable.write_text(visible.removeprefix("pub "), encoding="utf-8")
+        compare_error()
+        stable.write_text(visible.replace("twice", "other"), encoding="utf-8")
+        compare_error()
+        stable.write_text("bad :: () => ;", encoding="utf-8")
+        (self.dir / "changed.eidos").write_text('unclosed :: () => "', encoding="utf-8")
+        compare_error()
+        stable.write_text(visible, encoding="utf-8")
+        self.edit(6)
+        self.assertIn("reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(24, 10)\n")
+
+    def test_recursive_group_and_interface_reuse(self):
+        source = self.dir / "main.eidos"
+        original = """Cell :: union { Cell(value: i64) }
+keep :: () -> i64 { () => 9 }
+cell :: () -> i64 { () => Cell(6).value }
+first :: i64 -> i64 { (0) => 1, (n) => second(n - 1) }
+second :: i64 -> i64 { (0) => 2, (n) => first(n - 1) }
+main :: () => (first(3), cell(), keep());
+"""
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        source.write_text(original, encoding="utf-8")
+        self.invoke(*args)
+        self.assertEqual(self.invoke(self.output).stdout, "(2, 6, 9)\n")
+
+        # Only second changes its body. Both members need fresh evidence
+        # when the edge back to first disappears or returns.
+        edited = original.replace("=> 2,", "=> 4,")
+        split = edited.replace("first(n - 1)", "n + 1")
+        joined = original.replace("=> 2,", "=> 5,")
+        for text, value in [(edited, 4), (split, 3), (joined, 5)]:
+            source.write_text(text, encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertRegex(stats, r"reusedTypeFunctions=[1-9]\d* inferredTypeFunctions=2\b")
+            self.assertEqual(self.invoke(self.output).stdout, f"({value}, 6, 9)\n")
+
+        # A layout change must invalidate the unchanged field read. Check
+        # the location and leave the last successful executable intact.
+        source.write_text(joined.replace("value: i64", "value: bool"), encoding="utf-8")
+        errors = []
+        diagnostic_args = [arg for arg in args if arg != "--cache-stats"]
+        for options in [diagnostic_args, [*diagnostic_args, "--no-cache"]]:
+            run = subprocess.run(options, cwd=self.dir, env=self.env, capture_output=True, timeout=180)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(b"[E202]", run.stderr)
+            errors.append(run.stderr)
+        self.assertEqual(*errors)
+        self.assertEqual(self.invoke(self.output).stdout, "(5, 6, 9)\n")
+
+        # A new private signature must also reach its unchanged caller.
+        changed = joined.replace("keep :: () -> i64 { () => 9 }", "keep :: () -> bool { () => true }")
+        source.write_text(changed, encoding="utf-8")
+        self.assertIn("inferredTypeFunctions=2 ", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(5, 6, true)\n")
+
     def test_cached_types_bind_current_origin(self):
         # delta can move with its facts. The rewritten update in make needs
         # fresh type evidence at a new origin even if its tokens are equal.

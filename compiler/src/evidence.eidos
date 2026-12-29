@@ -30,6 +30,10 @@ pub interface :: Array(u8) -> Text -> Catalog.Symbol -> Array(u8) {
     },
 }
 
+pub signature :: Text -> Catalog.Symbol -> Text {
+    (k, sym) => Digest.hex(Digest.hash(interface([], k, sym))),
+}
+
 identity :: Library.Decl -> Text {
     (d) if (form(node(d)) == Tree.Instance) => match (Ty.bound(Kind.child(node(d), 0))) {
         (Ty.Bound(name, _)) => name,
