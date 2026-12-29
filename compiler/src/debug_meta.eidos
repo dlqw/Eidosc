@@ -13,9 +13,12 @@ pub Description :: union { Type(usize, usize, usize) }
 pub Payload :: union { Raw(Text), Locations(usize, usize, Array((usize, usize))) }
 pub Nodes :: union { Nodes(usize, List((usize, usize, Payload)), Dict.Map(usize, Text), Dict.Map(usize, Text), usize, usize) }
 
-pub State :: union { State(Nodes, Dict.Map(Text, Description), bool) }
+pub Tables :: union { Tables(Dict.Map(Text, Description), Dict.Map(Text, Text)) }
+pub State :: union { State(Nodes, Tables, bool) }
 
-pub empty :: () -> State { () => State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Dict.empty(), false) }
+pub empty :: () -> State {
+    () => State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Tables(Dict.empty(), Dict.empty()), false),
+}
 
 pub optimized :: State -> bool { (State(_, _, flag)) => flag }
 
@@ -28,11 +31,12 @@ pub bits :: Description -> usize { (Type(_, n, _)) => n }
 pub packed :: Description -> Description { (Type(id, size, _)) => Type(id, size, 8) }
 
 pub get :: State -> Ty.Type -> Option(Description) {
-    (State(_, cache, _), ty) => Dict.get(cache, show(ty)),
+    (State(_, Tables(types, _), _), ty) => Dict.get(types, show(ty)),
 }
 
 pub cache :: State -> Ty.Type -> Description -> State {
-    (State(nodes, map, flag), ty, desc) => State(nodes, Dict.insert(map, show(ty), desc), flag),
+    (State(nodes, Tables(types, files), flag), ty, desc) =>
+        State(nodes, Tables(Dict.insert(types, show(ty), desc), files), flag),
 }
 
 pub node :: State -> Text -> (State, usize) {
@@ -88,6 +92,18 @@ pub file :: Text -> Text {
     },
 }
 
+// Reuse only the serialized spelling of a path. Every scope still owns
+// a new file node, and all coordinates come from the current buffer.
+pub sourceFile :: State -> Text -> (State, usize) {
+    (State(nodes, Tables(types, files), flag), path) => match (Dict.get(files, path)) {
+        (Some(text)) => node(State(nodes, Tables(types, files), flag), text),
+        (None) => {
+            text := file(path);
+            node(State(nodes, Tables(types, Dict.insert(files, path, text)), flag), text)
+        },
+    },
+}
+
 pub start :: Text -> bool -> bool -> State {
     (path, windows, opt) => {
         emission := match {
@@ -115,7 +131,7 @@ pub start :: Text -> bool -> bool -> State {
                 file(path)
             ];
         fold(fn(st, item) { match (node(st, item)) { ((next, _)) => next } },
-            State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Dict.empty(), opt), base)
+            State(Nodes(0, Nil, Dict.empty(), Dict.empty(), 0, 0), Tables(Dict.empty(), Dict.empty()), opt), base)
     },
 }
 

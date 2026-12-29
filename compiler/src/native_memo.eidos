@@ -124,7 +124,7 @@ pub identity :: Text -> NativePlan.Order -> Adapters.Table -> Dict.Map(Text, Ir.
         sigs := Dict.foldLeft(signature, number(calls, Dict.size(bodies)), bodies);
         args := Dict.foldLeft(summary, number(sigs, Dict.size(known)), known);
         key := Digest.hex(Digest.hash(array(string, args, Set.toArray(shared))));
-        concat(["native-code-v17", key])
+        concat(["native-code-v18", key])
     },
 }
 
@@ -153,20 +153,63 @@ pub plan :: Store -> Llvm.Context -> Array(SimdSource.Need) -> bool -> Plan {
     (_, _, _, _) => Disabled,
 }
 
-step :: Array(u8) -> EmitLog.Step -> Array(u8) {
-    (out, EmitLog.Step(i, name, source, mask, events)) => {
+// Definitions such as layouts and intrinsic declarations occur in many
+// steps. Store the text once, but retain every write in its original
+// position. A different value for the same key must be written literally.
+Definitions :: alias Dict.Map(Text, (Text, usize));
+
+collect :: (Definitions, Array((Text, Text))) -> EmitLog.Step -> (Definitions, Array((Text, Text))) {
+    (state, EmitLog.Step(_, _, _, _, events)) => fold(match {
+        ((known, items), (key, value)) if (Text.startsWith("d", key) && !Dict.contains(known, key)) =>
+            (Dict.insert(known, key, (value, size(items) + 1)), items.append((key, value))),
+        (pair, _) => pair,
+    }, state, events),
+}
+
+event :: Definitions -> Array(u8) -> (Text, Text) -> Array(u8) {
+    (known, out, (key, value)) if (Text.startsWith("d", key)) => match (Dict.get(known, key)) {
+        (Some((original, id))) if (original == value) => number(out, id),
+        (_) => IrCodec.section(out.append(0), (key, value)),
+    },
+    (_, out, item) => IrCodec.section(out.append(0), item),
+}
+
+step :: (Array(u8) -> (Text, Text) -> Array(u8)) -> Array(u8) -> EmitLog.Step -> Array(u8) {
+    (write, out, EmitLog.Step(i, name, source, mask, events)) => {
         header := string(string(number(out, i), name), source);
-        array(IrCodec.section, array(number, header, mask), events)
+        array(write, array(number, header, mask), events)
     },
 }
 
-readStep :: IrCodec.Input -> Option((IrCodec.Input, EmitLog.Step)) {
-    (input) => {
+// Each reference resolves to an immutable pair. Consume the binary
+// decoder's element budget even for references encoded in a single byte.
+@tailrec
+readEvents :: Array((Text, Text)) -> IrCodec.Input -> usize -> Array((Text, Text)) ->
+    Option((IrCodec.Input, Array((Text, Text)))) {
+    (_, input, 0, items) => Some((Binary.leave(input), items)),
+    (pool, input, n, items) => {
+        (after, id) := readNumber(input)?;
+        (next, item) := match (id) {
+            (0) => IrCodec.readSection(after),
+            (_) => Some((after, pool.at(id - 1)?)),
+        }?;
+        readEvents(pool, next, n - 1, items.append(item))
+    },
+}
+
+readStep :: Option(Array((Text, Text))) -> IrCodec.Input -> Option((IrCodec.Input, EmitLog.Step)) {
+    (definitions, input) => {
         (a, i) := readNumber(input)?;
         (b, name) := readString(a)?;
         (c, source) := readString(b)?;
         (d, mask) := readArray(readNumber, c)?;
-        (e, events) := readArray(IrCodec.readSection, d)?;
+        (e, events) := match (definitions) {
+            (None) => readArray(IrCodec.readSection, d),
+            (Some(pool)) => {
+                (start, count) := Result.toOption(Binary.readCount(d))?;
+                readEvents(pool, start, count, [])
+            },
+        }?;
         Some((e, EmitLog.Step(i, name, source, mask, events)))
     },
 }
@@ -189,17 +232,26 @@ pub Image :: union {
 
 encode :: Image -> Text {
     (Image(rows, groups, steps, chunks, index)) => {
-        first := array(group, array(IrCodec.section, [], rows), groups);
-        code := array(string, array(step, first, steps), chunks);
+        (known, definitions) := fold(collect, (Dict.empty(), []), steps);
+        first := array(group, array(IrCodec.section, string([], "llvm-image-v2"), rows), groups);
+        table := array(IrCodec.section, first, definitions);
+        code := array(string, array(step(event(known)), table, steps), chunks);
         Text.fromBytes(array(IrCodec.section, code, index)) orelse ""
     },
 }
 
 pub decode :: Text -> Option(Image) {
     (data) => {
-        (a, rows) := readArray(IrCodec.readSection, IrCodec.start(data))?;
+        (start, format) := readString(IrCodec.start(data))?;
+        next := match (format) { ("llvm-image-v2") => Some(start), (_) => None }?;
+        (a, rows) := readArray(IrCodec.readSection, next)?;
         (b, groups) := readArray(readGroup, a)?;
-        (c, steps) := readArray(readStep, b)?;
+        (after, definitions) := readArray(IrCodec.readSection, b)?;
+        pool := match (Array.all(match { ((key, _)) => Text.startsWith("d", key) }, definitions)) {
+            (true) => Some(definitions),
+            (false) => None,
+        }?;
+        (c, steps) := readArray(readStep(Some(pool)), after)?;
         (d, chunks) := readArray(readString, c)?;
         (e, index) := readArray(IrCodec.readSection, d)?;
         match (IrCodec.done(e) && !isEmpty(steps) && !isEmpty(groups) && size(chunks) == size(index)) {
@@ -230,14 +282,14 @@ delta :: Array((Text, Text)) -> Array((Text, Text)) -> Array(EmitLog.Step) -> Di
             },
             (_) => None,
         }, steps);
-        result := array(match { (bytes, (item, code)) => string(step(bytes, item), code) }, first, edits);
+        result := array(match { (bytes, (item, code)) => string(step(IrCodec.section, bytes, item), code) }, first, edits);
         Text.fromBytes(result) orelse ""
     },
 }
 
 readEdit :: IrCodec.Input -> Option((IrCodec.Input, (EmitLog.Step, Text))) {
     (input) => {
-        (a, item) := readStep(input)?;
+        (a, item) := readStep(None, input)?;
         (b, code) := readString(a)?;
         Some((b, (item, code)))
     },
@@ -318,6 +370,8 @@ pub effect :: Llvm.Unit -> (Text, Text) -> Result((), Llvm.Unit) {
     (Llvm.Unit(defs, names, _, debug, trace, log), (tagged, value)) => {
         key := Text.slice(tagged, 1, Text.byteLength(tagged)) orelse "";
         match (Text.slice(tagged, 0, 1)) {
+            (Some("d")) if (Dict.get(defs, key) == Some(value)) =>
+                Ok(Llvm.Unit(defs, names, Nil, debug, trace, log)),
             (Some("d") | Some("t")) => Ok(Llvm.Unit(Dict.insert(defs, key, value), names, Nil, debug, trace, log)),
             (Some("n")) if (!Dict.contains(names, key)) =>
                 Ok(Llvm.Unit(defs, Dict.insert(names, key, value), Nil, debug, trace, log)),
@@ -370,12 +424,12 @@ pub State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text)
 // A full plan can recover the same descriptions from its bodies directly.
 pub Debug :: alias (Llvm.Context, DebugFlow.Scopes);
 
-refresh :: Option(Debug) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((), Llvm.Unit) {
-    (Some((ctx, scopes)), source, Llvm.Unit(defs, names, todo, info, trace, log), events) if (source != "") =>
+refresh :: Option(DebugFlow.Replay) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((), Llvm.Unit) {
+    (Some(debug), source, Llvm.Unit(defs, names, todo, info, trace, log), events) if (source != "") =>
         match (Array.find(match { ((tag, _)) => Text.startsWith("g", tag) }, events)) {
             (Some((tag, ids))) => {
                 symbol := Text.slice(tag, 1, Text.byteLength(tag)) orelse "";
-                next := Option.toResult((), DebugFlow.refresh(ctx, scopes, source, symbol, ids, info))?;
+                next := Option.toResult((), DebugFlow.refresh(debug, source, symbol, ids, info))?;
                 Ok(Llvm.Unit(defs, names, todo, next, trace, log))
             },
             (None) => Ok(Llvm.Unit(defs, names, todo, info, trace, log)),
@@ -383,7 +437,7 @@ refresh :: Option(Debug) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((
     (_, _, unit, _) => Ok(unit),
 }
 
-replay :: Option(Debug) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
+replay :: Option(DebugFlow.Replay) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
     Set.Set(Text) -> Array((Text, Text)) -> State -> EmitLog.Step -> Result((), State) {
     (debug, _, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
         if (source == "" || !Set.contains(dirty, source)) => {
@@ -450,7 +504,8 @@ pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Debug) ->
                 }, Array.zip(rows, previous));
                 dirty := Items.set(changed);
                 initial := State(unit, [], edits);
-                state := Result.toOption(Array.tryFold(replay(debug, emit, dirty, index), initial, steps))?;
+                info := Option.map(DebugFlow.replay, debug);
+                state := Result.toOption(Array.tryFold(replay(info, emit, dirty, index), initial, steps))?;
                 match (state) {
                     (State(last, updated, changes)) => {
                         code := Array.mapIndexed(fn(i, x) { Dict.get(changes, i) orelse x }, chunks);

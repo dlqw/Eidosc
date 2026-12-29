@@ -230,6 +230,33 @@ pub Sites :: union { Sites(Text, usize, Array(usize), Array((Text, usize, Ty.Typ
 
 pub Scopes :: alias Dict.Map(Text, Sites);
 
+// An instance may own many specialized methods. Index its rendered
+// prefix once for a sparse replay. Preserve the first matching declaration,
+// exactly as declaration() does when scanning the catalog.
+pub Replay :: opaque union { Replay(Llvm.Context, Scopes, Dict.Map(Text, Source.Buffer)) }
+
+pub replay :: (Llvm.Context, Scopes) -> Replay {
+    ((ctx, scopes)) if (Dict.isEmpty(scopes)) => Replay(ctx, scopes, Dict.empty()),
+    ((ctx, scopes)) => {
+        files := fold(fn(table, item) {
+            prefix := Typed.method(Instances.head(item), "");
+            match (Instances.decl(item)) {
+                (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) =>
+                    Dict.insertIfAbsent(table, prefix, src),
+            }
+        }, Dict.empty(), Catalog.instances(Llvm.world(ctx)));
+        Replay(ctx, scopes, files)
+    },
+}
+
+buffer :: Catalog.World -> Dict.Map(Text, Source.Buffer) -> Text -> Option(Source.Buffer) {
+    (_, files, key) if (Text.startsWith("#impl.", key)) => {
+        outer := Array.get(split("$lambda", key), 0) orelse key;
+        Dict.get(files, concat([Names.parent(outer), "."]))
+    },
+    (world, _, key) => sourceOf(world, key),
+}
+
 pub remember :: Storage.Context -> Ir.Module -> Scopes -> Text -> NativeLoans.Info -> Scopes {
     (storage, m, scopes, name, NativeLoans.Info(NativePlan.Definition(_, NativePlan.Instance(k, _, _), b), _, _, _)) => {
         ops := TailCalls.code(b);
@@ -250,10 +277,11 @@ pub remember :: Storage.Context -> Ir.Module -> Scopes -> Text -> NativeLoans.In
 
 // Always consult the current buffer. A newline replacing a space moves
 // a breakpoint even when every source byte offset is unchanged.
-reconstruct :: Llvm.Context -> Text -> Sites -> DebugMeta.State -> Result(Ir.Error, (DebugMeta.State, usize)) {
-    (ctx, symbol, Sites(key, start, offsets, variables), initial) => {
-        src := sourceOf(Llvm.world(ctx), key) orelse Source.fromText("<generated>", "");
-        (head, file) := DebugMeta.node(initial, DebugMeta.file(src.path));
+reconstruct :: Llvm.Context -> Dict.Map(Text, Source.Buffer) -> Text -> Sites -> DebugMeta.State ->
+    Result(Ir.Error, (DebugMeta.State, usize)) {
+    (ctx, files, symbol, Sites(key, start, offsets, variables), initial) => {
+        src := buffer(Llvm.world(ctx), files, key) orelse Source.fromText("<generated>", "");
+        (head, file) := DebugMeta.sourceFile(initial, src.path);
         (line, col) := Source.position(src, start);
         (begin, scope) := DebugMeta.scope(head, key, symbol, file, line);
         (first, _) := DebugMeta.location(begin, scope, line, col);
@@ -270,10 +298,10 @@ reconstruct :: Llvm.Context -> Text -> Sites -> DebugMeta.State -> Result(Ir.Err
 // Retain the original debug intrinsics only if every metadata operand
 // keeps its number. Rebuild the nodes themselves, including line tables,
 // shared types, local names and lexical scopes, in current emission order.
-pub refresh :: Llvm.Context -> Scopes -> Text -> Text -> Text -> DebugMeta.State -> Option(DebugMeta.State) {
-    (ctx, scopes, source, symbol, expected, initial) => {
+pub refresh :: Replay -> Text -> Text -> Text -> DebugMeta.State -> Option(DebugMeta.State) {
+    (Replay(ctx, scopes, files), source, symbol, expected, initial) => {
         (state, id) := match (Dict.get(scopes, source)) {
-            (Some(sites)) => Result.toOption(reconstruct(ctx, symbol, sites, initial)),
+            (Some(sites)) => Result.toOption(reconstruct(ctx, files, symbol, sites, initial)),
             (None) => {
                 item := NativeLoans.lookup(Llvm.loans(ctx), source)?;
                 (next, _, scope) := Result.toOption(metadata(ctx, None, symbol, item, initial))?;
@@ -291,10 +319,7 @@ metadata :: Llvm.Context -> Option(Llvm.Frame) -> Text -> NativePlan.Definition 
     Result(Ir.Error, (DebugMeta.State, Plan, usize)) {
     (ctx, frame, symbol, NativePlan.Definition(_, NativePlan.Instance(key, _, _), b), initialInfo) => {
         source := sourceOf(Llvm.world(ctx), key) orelse Source.fromText("<generated>", "");
-        path := match {
-            (Source.Buffer(label, _, _, _)) => label,
-        }(source);
-        (initial, file) := DebugMeta.node(initialInfo, DebugMeta.file(path));
+        (initial, file) := DebugMeta.sourceFile(initialInfo, source.path);
         (line, col) := Source.position(source, Ir.start(b));
         (begin, scope) := DebugMeta.scope(initial, key, symbol, file, line);
         (first, loc) := DebugMeta.location(begin, scope, line, col);
