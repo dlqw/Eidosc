@@ -28,8 +28,7 @@ internal sealed class CShimGenerator
         if (string.IsNullOrEmpty(en.TypedefName) && string.IsNullOrEmpty(en.Name)) return;
         var type = string.IsNullOrEmpty(en.TypedefName) ? $"enum {en.Name}" : en.TypedefName;
         Assert($"sizeof({type})", t.Size);
-        if (en.UnderlyingIsSigned != null)
-            Assert($"(({type})-1 < ({type})0)", en.UnderlyingIsSigned.Value ? 1 : 0);
+        Assert($"(({type})-1 < ({type})0)", t.Unsigned == true ? 0 : 1);
     }
 
     private void Assert(string expression, int expected) =>

@@ -78,6 +78,7 @@ public static class Program
             PropertyNameCaseInsensitive = true,
             RespectNullableAnnotations = true,
             AllowDuplicateProperties = false,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             Converters = { new KindConverter() }
         };
         using var input = JsonDocument.Parse(File.ReadAllText(args[0]));
@@ -92,10 +93,11 @@ public static class Program
         Directory.CreateDirectory(output);
         var source = Path.Combine(output, $"{library}_ffi.eidos");
         var checks = Path.Combine(output, $"{library}_shim.c");
-        if (bindings.LayoutChecks != null) Write(checks, bindings.LayoutChecks);
+        Publish(source, checks, bindings);
+        if (bindings.LayoutChecks != null) Console.WriteLine($"Generated: {checks}");
         else if (File.Exists(checks))
             Console.Error.WriteLine($"No layout checks generated. Exclude the previous file {checks} from this build.");
-        Write(source, bindings.Source);
+        Console.WriteLine($"Generated: {source}");
         Console.WriteLine($"Functions: {ir.Functions.Count}");
         Console.WriteLine($"Structs:   {ir.Structs.Count}");
         Console.WriteLine($"Enums:     {ir.Enums.Count}");
@@ -116,16 +118,42 @@ public static class Program
         }
     }
 
-    private static void Write(string path, string text)
+    private static void Publish(string source, string checks, Bindings bindings)
     {
-        var staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var suffix = "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var stagedSource = source + suffix;
+        var stagedChecks = checks + suffix;
+        var previous = checks + suffix + ".bak";
         try
         {
-            File.WriteAllText(staged, text);
-            File.Move(staged, path, overwrite: true);
+            File.WriteAllText(stagedSource, bindings.Source);
+            if (bindings.LayoutChecks == null)
+            {
+                File.Move(stagedSource, source, overwrite: true);
+                return;
+            }
+            File.WriteAllText(stagedChecks, bindings.LayoutChecks);
+            var replacing = File.Exists(checks);
+            if (replacing) File.Replace(stagedChecks, checks, previous);
+            else File.Move(stagedChecks, checks);
+            try
+            {
+                File.Move(stagedSource, source, overwrite: true);
+            }
+            catch
+            {
+                // Keep the previous file available if recovery itself fails.
+                if (replacing) File.Move(previous, checks, overwrite: true);
+                else File.Delete(checks);
+                throw;
+            }
+            if (replacing) File.Delete(previous);
         }
-        finally { File.Delete(staged); }
-        Console.WriteLine($"Generated: {path}");
+        finally
+        {
+            File.Delete(stagedChecks);
+            File.Delete(stagedSource);
+        }
     }
 
     private sealed class KindConverter : JsonConverter<CTypeKind>

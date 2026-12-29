@@ -45,6 +45,14 @@ public sealed record CTypeInfo
     public bool IsVariadic { get; init; }
     [JsonPropertyName("calling_convention")]
     public string? CallingConvention { get; init; }
+
+    // Earlier .NET serializers included these derived properties in the IR.
+    // Only the actual type metadata determines the ABI.
+    [JsonIgnore] public bool IsPointer { get; }
+    [JsonIgnore] public bool IsCharPointer { get; }
+    [JsonIgnore] public bool IsVoidPointer { get; }
+    [JsonIgnore] public bool IsStructValue { get; }
+    [JsonIgnore] public bool IsEnumValue { get; }
 }
 
 public sealed record CParamInfo

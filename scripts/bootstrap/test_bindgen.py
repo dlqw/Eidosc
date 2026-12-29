@@ -202,6 +202,100 @@ class BindgenTest(unittest.TestCase):
         data["functions"][0]["params"][0]["type"]["is_variadic"] = True
         self.assertIn("variadic", self.generate(data, expected=1).stderr)
 
+    def test_explicit_typedefs_and_tags_use_separate_namespaces(self):
+        scalar = ctype("bool")
+        handle = ctype("node")
+        tagged = ctype("node", "struct")
+        data = dict(header="probe.h", typedefs=[
+            dict(name="bool", underlying="int"), dict(name="node", underlying="struct node *")],
+            structs=[dict(name="node", fields=[dict(name="next", type=handle),
+                                                 dict(name="active", type=scalar)])],
+            functions=[fn("active", scalar, ctype("const node", "const_qualified")),
+                       fn("inspect", tagged, tagged), fn("valid", ctype("_Bool", "primitive"))])
+        self.generate(data)
+        text = self.source.read_text()
+        for s in ["next: usize", "active: i32", "active: usize ->{FFI} i32",
+                  "inspect: Node ->{FFI} Node", "valid: () ->{FFI} bool"]:
+            self.assertIn(s, text)
+        self.invoke(self.compiler, "check", self.source, "--offline")
+        (self.dir / "probe.h").write_text("typedef int bool; typedef struct node *node;\n"
+                                          "struct node { node next; bool active; };\n")
+        self.invoke(os.environ.get("CLANG", "clang"), "-std=c11", "-ffreestanding",
+                    "-c", self.checks, "-o", "layout.o")
+
+    def test_reject_conflicting_abi_metadata(self):
+        data = header()
+        i32 = ctype("int", "primitive")
+        callback = dict(return_type=i32, params=[dict(type=i32)])
+        broken = [
+            ("wrong_sign", ctype("int32_t", is_unsigned=True), "signedness"),
+            ("wrong_enum", ctype("Status", "enum", is_unsigned=True), "signedness"),
+            ("wrong_name", dict(ctype("double", "primitive"), name="int"), "spelling"),
+            ("wrong_long", ctype("long", "primitive", size=8 if os.name == "nt" else 4), "size"),
+            ("wrong_kind", ctype("int", "void"), "void"),
+            ("wrong_text", ctype("double (*)(double)", "function_ptr", **callback), "prototype"),
+            ("wrong_alias", ctype("Change", "function_ptr", return_type=ctype("double"),
+                                  params=[dict(type=i32)]), "prototype"),
+            ("incomplete", ctype("Change", "function_ptr", return_type=i32), "prototype"),
+            ("too_deep", ctype("Change", "function_ptr", pointer_depth=2), "pointer"),
+            ("bad_convention", ctype("Change", calling_convention="vectorcall"), "convention"),
+        ]
+        data["functions"].extend(fn(name, i32, t) for name, t, _ in broken)
+        result = self.generate(data, expected=1)
+        self.assertFalse(self.source.exists())
+        self.assertFalse(self.checks.exists())
+        for name, _, message in broken:
+            self.assertRegex(result.stderr, rf"function {name}: .*{message}")
+        result = self.generate(data, "--allow-partial")
+        self.assertEqual(result.stderr.count("Skipped:"), len(broken))
+        text = self.source.read_text()
+        for name, _, _ in broken:
+            self.assertNotIn(name, text)
+        for good in [ctype("Change", "function_ptr", pointer_depth=1, **callback),
+                     ctype("int (*)(int)", "function_ptr", **callback)]:
+            data = header()
+            data["functions"][1]["params"][0]["type"] = good
+            self.generate(data)
+            self.assertEqual(self.source.read_text(), text)
+
+    def test_unknown_properties_and_legacy_ir(self):
+        data = header()
+        data["functions"][0]["is_varadic"] = True
+        self.assertIn("is_varadic", self.generate(data, "--allow-partial", expected=1).stderr)
+        self.assertFalse(self.source.exists())
+        self.assertFalse(self.checks.exists())
+        old = dict(Kind=1, name="int", spelling="int", IsPointer=False, IsCharPointer=False,
+                   IsVoidPointer=False, IsStructValue=False, IsEnumValue=False)
+        data = dict(header="probe.h", functions=[fn("width", ctype("size_t"), old)],
+                    typedefs=[dict(name="size_t", underlying="unsigned long long")])
+        self.generate(data)
+        self.assertIn("width: i32 ->{FFI} usize", self.source.read_text())
+        data["typedefs"][0]["underlying"] = "int"
+        self.assertIn("conflicting typedef", self.generate(data, expected=1).stderr)
+        data = header()
+        data["typedefs"].append(dict(name="Pair", underlying="uint64_t"))
+        self.assertIn("conflicting typedef", self.generate(data, expected=1).stderr)
+
+    def test_check_default_enum_signedness(self):
+        data = dict(header="probe.h", enums=[dict(typedef_name="Status", values=[dict(name="OK", value=0)])])
+        self.generate(data)
+        (self.dir / "probe.h").write_text("typedef unsigned int Status;\n")
+        cc = [os.environ.get("CLANG", "clang"), "-std=c11", "-ffreestanding",
+              "-c", self.checks, "-o", "layout.o"]
+        self.assertIn("static assertion", self.invoke(*cc, expected=1).stderr)
+        data["enums"][0]["underlying_is_signed"] = False
+        self.generate(data)
+        self.invoke(*cc)
+
+    def test_restore_checks_when_publishing_source_fails(self):
+        self.source.mkdir()
+        self.generate(header(), expected=1)
+        self.assertFalse(self.checks.exists())
+        self.checks.write_text("previous checks")
+        self.generate(header(), expected=1)
+        self.assertEqual(self.checks.read_text(), "previous checks")
+        self.assertEqual(set(self.dir.iterdir()), {self.checks, self.source, self.dir / "input.json"})
+
     def test_report_invalid_declarations_before_publishing(self):
         self.generate(header())
         before = self.source.read_bytes(), self.checks.read_bytes()
