@@ -64,6 +64,20 @@ def legacy_sources(root: Path, *, legacy_macros: bool = True) -> None:
     # it produces knows the new platform operations and rebuilds the runtime
     # from the checkout before linking stage one.
     shutil.copyfile(Path(__file__).with_name("legacy_bytes.eidos"), root / "runtime/native/bytes.eidos")
+    # Through 1.10, constructor patterns are valid in match arms but not in
+    # local bindings. Only the transition compiler needs these projections.
+    store = root / "compiler/src/syntax_store.eidos"
+    data = store.read_bytes()
+    data = data.replace(
+        b"Row(_, expected, _, _) := rows.at(i)?;",
+        b"expected := match (rows.at(i)?) { (Row(_, original, _, _)) => original };",
+    )
+    data = data.replace(
+        b"Base(_, old) := baseImage;",
+        b"old := match (baseImage) { (Base(_, stored)) => stored };",
+    )
+    store.write_bytes(data)
+
     if not legacy_macros:
         # Stage zero does not use filtering generators. Keep the seed's
         # ordinary binding operation until the new macro host is available.
