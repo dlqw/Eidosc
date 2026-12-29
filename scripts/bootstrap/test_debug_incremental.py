@@ -297,11 +297,11 @@ class DebugIncrementalTest(unittest.TestCase):
         # An interned type table can put the standard library alone below
         # the prefetch threshold. Keep the extra definitions in an unedited file.
         with (self.dir / "main.eidos").open("a", encoding="utf-8") as source:
-            for i in range(256):
+            for i in range(3584):
                 source.write(f"\nprefetch{i} :: i64 -> i64 {{ (x) => x * 2 + {i} }}")
         self.invoke(*args)
         types, = state.rglob("*.types")
-        self.assertGreaterEqual(types.stat().st_size, 1 << 20)
+        self.assertGreaterEqual(types.stat().st_size, 2 << 20)
         original, = state.rglob("*.ir")
         before = original.read_bytes()
 

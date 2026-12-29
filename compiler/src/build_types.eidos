@@ -182,8 +182,8 @@ signature :: Catalog.World -> Text -> Text {
     },
 }
 
-proof :: Evidence.Shapes -> Catalog.World -> Library.Decl -> Typed.Definition -> Evidence.Proof {
-    (shapes, w, d, def) => Evidence.certify(shapes, w, Evidence.uses(shapes, w, d, def)),
+proof :: Evidence.Interfaces -> Evidence.Shapes -> Catalog.World -> Library.Decl -> Typed.Definition -> Evidence.Proof {
+    (saved, shapes, w, d, def) => Evidence.certify(saved, shapes, w, Evidence.uses(shapes, w, d, def)),
 }
 
 types :: Array(Text) -> Text -> Row -> Array(Text) {
@@ -260,23 +260,23 @@ local :: Dict.Map(Text, Row) -> Library.Decl -> bool {
         Dict.contains(rows, Library.key(d)),
 }
 
-context :: Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) -> Text {
-    (key, decls, Catalog.World(names, _, _, _), rows) => {
+context :: Evidence.Interfaces -> Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) -> Text {
+    (saved, key, decls, Catalog.World(names, _, _, _), rows) => {
         shape := CheckStore.context(key, filter(d => !local(rows, d), decls));
         Digest.hex(Digest.hash(Dict.foldLeft(match {
             (out, k, Catalog.Symbol(d, n, _)) if (Tree.form(n) == Tree.Function && local(rows, d) && k == Library.key(d)) => out,
-            (out, k, sym) => Evidence.interface(out, k, sym),
+            (out, k, sym) => Evidence.appendInterface(saved, out, k, sym),
         }, Text.bytes(shape), names)))
     },
 }
 
-checks :: Text -> Text -> Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) ->
+checks :: Evidence.Interfaces -> Text -> Text -> Text -> Array(Library.Decl) -> Catalog.World -> Dict.Map(Text, Row) ->
     Option(Image) -> Checks {
-    (_, shape, stamp, _, _, _, Some(Image(before, old, _, _, ids))) if (
+    (_, _, shape, stamp, _, _, _, Some(Image(before, old, _, _, ids))) if (
         before == shape && old == stamp && stamp != ""
     ) => ids,
-    (key, _, _, decls, world, rows, prior) => {
-        scope := context(key, decls, world, rows);
+    (saved, key, _, _, decls, world, rows, prior) => {
+        scope := context(saved, key, decls, world, rows);
         match (prior) {
             (Some(Image(_, _, _, previous, Checks(old, receipts, _)))) if (scope == old) => {
                 keys := Items.concat(Dict.keys(previous), Dict.keys(rows));
@@ -297,6 +297,10 @@ rowSignature :: Dict.Map(Text, Row) -> Text -> Option(Text) {
 records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shapes -> Groups.Checked -> Dict.Map(Text, (Library.Decl, Text)) ->
     Option(Image) -> Set.Set(Text) -> Update {
     (key, shape, known, decls, shapes, Groups.Checked(world, defs), inputs, prior, restored) => {
+        saved := match (prior) {
+            (None) => Evidence.interfaces(world),
+            (Some(_)) => Dict.empty(),
+        };
         previous := match (prior) {
             (Some(Image(_, _, _, rows, _))) => rows,
             (None) => Dict.empty(),
@@ -306,8 +310,9 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
                 (true, Some(row)) => Dict.insert(out, name, row),
                 (_, _) => match (Dict.get(defs, name)) {
                     (Some(def)) => {
-                        p := proof(shapes, world, decl, def);
-                        item := Row(hash, signature(world, name), p, encode(world, decl, def));
+                        p := proof(saved, shapes, world, decl, def);
+                        sig := Evidence.preparedSignature(saved, name) orelse signature(world, name);
+                        item := Row(hash, sig, p, encode(world, decl, def));
                         Dict.insert(out, name, item)
                     },
                     (None) => out,
@@ -319,7 +324,7 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
         extra := Dict.foldLeft(fn(out, k, d) {
             match (Dict.contains(rows, k)) {
                 (true) => out,
-                (false) => Dict.insert(out, k, proof(shapes, world, Typed.decl(d), d)),
+                (false) => Dict.insert(out, k, proof(saved, shapes, world, Typed.decl(d), d)),
             }
         }, Dict.empty(), defs);
         used := Dict.foldLeft(fn(xs, _, p) { Items.concat(xs, Evidence.types(p)) },
@@ -328,8 +333,10 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
         notes := reasonsFor(shapes, rows, restored, prior);
         // On a full or certified check the rows above already contain
         // every inferred function's current signature.
-        stamp := known orelse ModuleIr.scope(shape, world, rowSignature(rows));
-        verified := checks(key, shape, stamp, decls, world, rows, prior);
+        stamp := known orelse ModuleIr.scope(shape, world, fn(k) {
+            Option.orElse(fn() { Evidence.preparedSignature(saved, k) }, rowSignature(rows, k))
+        });
+        verified := checks(saved, key, shape, stamp, decls, world, rows, prior);
         Update(key, Image(shape, stamp, shapes, rows, verified), extra, nativeKey, size(restored), notes)
     },
 }
@@ -381,7 +388,7 @@ isolated :: Text -> Array(Library.Decl) -> Catalog.World -> Set.Set(Text) -> Ima
         !Set.isEmpty(edits) && !Array.any(match {
             ((name, Row(_, _, Evidence.Proof(Evidence.Uses(_, refs), _, _), _))) =>
                 Set.contains(hits, name) && Array.any(Set.contains(edits), refs),
-        }, Dict.entries(rows)) && context(key, decls, world, rows) == scope
+        }, Dict.entries(rows)) && context(Dict.empty(), key, decls, world, rows) == scope
     },
 }
 
@@ -469,7 +476,7 @@ layoutKey :: Evidence.Shapes -> Dict.Map(Text, Evidence.Proof) -> Text {
 pub prepare :: Array(Library.Decl) -> Groups.Checked -> EvidenceCache -> EvidenceCache {
     (decls, Groups.Checked(world, defs), Empty) => {
         shapes := Evidence.prepare(decls);
-        proofs := Dict.mapValues(fn(_, def) { proof(shapes, world, Typed.decl(def), def) }, defs);
+        proofs := Dict.mapValues(fn(_, def) { proof(Dict.empty(), shapes, world, Typed.decl(def), def) }, defs);
         Ready(shapes, proofs, layoutKey(shapes, proofs), boundary(world), Set.empty())
     },
     (_, Groups.Checked(world, defs), Ready(shapes, proofs, layout, _, pending)) => {
@@ -477,7 +484,7 @@ pub prepare :: Array(Library.Decl) -> Groups.Checked -> EvidenceCache -> Evidenc
             ((out, changed), key) => match (Dict.get(defs, key)) {
                 (None) => (Dict.remove(out, key), true),
                 (Some(def)) => {
-                    fresh := proof(shapes, world, Typed.decl(def), def);
+                    fresh := proof(Dict.empty(), shapes, world, Typed.decl(def), def);
                     previous := Dict.get(out, key);
                     same := Option.map(Evidence.types, previous) == Some(Evidence.types(fresh));
                     (Dict.insert(out, key, fresh), changed || !same)
@@ -523,7 +530,7 @@ prefetched :: Text -> Text ->{IO} Input {
 pub alongside :: BuildStore.Store -> bool -> (() ->{IO} a) ->{IO} (a, Input) {
     (BuildStore.Slot(_, _, journal, _, seed), timed, resolve) => match (BuildStore.analysis(journal)) {
         (Some(path)) => match (File.metadata(concat([path, ".types"]))) {
-            (Ok(File.Metadata(n, _, true, _, false))) if (n >= 1048576 && n <= 134217728) => {
+            (Ok(File.Metadata(n, _, true, _, false))) if (n >= 2097152 && n <= 134217728) => {
                 key := cacheKey(seed);
                 attempt := Async.withTask(fn(_) {
                     start := BuildTime.start(timed);
