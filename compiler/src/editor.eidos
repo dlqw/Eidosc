@@ -152,14 +152,6 @@ canonical :: Project.Unit ->{IO} Project.Unit {
     ),
 }
 
-pub file :: Project.Unit -> Text {
-    (Project.Unit(_, _, _, Source.Buffer(path, _, _, _), _)) => path,
-}
-
-pub source :: Project.Unit -> Source.Buffer {
-    (Project.Unit(_, _, _, src, _)) => src,
-}
-
 pub doc :: Project.Unit -> LspText.Doc {
     (Project.Unit(_, _, _, Source.Buffer(_, s, _, _), _)) => LspText.index(s),
 }
@@ -183,8 +175,8 @@ pub check :: Resolve.Program -> bool -> Result(Driver.Failure, Analysis) {
 // Opening a definition in the SDK must not redeclare its module as a user
 // module. Substitute this document only in its own analysis.
 overlay :: Project.Unit -> Text ->{IO} Result(Driver.Failure, Source.Buffer) {
-    (unit, path) => match (file(unit) == LspPath.identity(path)) {
-        (true) => Ok(source(unit)),
+    (unit, path) => match (Project.unitPath(unit) == LspPath.identity(path)) {
+        (true) => Ok(Project.unitSource(unit)),
         (false) => Source.read(path),
     },
 }
@@ -195,7 +187,7 @@ pub analyze :: Project.Loaded ->{IO} Result(Driver.Failure, Analysis) {
         library := Library.loadWith(overlay(unit))?;
         sdk := Array.any(
             match {
-                (Library.Decl(_, origin, _, _)) => file(origin) == file(unit),
+                (Library.Decl(_, origin, _, _)) => Project.unitPath(origin) == Project.unitPath(unit),
             },
             library
         );
@@ -217,7 +209,7 @@ pub normalize :: Project.Loaded ->{IO} Project.Loaded {
 
 standard :: Project.Loaded ->{IO} bool {
     (project) if (Project.root(project) == None) => match (Project.files(project).at(0), Library.files()) {
-        (Some(unit), Ok(files)) => Array.any(path => LspPath.identity(path) == file(unit), files),
+        (Some(unit), Ok(files)) => Array.any(path => LspPath.identity(path) == Project.unitPath(unit), files),
         (_, _) => false,
     },
     (_) => false,
@@ -275,7 +267,7 @@ pub load :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
 }
 
 pub includes :: Text -> Snapshot -> bool {
-    (path, snapshot) => Array.any(u => file(u) == path, units(snapshot)),
+    (path, snapshot) => Array.any(u => Project.unitPath(u) == path, units(snapshot)),
 }
 
 pub view :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {

@@ -16,19 +16,6 @@ pub Cache :: union { Disabled(Text), Entry(Location.Root, Text, Array(u8), Array
 
 pub Update :: union { Skip, Update(BuildStore.Store, Text, Array((Text, Text))) }
 
-pub capture :: Text -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Text) {
-    (program, args, path) => {
-        status := Process.captureToFile(program, args, path);
-        result := match {
-            (Ok(Process.Exited(0))) => mapError(Driver.Failure(1), Location.read(path)),
-            (Ok(other)) => Err(Driver.Failure(1, Location.error(program, show(other)))),
-            (Err(e)) => Err(Driver.Failure(1, Location.error(program, show(e)))),
-        }(status);
-        _ := File.remove(path);
-        result
-    },
-}
-
 pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Array(Text) ->{IO} Result(
     Driver.Failure,
     Config
@@ -47,8 +34,8 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Arr
             dir := mapError(Driver.Failure(1), Location.join(cwd, path))?;
             // Each driver's version includes its default target and host CPU.
             probe := Text.concat([work, "/version"]);
-            first := capture(opt, ["--version"], probe)?;
-            second := capture(llc, ["--version"], probe)?;
+            first := Driver.capture(opt, ["--version"], probe)?;
+            second := Driver.capture(llc, ["--version"], probe)?;
             extract := match (flags.contains("--incremental")) {
                 (true) => Ok([Targets.setting("LLVM_EXTRACT", "llvm-extract")?]),
                 (false) => Ok([]),

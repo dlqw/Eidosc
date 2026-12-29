@@ -31,8 +31,15 @@ pub unit :: File -> Project.Unit {
     (File(_, u, _, _, _, _, _, _)) => u,
 }
 
+pub belongs :: Library.Decl -> File -> bool {
+    (Library.Decl(Library.User, Project.Unit(prefix, _, base, _, _), _, _), file) => match {
+        (Project.Unit(name, _, i, _, _)) => prefix == name && base == i,
+    }(unit(file)),
+    (Library.Decl(_, unit, _, _), file) => Project.unitPath(unit) == name(file),
+}
+
 pub name :: File -> Text {
-    (file) => Editor.file(unit(file)),
+    (file) => Project.unitPath(unit(file)),
 }
 
 pub doc :: File -> LspText.Doc {

@@ -284,7 +284,7 @@ pub check :: Text -> Text -> bool -> bool -> Array(SimdSource.Need) ->{IO} Resul
             (_, true) => Result.mapError(Driver.Failure(1), Location.read(file)),
             (_, false) => {
                 tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
-                Artifact.capture(
+                Driver.capture(
                     tool,
                     ["-d", "--no-show-raw-insn", file],
                     concat([dir, "/disassembly"])

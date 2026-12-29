@@ -137,7 +137,7 @@ spec :: Text -> Array((Text, Text)) {
         ("--offline", "")
     ],
     ("tokens" | "parse" | "recover" | "lsp" | "serve" | "help" | "completions") => [],
-    ("build" | "run" | "emit") => Build.spec(),
+    ("build" | "run" | "emit") => BuildFlags.spec(),
     (cmd) if (cmd == "new" || cmd == "init") => {
         common := [
             ("--name", "NAME"),

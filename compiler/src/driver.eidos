@@ -38,6 +38,19 @@ pub output :: Text ->{IO} Result(Failure, ()) {
     }(Console.writeText(text)),
 }
 
+pub capture :: Text -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Text) {
+    (program, args, path) => {
+        status := Process.captureToFile(program, args, path);
+        result := match {
+            (Ok(Process.Exited(0))) => Result.mapError(Driver.Failure(1), Location.read(path)),
+            (Ok(other)) => Err(Driver.Failure(1, Location.error(program, show(other)))),
+            (Err(e)) => Err(Driver.Failure(1, Location.error(program, show(e)))),
+        }(status);
+        _ := File.remove(path);
+        result
+    },
+}
+
 pub tool :: Text -> Array(Text) ->{IO} Result(Failure, ()) {
     (program, arguments) => match {
         (Ok(Process.Exited(0))) => Ok(()),

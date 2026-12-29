@@ -19,7 +19,7 @@ make :: Library.Decl -> Tree.Node -> Tree.Node -> Ty.Type -> bool -> Field {
 }
 
 declare :: LspFile.File -> Dict.Map(usize, Field) -> Library.Decl -> Dict.Map(usize, Field) {
-    (file, out, d) if (LspAnalysis.belongs(d, file)) => fold(
+    (file, out, d) if (LspFile.belongs(d, file)) => fold(
         fn(m, v) {
             fold(
                 match {
@@ -144,7 +144,7 @@ pub index :: Catalog.World -> Array(Typed.Definition) -> LspFile.File -> Dict.Ma
         anchors := Tree.foldPost(Tree.unquoted, raw, Dict.empty(), source);
         fold(
             match {
-                (out, def) if (LspAnalysis.belongs(Typed.decl(def), file)) => Tree.foldPost(
+                (out, def) if (LspFile.belongs(Typed.decl(def), file)) => Tree.foldPost(
                     Tree.unquoted,
                     collect(w, anchors, def),
                     out,

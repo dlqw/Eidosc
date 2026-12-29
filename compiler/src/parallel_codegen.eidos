@@ -48,7 +48,7 @@ plan :: Dict.Map(Text, Text) -> Text ->{IO} Result(Driver.Failure, Plan) {
             (1) => Ok(Serial),
             (_) => {
                 split := Targets.setting("LLVM_SPLIT", "llvm-split")?;
-                match (Artifact.capture(split, ["--version"], concat([dir, "/version"]))) {
+                match (Driver.capture(split, ["--version"], concat([dir, "/version"]))) {
                     (Ok(version)) => Ok(Split(split, version, count)),
                     (Err(_)) if (request == "auto") => Ok(Serial),
                     (Err(e)) => Err(e),
@@ -99,7 +99,7 @@ parallel :: Text -> Array(Text) -> Array((Text, Text)) ->{IO} Result(Driver.Fail
 // blocks, without disabling loop or straight-line vectorization. Probe
 // the installed tool: the scheduling knob is not part of the stable CLI.
 budget :: Text -> Text -> Array(Text) ->{IO} Array(Text) {
-    (dir, opt, switches) => match (Artifact.capture(opt, ["--help-hidden"], concat([dir, "/version"]))) {
+    (dir, opt, switches) => match (Driver.capture(opt, ["--help-hidden"], concat([dir, "/version"]))) {
         (Ok(help)) if (Text.contains("--slp-schedule-budget=", help)) =>
             switches.append("-slp-schedule-budget=512"),
         (_) => switches,

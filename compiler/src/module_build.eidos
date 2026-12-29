@@ -17,7 +17,7 @@ identity :: Artifact.Config -> Text -> Text -> Option(Text) ->{IO} Result(Driver
     (Artifact.Config(_, input, _), dir, extract, prior) => {
         version := match (prior) {
             (Some(value)) => Ok(value),
-            (None) => Artifact.capture(extract, ["--version"], concat([dir, "/version"])),
+            (None) => Driver.capture(extract, ["--version"], concat([dir, "/version"])),
         }?;
         parts := fold(Digest.addText, input, ["eidos-modules-v5", extract, version]);
         Ok(Digest.hex(Digest.hash(parts)))

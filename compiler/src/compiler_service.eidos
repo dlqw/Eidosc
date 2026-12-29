@@ -73,9 +73,9 @@ options :: Text -> Json.Value ->{IO} Result(Text, Options) {
 }
 
 valid :: Editor.Documents -> Project.Unit -> Result(Text, ()) {
-    (docs, unit) => match (Editor.buffer(docs, Editor.file(unit))) {
-        (Some(Editor.Buffer(_, _, doc))) if (LspText.text(doc) != Editor.source(unit).text) =>
-            Err(concat(["save the open document before running this request: ", Editor.file(unit)])),
+    (docs, unit) => match (Editor.buffer(docs, Project.unitPath(unit))) {
+        (Some(Editor.Buffer(_, _, doc))) if (LspText.text(doc) != Project.unitSource(unit).text) =>
+            Err(concat(["save the open document before running this request: ", Project.unitPath(unit)])),
         (_) => Ok(()),
     },
 }

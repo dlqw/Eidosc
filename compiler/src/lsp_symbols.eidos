@@ -166,7 +166,7 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
                     Index(v, Dict.insert(values, name, item), types)
                 },
                 (_) => Index(v, values, types),
-            }(Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))),
+            }(Array.find(LspFile.belongs(d), LspAnalysis.files(v))),
             (_) if (visible) => {
                 code := match {
                     (Tree.Variant) => 22,
@@ -263,7 +263,7 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
                 Symbol(key, 8, "", None, describe(t), Some(t))
             ),
             (Some(LspFields.Field(key, d, first, t, _))) => {
-                source := Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))?;
+                source := Array.find(LspFile.belongs(d), LspAnalysis.files(v))?;
                 Some(Symbol(key, 8, "", Some((number(source), first)), describe(t), Some(t)))
             },
             (_) => ordinary(idx, file, i),
