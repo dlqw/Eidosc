@@ -1,5 +1,6 @@
 """Exercise formatting through the stdio language server, including unsaved documents."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,17 @@ from test_maintenance import rpc
 
 ROOT = Path(__file__).resolve().parents[2]
 UNTITLED = "untitled:Untitled-1"
+TARGET_SOURCE = "pub target :: i32 -> i32 { (x) => x }\n"
+
+
+def semantic_project(root, dependency="dep.eidos"):
+    (root / "Eidos.toml").write_text(
+        '[package]\nname="views"\nversion="0.1.0"\nentry="main.eidos"\n'
+        f'[modules]\nDep="{dependency}"\n', encoding="utf8")
+    path = root / "main.eidos"
+    src = "main :: () => Dep.target(7);\n"
+    path.write_bytes(src.encode())
+    return {"uri": path.resolve().as_uri()}, src
 
 
 def units(text):
@@ -332,20 +344,8 @@ class LspFormat(unittest.TestCase):
             self.assertEqual(replies[number]["error"]["code"], -32602)
         self.assertEqual(self.apply(text, replies[9]), "main :: () => 42;\n")
 
-    def test_semantic_queries_follow_project_inputs(self):
-        # The open document never changes. Queries must recheck its dependency
-        # even if the client sends no file watcher notification.
-        (self.root / "Eidos.toml").write_text(
-            '[package]\nname="views"\nversion="0.1.0"\nentry="main.eidos"\n'
-            '[modules]\nDep="dep.eidos"\n', encoding="utf8")
-        path = self.root / "main.eidos"
-        src = "main :: () => Dep.target(7);\n"
-        path.write_bytes(src.encode())
-        dep = self.root / "dep.eidos"
-        body = "pub target :: i32 -> i32 { (x) => x }\n"
-        dep.write_bytes(body.encode())
-        doc = {"uri": path.as_uri()}
-        at = {"textDocument": doc, "position": {"line": 0, "character": src.index("target") + 1}}
+    @contextmanager
+    def live_session(self):
         with tempfile.TemporaryFile() as errors, subprocess.Popen(
                 [self.compiler, "lsp"], cwd=self.root, env=self.env, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=errors) as server:
@@ -371,6 +371,27 @@ class LspFormat(unittest.TestCase):
                         self.assertNotIn("error", reply)
                         return reply["result"]
 
+            try:
+                call("initialize", {"capabilities": {}, "initializationOptions": {"compilerService": True}})
+                call("initialized", {}, True)
+                yield call
+                call("shutdown")
+                call("exit", notify=True)
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=15), 0)
+            finally:
+                timeout.cancel()
+                if server.poll() is None:
+                    server.kill()
+
+    def test_semantic_queries_follow_project_inputs(self):
+        # The open document never changes. Queries must recheck its dependency
+        # even if the client sends no file watcher notification.
+        doc, src = semantic_project(self.root)
+        dep = self.root.resolve() / "dep.eidos"
+        dep.write_bytes(TARGET_SOURCE.encode())
+        at = {"textDocument": doc, "position": {"line": 0, "character": src.index("target") + 1}}
+        with self.live_session() as call:
             def definition(row):
                 for _ in range(2):
                     point = call("textDocument/definition", at)
@@ -384,40 +405,78 @@ class LspFormat(unittest.TestCase):
                 result = call("eidos/check", {"path": str(self.root), "args": ["--offline"]})
                 self.assertEqual(result["status"], 0, result)
 
-            try:
-                call("initialize", {"capabilities": {}, "initializationOptions": {"compilerService": True}})
-                call("initialized", {}, True)
-                call("textDocument/didOpen", {"textDocument": dict(doc, version=1, text=src, languageId="eidos")}, True)
-                definition(0)
-                check()
-                definition(0)
-                signature = dict(at, position={"line": 0, "character": src.index("7")})
-                self.assertEqual(call("textDocument/signatureHelp", signature)["activeParameter"], 0)
-                dep.write_bytes(b"\n\n" + body.encode())
-                definition(2)
-                dep.write_bytes(b"\npub target :: (\n")
-                definition(None)
-                dep.write_bytes(b"\n" + body.encode())
-                check()
-                definition(1)
-                call("textDocument/didOpen", {"textDocument": {
-                    "uri": dep.as_uri(), "version": 1, "languageId": "eidos", "text": "\n" * 4 + body}}, True)
-                definition(4)
-                dep.write_bytes(b"\n\n\n" + body.encode())
-                check()
-                definition(4)
-                call("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, True)
-                definition(3)
-                call("eidos/clear")
-                definition(3)
-                call("shutdown")
-                call("exit", notify=True)
-                server.stdin.close()
-                self.assertEqual(server.wait(timeout=15), 0)
-            finally:
-                timeout.cancel()
-                if server.poll() is None:
-                    server.kill()
+            call("textDocument/didOpen", {"textDocument": dict(doc, version=1, text=src, languageId="eidos")}, True)
+            definition(0)
+            check()
+            definition(0)
+            signature = dict(at, position={"line": 0, "character": src.index("7")})
+            self.assertEqual(call("textDocument/signatureHelp", signature)["activeParameter"], 0)
+            dep.write_bytes(b"\n\n" + TARGET_SOURCE.encode())
+            definition(2)
+            dep.write_bytes(b"\npub target :: (\n")
+            definition(None)
+            dep.write_bytes(b"\n" + TARGET_SOURCE.encode())
+            check()
+            definition(1)
+            call("textDocument/didOpen", {"textDocument": {
+                "uri": dep.as_uri(), "version": 1, "languageId": "eidos", "text": "\n" * 4 + TARGET_SOURCE}}, True)
+            definition(4)
+            dep.write_bytes(b"\n\n\n" + TARGET_SOURCE.encode())
+            check()
+            definition(4)
+            call("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, True)
+            definition(3)
+            call("eidos/clear")
+            definition(3)
+
+    def test_definition_follows_retargeted_module(self):
+        doc, src = semantic_project(self.root, "live/dep.eidos")
+        link = self.root / "live"
+        with self.live_session() as call:
+            for folder in ("first", "second"):
+                target = self.root.resolve() / folder
+                target.mkdir()
+                dep = target / "dep.eidos"
+                dep.write_bytes(TARGET_SOURCE.encode())
+                if link.exists():
+                    link.rename(self.root / "previous")
+                if os.name == "nt":
+                    # Directory junctions work without a symlink privilege.
+                    try:
+                        import _winapi
+                        _winapi.CreateJunction(str(target), str(link))
+                    except (ImportError, AttributeError, OSError) as error:
+                        self.skipTest(f"Windows directory junctions unavailable: {error}")
+                else:
+                    link.symlink_to(target, target_is_directory=True)
+                # Both sites must follow the new path even when the bytes match.
+                for token in ("Dep", "target"):
+                    with self.subTest(folder=folder, token=token):
+                        pos = {"line": 0, "character": src.index(token) + 1}
+                        point = call("textDocument/definition", {"textDocument": doc, "position": pos})
+                        self.assertEqual(point["uri"], dep.as_uri())
+
+    def test_open_dependency_does_not_pin_unopened_projects(self):
+        dep = self.root.resolve() / "dep.eidos"
+        dep.write_bytes(TARGET_SOURCE.encode())
+        with self.live_session() as call:
+            def mode(path):
+                result = call("eidos/check", {"path": str(path), "args": ["--offline"]})
+                self.assertEqual(result["status"], 0, result)
+                return result["cache"]
+
+            call("textDocument/didOpen", {"textDocument": {
+                "uri": dep.as_uri(), "version": 1, "languageId": "eidos", "text": TARGET_SOURCE}}, True)
+            # Exceed the four cached projects without opening another document.
+            projects = [dep.parent / f"project{i}" for i in range(5)]
+            for project in projects:
+                project.mkdir()
+                doc, src = semantic_project(project, "../dep.eidos")
+                pos = {"line": 0, "character": src.index("target") + 1}
+                point = call("textDocument/definition", {"textDocument": doc, "position": pos})
+                self.assertEqual(point["uri"], dep.as_uri())
+            self.assertEqual(mode(dep), "unchanged")
+            self.assertIn("miss", [mode(project) for project in projects])
 
     def test_virtual_documents_do_not_block_existing_build_output(self):
         path, output = self.root / "input.eidos", self.root / "result.ll"

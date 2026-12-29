@@ -220,7 +220,10 @@ standard :: Project.Loaded ->{IO} bool {
 pub prepare :: bool -> Sessions -> Text -> Project.Loaded ->{IO} Snapshot {
     (timed, Sessions(old), root, project) => {
         last := match (Dict.get(old, root)) {
-            (Some(Ok(Snapshot(_, _, revision)))) => revision,
+            // Resolving a link can change module navigation without changing a byte.
+            (Some(Ok(Snapshot(before, _, revision)))) if (
+                map(Project.unitPath, Project.files(before)) == map(Project.unitPath, Project.files(project))
+            ) => revision,
             (_) => cold(),
         };
         prior := last.cache;
@@ -270,20 +273,17 @@ pub includes :: Text -> Snapshot -> bool {
     (path, snapshot) => Array.any(u => Project.unitPath(u) == path, units(snapshot)),
 }
 
-// Protect open workspaces from eviction, while bounding the number of
-// inactive projects a long-lived command client can accumulate.
-pub remember :: Array(Text) -> Sessions -> Text -> Snapshot -> Sessions {
+// Keep the workspaces that own open files. Sharing an open dependency
+// does not pin every project which has queried that dependency.
+pub remember :: Array(Text) -> Sessions -> Text -> Snapshot ->{IO} Sessions {
     (open, Sessions(items), path, snapshot) => {
-        stale := fn(k) {
-            match (Dict.get(items, k)) {
-                (Some(Ok(project))) => !Array.any(file => includes(file, project), open),
-                (_) => true,
-            }
-        };
         trimmed := match (size(items) >= 4 && !items.contains(path)) {
-            (true) => match (Array.find(stale, Dict.keys(items))) {
-                (None) => items,
-                (Some(k)) => Dict.remove(items, k),
+            (true) => {
+                pinned := Items.set(Items.concat(open, Array.mapIndexed(fn(_, file) { LspPath.root(file) }, open)));
+                match (Array.find(key => !Set.contains(pinned, key), Dict.keys(items))) {
+                    (None) => items,
+                    (Some(k)) => Dict.remove(items, k),
+                }
             },
             (false) => items,
         };
