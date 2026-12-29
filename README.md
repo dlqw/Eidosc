@@ -13,11 +13,11 @@
 
 **Write less code to express the rules of your program.** The compiler infers types when the evidence is sufficient and checks that every case is covered. The standard library handles traversal and data conversion. You decide which inputs are valid and how to handle failures.
 
-In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [Eidos 1.10.0 language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
+In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
 
 This repository contains the [self-hosted Eidos compiler](compiler), [native runtime](runtime/native), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
 
-[Download the Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. [Activate the SDK](docs/en/compiler.md#use-the-standalone-sdk) to use the interpreter. You can also [rebuild the runtime and compiler](docs/en/compiler.md#rebuild-with-eidos) with LLVM and LLD.
+[Download the Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. [Activate the SDK](docs/en/compiler.md#use-the-standalone-sdk) to use the interpreter. To try examples marked 1.11.0, [build the development compiler and runtime](docs/en/compiler.md#rebuild-with-eidos) from this checkout with LLVM and LLD.
 
 After an edit, run `eidosc check .` again. The [checker](docs/en/compiler.md#measuring-checks-and-memory-use) can reuse a successful check across processes. Add `--cache-stats` to see what it reused. To see where the compiler eliminated a temporary array, run `eidosc build examples/inventory --offline --performance-report`. The [report](docs/en/compiler.md#locate-costs-in-source-code) points to the fold over the input lines.
 

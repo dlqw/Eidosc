@@ -1,6 +1,6 @@
 # Eidos standard library
 
-This reference includes the Eidos 1.10.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a declaration in your SDK.
+Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. To check a runtime function in your SDK, run [`eidosc type`](compiler.md#run-a-source-file) with `--entry` from a project. The compiler defines [`Syntax` operations](../../compiler/src/stage.eidos) separately for macros.
 
 The [prelude](../../src/prelude.eidos) defines `Option(a)` as `None` or `Some(a)`, `Result(e, a)` as `Err(e)` or `Ok(a)`, and `List(a)` as `Nil` or `Cons(a, List(a))`. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces `E401`.
 
@@ -585,7 +585,7 @@ Float.fromBits64 :: u64 -> f64
 
 [FloatFormat](../../stdlib/float_format.eidos) converts signed decimal or hexadecimal input directly to little-endian bytes. For example, `FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` returns `Ok` with a one followed by nine zero bytes. Use `encodeRatio` for a quotient of two signed `BigInt.BigInt` values. A zero denominator produces `Err(DivisionByZero)`. The encoder rounds once, after selecting the destination precision.
 
-```eidos
+```text
 FloatFormat.DivisionByZero :: FloatFormat.Error
 FloatFormat.Format :: i32 -> i32 -> i32 -> bool -> FloatFormat.Format
 FloatFormat.InvalidFormat :: FloatFormat.Error
@@ -1055,7 +1055,7 @@ The [synchronization example](../../examples/standalone.eidos) uses an atomic co
 
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
 
-Use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
+With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
 
 For an unclaimed result, `release` runs once on the calling thread after the worker exits and before the scope returns. This includes an error returned by `body` and a result that arrives after `Async.cancelResource(task)` requests cancellation. Cancellation is cooperative. If starting the task fails, you receive `SpawnFailed` and none of the three callbacks runs.
 
@@ -1284,6 +1284,8 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 Inside a macro, `literalText` and `literalInteger` extract a text or `i32` literal when present. `letIn` introduces a local binding. A type-directed macro can examine constructors with `variantsOf`. A deriver can inspect validation annotations with `fieldRules`. See [macros](macros.md) for examples.
 
+The 1.11.0 development compiler adds `Syntax.matchPattern`. It constructs a function that evaluates the supplied fallback if the pattern fails. See [filtering with `case`](macros.md#skip-elements-that-do-not-match).
+
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
@@ -1308,6 +1310,7 @@ Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.literalInteger :: Syntax(Expr) -> Option(i32)
 Syntax.literalText :: Syntax(Expr) -> Option(Text)
+Syntax.matchPattern :: (Syntax(Pattern), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
 Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))

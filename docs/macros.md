@@ -72,7 +72,7 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 
 ## 视图怎样判断上次的结果能否复用
 
-`@tracked(view)` 会根据视图读取的字段生成一个检查函数。我们先用原模型计算视图，再把新模型传给检查函数。
+[1.11.0 开发版编译器](compiler.md#我们怎样用-eidos-重建编译器)已经提供了 `@tracked` 和 `@trackedExplain`。`@tracked(view)` 会根据视图读取的字段生成一个检查函数。我们先用原模型计算视图，再把新模型传给检查函数。
 
 ```text
 Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
@@ -115,7 +115,7 @@ main :: () {
 
 ## 怎样跳过不匹配的元素
 
-开发者可以在 `@collect` 的生成器中用 `case` 筛选匹配的元素。
+使用[1.11.0 开发版编译器](compiler.md#我们怎样用-eidos-重建编译器)时，我们可以在 `@collect` 的生成器中用 `case` 筛选匹配的元素。如果我们正在使用 1.10.0，就可以改用 `Array.filterMap` 和 `match`。
 
 ```eidos
 main :: () {
@@ -141,7 +141,7 @@ main :: () {
 | `Syntax.lambda(name, body)` | 求值器会使用传入的标识符为匿名函数引入一个参数。 |
 | `Syntax.parsePattern(input)` | 1.6.0 的解析器会把完整的词法树解析成 `Syntax(Pattern)`，并且会拒绝多余的词法单元。 |
 | `Syntax.bindPattern(pattern, body)` | 1.6.0 的求值器会构造一个接收单个参数的匿名函数。模式中的名字会在函数体中生效。 |
-| `Syntax.matchPattern((pattern, body), fallback)` | 求值器会构造单参数函数。匹配成功时，函数会用绑定的名字计算 `body`。匹配失败时，函数会计算 `fallback`。 |
+| `Syntax.matchPattern((pattern, body), fallback)` | 1.11.0 开发版的求值器会构造单参数函数。匹配成功时，函数会用绑定的名字计算 `body`。匹配失败时，函数会计算 `fallback`。 |
 
 因为 `@pair` 只会在最外层分割输入，所以 `@do` 内部的分号会被保留。随后，[标准库中的顺序绑定宏](../stdlib/syntax.eidos)会收集绑定行，再从最后一行开始构造 `bind` 调用。运行时，具体的协议实现会决定是否执行后续计算。
 

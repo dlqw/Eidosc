@@ -1,6 +1,6 @@
 # The Eidos compiler
 
-Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. The optional `--emit rust` backend still generates Rust source.
+Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. Run `eidosc --version` to check which compiler is active. For examples marked 1.11.0, [build the development compiler](#rebuild-with-eidos) from this checkout. The optional `--emit rust` backend still generates Rust source.
 
 ## Use the standalone SDK
 
@@ -46,7 +46,7 @@ With no arguments, `check`, `interpret`, `run`, `type`, `deps`, `ir`, `expand`, 
 
 Run `eidosc doctor --check-native` to check native compilation and linking. After the SDK checks pass, the compiler prints the configured tools, compiles a built-in example and links a standalone executable in a temporary directory. It skips the build cache and removes the files afterwards. It never loads the current project or runs the executable.
 
-This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version.
+This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version. With 1.10.0, omit `--incremental` when using `--debug`.
 
 For a missing tool, check `PATH` and the `OPT`, `LLC` and linker overrides. Windows uses `LLD_LINK` and Linux uses `LD_LLD`. If the Windows linker cannot find import libraries such as `kernel32.lib`, check that `LIB` includes the Windows SDK's x64 library directory.
 
@@ -105,7 +105,7 @@ The second command edits the project's source files. It can insert a missing sem
 
 #### Simplify patterns and field operations
 
-Starting with Eidos 1.11.0, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
+In the 1.11.0 development build, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
 
 ```sh
 eidosc simplify . --check
@@ -150,7 +150,23 @@ On Linux, use the path to `bin/eidosc`, replace `win64` with `linux-x64` or `lin
 
 The script compares the second and third builds and checks the compiler project. Use `stage3/eidosc` on Linux.
 
-To use the rebuilt compiler, set `EIDOS_SYSROOT` to the repository root and `EIDOS_RUNTIME_ROOT` to the `runtime` directory inside the build output. That directory contains the runtime object for your host and its manifest. Run `doctor` with the rebuilt compiler to check both paths.
+After a successful build, select the development compiler in the current shell. From the repository root, use the absolute output path for `$out`. The `runtime` directory contains the host runtime object and its manifest. Check that `eidosc --version` reports 1.11.0 and that `doctor` finds the rebuilt runtime.
+
+```powershell
+$compiler = Join-Path $out "stage3/eidosc.exe"
+$env:EIDOS_SYSROOT = $PWD.Path
+$env:EIDOS_RUNTIME_ROOT = Join-Path $out "runtime"
+$env:PATH = "$out\stage3;$env:PATH"
+eidosc --version
+eidosc doctor
+```
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$out/runtime"
+export PATH="$out/stage3:$PATH"
+eidosc --version
+eidosc doctor
+```
 
 To run a standalone SDK from another directory, set `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` to the SDK root. The first locates source files, LLVM fragments and templates for `--emit rust`. The second locates the runtime objects and `manifest.json`. Running Rust output also requires `rustc`.
 
@@ -243,7 +259,7 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 
 ## Measure large value copies and main-thread stack usage
 
-With Eidos 1.11.0 or later, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
+With the 1.11.0 development compiler, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
 
 ```sh
 eidosc run style.eidos --offline --runtime-metrics
@@ -347,6 +363,14 @@ By default, `build` optimizes the whole program. For cached projects with multip
 
 Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
 
+```sh
+eidosc check examples/inventory --offline --explain-cache
+eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
+eidosc run examples/inventory --offline --no-incremental
+```
+
+### Debug builds and parallel compilation in 1.11.0
+
 Run `eidosc build . --debug --incremental --cache-stats` to check reuse in a debug build. If the compiler reuses all object files directly, the output may omit function counts. Debug and optimized builds have separate caches. Debug builds do not support `--adaptive`.
 
 When the compiler reuses a specialization plan, `plannedInstances` counts all instances in the plan and `reusedInstances` counts those it restored. The `reusedLlvmFunctions` and `generatedLlvmFunctions` fields count LLVM functions reused and regenerated. If you only move source lines, the compiler may reprocess the affected instances while reusing their LLVM function bodies.
@@ -362,12 +386,6 @@ Use `--timings` on whole-program executables to distinguish skipped work from la
 Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel. At level `3`, with at least 8 MiB of LLVM IR and no required SIMD checks, the compiler performs global cleanup and inlining first. It then partitions the bitcode and runs optimization and code generation on the partitions in parallel. Timings separate `llvmPreOpt`, `llvmSplit` and `llvmOpt`. Other parallel builds complete optimization before splitting. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
 
 Parallel code generation requires an optimized LLVM executable. It excludes `--incremental`, `--adaptive`, `--sanitize`, `--function-report` and `--vector-report`.
-
-```sh
-eidosc check examples/inventory --offline --explain-cache
-eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
-eidosc run examples/inventory --offline --no-incremental
-```
 
 ## Inspect generated instructions
 

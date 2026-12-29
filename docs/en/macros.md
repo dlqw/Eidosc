@@ -72,7 +72,7 @@ An expression macro receives unevaluated syntax. For a literal, `duplicate` emit
 
 ## Reuse a view after a model change
 
-`@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
+Use the [1.11.0 development compiler](compiler.md#rebuild-with-eidos) for `@tracked` and `@trackedExplain`. `@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
 
 ```text
 Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
@@ -115,7 +115,7 @@ The first check returns an empty array, so you can reuse the result. The second 
 
 ## Skip elements that do not match
 
-Use `case` in an `@collect` generator to filter by pattern.
+With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `case` in an `@collect` generator to filter by pattern. In 1.10.0, use `Array.filterMap` with `match`.
 
 ```eidos
 main :: () {
@@ -141,7 +141,7 @@ The [parser](../../compiler/src/lexer.eidos) balances delimiters and preserves s
 | `Syntax.lambda(name, body)` | Construct a function with the given binding and body. |
 | `Syntax.parsePattern(input)` | In 1.6.0, parse the complete token tree as `Syntax(Pattern)` and reject trailing tokens. |
 | `Syntax.bindPattern(pattern, body)` | Construct a single-argument lambda whose parameter binds the names of the pattern in its body. |
-| `Syntax.matchPattern((pattern, body), fallback)` | Construct a unary function that evaluates `body` with the pattern bindings on success and `fallback` on failure. |
+| `Syntax.matchPattern((pattern, body), fallback)` | In 1.11.0, construct a unary function that evaluates `body` with the pattern bindings on success and `fallback` on failure. |
 
 The example's `@pair` ignores separators inside `@do`. The [sequential binding macro](../../stdlib/syntax.eidos) then constructs `bind` calls from the last line backward. The selected protocol implementation determines whether later computations run.
 

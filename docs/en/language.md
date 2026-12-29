@@ -104,7 +104,7 @@ firstOr :: match {
 
 `::` binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, `match` lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.
 
-Use `2..` in a positional pattern to discard exactly two slots, just like `_, _`. The count is mandatory because a curried function can return a function.
+With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `2..` in a positional pattern to discard exactly two slots, just like `_, _`. The count is mandatory because a curried function can return a function.
 
 ```text
 keep :: (2.., value, 3..) => value;
@@ -275,6 +275,8 @@ Eidos evaluates the callee first, then arguments from left to right. Each comple
 Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the [memory report](compiler.md#closures-and-node-reuse).
 
 ### Use fields as callbacks
+
+The examples from here through [relative field updates](#update-fields-relative-to-their-original-values) use the [1.11.0 development compiler](compiler.md#rebuild-with-eidos). With 1.10.0, use explicit parameters, `match` and ordinary field assignments.
 
 Write `.artist.name` for `t => t.artist.name`. All leading dots in a single expression refer to the same input.
 
