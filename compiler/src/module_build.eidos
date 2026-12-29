@@ -302,13 +302,47 @@ verify :: Text -> Text -> Text -> BuildStore.Store -> (() -> Array(Text)) ->{IO}
     },
 }
 
+// For a small debug edit, read and render the expected source units
+// while the other objects are being copied into the build directory.
+// Do not write that LLVM input until the actual checksum-verified set
+// agrees exactly. A concurrent eviction needs a different set of bodies.
+probeUnits :: bool -> Artifact.Config -> Text -> Array(Option(BuildStore.Piece)) -> usize ->
+    (Array(bool) -> bool ->{IO} Option(Text)) ->{IO} Result(Driver.Failure, (Array(Option(Built)), Option(Text))) {
+    (debug, config, dir, prior, groups, render) => {
+        read := fn() { readBatch(2, probe(config, dir), Items.indexed(prior)) };
+        match (debug && groups >= 8 && size(prior) > groups) {
+            (true) => {
+                common := size(prior) - groups;
+                missing := map(x => x == None, prior);
+                count := size(filter(x => x, missing));
+                match (count > 0 && count * 4 < groups && !Array.any(x => x, Array.take(common, missing))) {
+                    (true) => match (Async.withTask(fn(_) { read() }, fn(task) {
+                        preview := render(Array.drop(common, missing), common == 2);
+                        result := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                        found := result?;
+                        match (map(x => x == None, found) == missing) {
+                            (true) => Ok((found, preview)),
+                            (false) => Ok((found, None)),
+                        }
+                    })) {
+                        (Ok(result)) => result,
+                        (Err(_)) => Ok((read()?, None)),
+                    },
+                    (false) => Ok((read()?, None)),
+                }
+            },
+            (false) => Ok((read()?, None)),
+        }
+    },
+}
+
 // Object probes can leave private temporary files even if the verifier
 // fails. Keep them under the same cleanup as the compilation jobs.
-prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> LlvmParts.Plan -> Option(u64) ->
+prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> LlvmParts.Plan -> bool -> Option(u64) ->
     {IO} Result(Driver.Failure, Option((Context, Array(Text), Text))) {
     (Context(Tools(dir, ll, whole, opt, llc, switches, args), config, tools, extract, _),
-        receipt, files, jobs, LlvmParts.Plan(groups, fingerprints, alternate, render, _), start) => {
-        (keys, previous, required) := match (BuildStore.indexed(receipt)) {
+        receipt, files, jobs, LlvmParts.Plan(groups, fingerprints, alternate, render, _), debug, start) => {
+        (keys, previous, required, preview) := match (BuildStore.indexed(receipt)) {
             (true) => {
                 keys := fingerprints();
                 probing := BuildTime.phase(start, "fingerprints");
@@ -317,7 +351,7 @@ prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> L
                     (true) => prior,
                     (false) => [],
                 };
-                found := readBatch(2, probe(config, dir), Items.indexed(usable))?;
+                (found, ready) := probeUnits(debug, config, dir, usable, size(groups), render)?;
                 _ := BuildTime.phase(probing, "probe");
                 missing := map(x => x == None, found);
                 needed := match (missing.at(0)) {
@@ -325,9 +359,9 @@ prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> L
                         Array.drop(size(jobs) - size(groups), missing),
                     (_) => [],
                 };
-                Ok((Some(keys), found, needed))
+                Ok((Some(keys), found, needed, ready))
             },
-            (false) => Ok((None, [], [])),
+            (false) => Ok((None, [], [], None)),
         }?;
         reducing := BuildTime.start(start != None);
         setup := Tools(dir, ll, whole, opt, llc, switches, args);
@@ -343,7 +377,10 @@ prepare :: Context -> BuildStore.Store -> Array((Text, Text)) -> Array(Job) -> L
         match (keys) {
             (Some(items)) if (size(previous) == size(jobs) && Array.all(x => x != None, previous)) =>
                 Ok(Some((ctx, items, "reuse"))),
-            (_) => match (render(required, savedStrings)) {
+            (_) => match (match (preview) {
+                (Some(text)) => Some(text),
+                (None) => render(required, savedStrings),
+            }) {
                 (None) => Ok(None),
                 (Some(text)) => {
                     write(ll, concat(["source_filename = \"eidos.incremental\"\n", text]))?;
@@ -392,7 +429,8 @@ compilePlan :: Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Artifact.Confi
         setup := Tools(dir, ll, whole, opt, llc, switches, args);
         start := Context(setup, config, tools, extract, []);
         plan := LlvmParts.Plan(groups, fingerprints, alternate, render, memo);
-        result := match (prepare(start, receipt, files, jobs, plan, before)) {
+        debug := flags.contains("--debug") || flags.contains("-g");
+        result := match (prepare(start, receipt, files, jobs, plan, debug, before)) {
             (Err(error)) => Err(error),
             (Ok(None)) if (read) => {
                 cleanup(dir, Items.indices(jobs));

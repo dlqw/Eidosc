@@ -28,13 +28,36 @@ pub publish :: BuildStore.Store -> Text -> Update ->{IO} () {
     (_, _, _) => (),
 }
 
-load :: Option(Text) -> Text -> Text ->{IO} Option((Dict.Map(Text, Text), bool)) {
+// Decode in parallel with name resolution only after checking both files'
+// receipts. Eligibility still depends on the current module key, signatures,
+// and the set of changed callees computed by the foreground type checker.
+Entry :: union { Entry(Text, Option(Array((Text, Ir.Body)))) }
+pub Archive :: opaque union { Archive(Text, Text, Text, Dict.Map(Text, Entry)) }
+
+pub load :: Option(Text) -> Text -> Text ->{IO} Option(Archive) {
     (None, _, _) => None,
     (Some(path), scope, expected) => {
         (receipt, data) := CheckStore.signed(concat([path, ".ir"]), scope, 134217728)?;
         rows := IrCodec.unpack(data)?;
-        table := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
-        Some((table, receipt == expected))
+        table := fold(match {
+            (m, (k, v)) => {
+                decoded := match (receipt == expected && k != "") {
+                    (true) => IrCodec.decode(v),
+                    (false) => None,
+                };
+                Dict.insert(m, k, Entry(v, decoded))
+            },
+        }, Dict.empty(), rows);
+        Some(Archive(path, scope, receipt, table))
+    },
+}
+
+archive :: Option(Text) -> Text -> Text -> Option(Archive) ->{IO} (Dict.Map(Text, Entry), bool) {
+    (Some(path), key, prior, Some(Archive(source, scope, receipt, table))) if (path == source && key == scope) =>
+        (table, receipt == prior),
+    (path, key, prior, _) => match (load(path, key, prior)) {
+        (Some(Archive(_, _, receipt, table))) => (table, receipt == prior),
+        (None) => (Dict.empty(), false),
     },
 }
 
@@ -102,9 +125,12 @@ stable :: (Text, Typed.Definition) -> bool {
         !Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.Quote, node),
 }
 
-restore :: Catalog.World -> bool -> Set.Set(Text) -> Array((Text, Typed.Definition)) -> Text -> Option(Dict.Map(Text, Ir.Body)) {
-    (world, verified, changed, defs, data) => {
-        rows := IrCodec.decode(data)?;
+restore :: Catalog.World -> bool -> Set.Set(Text) -> Array((Text, Typed.Definition)) -> Entry -> Option(Dict.Map(Text, Ir.Body)) {
+    (world, verified, changed, defs, Entry(data, decoded)) => {
+        rows := match (decoded) {
+            (Some(items)) => Some(items),
+            (None) => IrCodec.decode(data),
+        }?;
         bodies := fold(match { (m, (k, v)) => Dict.insert(m, k, v) }, Dict.empty(), rows);
         complete := Array.all(match {
             ((key, d)) => match (Dict.get(bodies, key)) {
@@ -143,14 +169,15 @@ compileOne :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definitio
     },
 }
 
-compile :: BuildTypes.Update -> Catalog.World -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> (Text, Array((Text, Typed.Definition))) -> Result(Driver.Failure, Unit) {
+compile :: BuildTypes.Update -> Catalog.World -> Dict.Map(Text, Entry) -> bool -> Set.Set(Text) -> (Text, Array((Text, Typed.Definition))) -> Result(Driver.Failure, Unit) {
     (types, world, previous, verified, changed, (path, defs)) => {
         key := match (Array.all(stable, defs)) {
             (true) => moduleKey(types, path, defs),
             (false) => "",
         };
         old := match (Dict.get(previous, key)) {
-            (Some(data)) if (key != "") => Option.map(bodies => Unit(key, data, bodies, true), restore(world, verified, changed, defs, data)),
+            (Some(Entry(data, decoded))) if (key != "") => Option.map(bodies => Unit(key, data, bodies, true),
+                restore(world, verified, changed, defs, Entry(data, decoded))),
             (_) => None,
         };
         match (old) {
@@ -176,14 +203,15 @@ versions :: Array(Unit) -> Dict.Map(Text, Text) {
     },
 }
 
-pub lower :: Resolve.Program -> bool -> BuildStore.Store -> Text -> BuildTypes.Update -> Groups.Checked ->{IO} Result(Driver.Failure, (Ir.Module, Update)) {
-    (_, _, BuildStore.Off, _, _, checked) => Ok((Lower.build(checked)?, Skip)),
-    (program, timed, BuildStore.Slot(_, _, journal, _, _), key, types, Groups.Checked(world, defs)) => {
+pub lower :: Resolve.Program -> bool -> BuildStore.Store -> Text -> BuildTypes.Update -> Groups.Checked ->
+    Option(Archive) ->{IO} Result(Driver.Failure, (Ir.Module, Update)) {
+    (_, _, BuildStore.Off, _, _, checked, _) => Ok((Lower.build(checked)?, Skip)),
+    (program, timed, BuildStore.Slot(_, _, journal, _, _), key, types, Groups.Checked(world, defs), input) => {
         before := BuildTime.start(timed);
         checked := Groups.Checked(world, defs);
         (prior, saved, changed) := BuildTypes.verified(types);
         path := BuildStore.analysis(journal);
-        (previous, verified) := load(path, key, prior) orelse (Dict.empty(), false);
+        (previous, verified) := archive(path, key, prior, input);
         proof := match (verified) { (true) => saved, (false) => "" };
         modules := Array.groupBy(source, Dict.entries(defs));
         loaded := Array.tryMap(compile(types, world, previous, verified, changed), modules);

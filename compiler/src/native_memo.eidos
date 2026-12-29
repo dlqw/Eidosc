@@ -135,7 +135,7 @@ debugBinding :: Array(u8) -> Ir.Binding -> Array(u8) {
         writeBinary(out, Ir.Binding(block, prior, r, name, 0)),
 }
 
-bodyHash :: bool -> Ir.Body -> Text {
+pub bodyHash :: bool -> Ir.Body -> Text {
     (false, b) => NativeProof.hash(b),
     (true, b) => Digest.hex(Digest.hash(array(debugBinding, IrCodec.behavior([], b), Ir.bindings(b)))),
 }
@@ -366,15 +366,16 @@ pub privateBody :: Text -> Text -> bool {
 
 pub State :: union { State(Llvm.Unit, Array(EmitLog.Step), Dict.Map(usize, Text)) }
 
-// Ordinary definitions and borrowed workers have one scope each. Builtin
-// helpers use no source annotations. Only a fully planned debug build can
-// reconstruct scopes, because the sparse optimized plan can omit bodies.
-refresh :: Option(Llvm.Context) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((), Llvm.Unit) {
-    (Some(ctx), source, Llvm.Unit(defs, names, todo, info, trace, log), events) if (source != "") =>
+// A sparse debug plan carries a verified description of every scope.
+// A full plan can recover the same descriptions from its bodies directly.
+pub Debug :: alias (Llvm.Context, DebugFlow.Scopes);
+
+refresh :: Option(Debug) -> Text -> Llvm.Unit -> Array((Text, Text)) -> Result((), Llvm.Unit) {
+    (Some((ctx, scopes)), source, Llvm.Unit(defs, names, todo, info, trace, log), events) if (source != "") =>
         match (Array.find(match { ((tag, _)) => Text.startsWith("g", tag) }, events)) {
             (Some((tag, ids))) => {
                 symbol := Text.slice(tag, 1, Text.byteLength(tag)) orelse "";
-                next := Option.toResult((), DebugFlow.refresh(ctx, source, symbol, ids, info))?;
+                next := Option.toResult((), DebugFlow.refresh(ctx, scopes, source, symbol, ids, info))?;
                 Ok(Llvm.Unit(defs, names, todo, next, trace, log))
             },
             (None) => Ok(Llvm.Unit(defs, names, todo, info, trace, log)),
@@ -382,7 +383,7 @@ refresh :: Option(Llvm.Context) -> Text -> Llvm.Unit -> Array((Text, Text)) -> R
     (_, _, unit, _) => Ok(unit),
 }
 
-replay :: Option(Llvm.Context) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
+replay :: Option(Debug) -> (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->
     Set.Set(Text) -> Array((Text, Text)) -> State -> EmitLog.Step -> Result((), State) {
     (debug, _, dirty, _, State(unit, steps, edits), EmitLog.Step(i, name, source, mask, events))
         if (source == "" || !Set.contains(dirty, source)) => {
@@ -433,7 +434,7 @@ pub stored :: Text -> Text -> Option(Snapshot) ->{IO} Option((Text, Image)) {
     },
 }
 
-pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Llvm.Context) ->
+pub restore :: Plan -> Option(Snapshot) -> Llvm.Code -> Option(Debug) ->
     (Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code)) ->{IO}
     Option((Llvm.Code, Array(LlvmParts.Group), Update)) {
     (Disabled, _, _, _, _) => None,

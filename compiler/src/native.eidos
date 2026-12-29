@@ -498,11 +498,12 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
     (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, requested, previous) => {
         before := BuildTime.start(timed);
         free := mode == Free || mode == RuntimeImage;
-        // A sparse plan lacks the current bindings and source locations.
-        // Debug builds use the complete plan before restoring LLVM bodies.
-        (store, prior) := match (DebugMeta.enabled(debug)) {
-            (true) => (NativeMemo.Off, Cold),
-            (false) => (requested, previous),
+        // A debug proof covers source offsets as well as behavior. Keep
+        // the resident optimizer's location-free input out of this path.
+        store := requested;
+        prior := match (DebugMeta.enabled(debug)) {
+            (true) => Cold,
+            (false) => previous,
         };
         loaded := match (prior) { (Prior(_, input)) => input, (Cold) => NativeProof.later() };
         (result, snapshot) := NativeProof.alongside(before, store, loaded, fn() {
@@ -535,6 +536,14 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             (Some((NativeProof.Prepared(p, storage, loans, selected, memo, proof, route), prior))) => {
                 sparse := Llvm.Context(p, storage, target, free, mode == RuntimeImage, loans, selected, wide);
                 recovered := match (route) {
+                    (None) if (DebugMeta.enabled(debug)) => {
+                        scopes := NativeProof.scopes(proof);
+                        match (!Dict.isEmpty(scopes) && isEmpty(SimdSource.requirements(p))) {
+                            (true) => NativeMemo.restore(memo, prior, runtime, Some((sparse, scopes)), body(sparse)),
+                            (false) => None,
+                        }
+                    },
+                    (Some(_)) if (DebugMeta.enabled(debug)) => None,
                     (None) => NativeMemo.restore(memo, prior, runtime, None, body(sparse)),
                     (Some((old, order, changedCalls))) => match (match (memo) {
                         (NativeMemo.Plan(_, current, _)) if (old == current && Set.isEmpty(changedCalls)) =>
@@ -621,9 +630,10 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
         // fragment loading and rebasing do not preserve that order.
         annotated := DebugMeta.enabled(debug);
         sparse := match (annotated) { (true) => NativeMemo.Off, (false) => store };
-        current := match (annotated) { (true) => Some(ctx), (false) => None };
+        current := match (annotated) { (true) => Some((ctx, Dict.empty())), (false) => None };
         cache := NativeMemo.plan(store, ctx, needs, annotated);
-        proof := NativeProof.capture(sparse, cache, optimized, plan, loans, selected);
+        proof := NativeProof.capture(store, cache, optimized, plan, loans, selected,
+            match (annotated) { (true) => Some(storage), (false) => None });
         restored := match (NativeMemo.restore(cache, None, runtime, current, body(ctx))) {
             (Some(result)) => Some(result),
             (None) => rebase(sparse, cache, proof, ctx, runtime),
@@ -780,7 +790,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
             (true) => prefix,
             (false) if ((mode == Program || mode == EntryOnly) && isEmpty(needs)) => {
                 pruning := BuildTime.start(timed);
-                (text, removed, bytes) := LlvmParts.whole(prefix, chunks, suffix);
+                (text, removed, bytes) := LlvmParts.whole(prefix, chunks, DebugMeta.render(suffix, Dict.empty()));
                 _ := BuildTime.phase(pruning, "reachability");
                 _ := match (timed) {
                     (true) => Console.errorText(Text.concat([
@@ -790,7 +800,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                 };
                 text
             },
-            (false) => Text.concat([prefix, Text.concat(chunks), suffix]),
+            (false) => Text.concat([prefix, Text.concat(chunks), DebugMeta.render(suffix, Dict.empty())]),
         };
         archive := NativeMemo.storage(update);
         Ok((

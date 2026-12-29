@@ -182,29 +182,48 @@ pub references :: State -> usize -> Text {
         Text.fromBytes(localIds(xs, scope, [])) orelse "",
 }
 
-pub finish :: State -> bool -> (Text, Array((Text, Text))) {
-    (State(Nodes(0, _, _, _, _, _), _, _), _) => ("", []),
+// Each scope owns its locations and variables exclusively. Only its
+// DISubprogram is referenced by the signature of an unreachable stub.
+// Shared nodes (owner zero) never depend on function-local nodes.
+pub Metadata :: opaque union { Complete(Text), Sections(Text, Array((Text, Text, Text))) }
+
+pub render :: Metadata -> Dict.Map(Text, bool) -> Text {
+    (Complete(text), _) => text,
+    (Sections(header, parts), stubs) => concat([header, concat(map(match {
+        (("", _, text)) => text,
+        ((id, scope, text)) => match (Dict.get(stubs, id)) {
+            (None) => text,
+            (Some(true)) => scope,
+            (Some(false)) => "",
+        },
+    }, parts))]),
+}
+
+pub finish :: State -> bool -> (Metadata, Array((Text, Text))) {
+    (State(Nodes(0, _, _, _, _, _), _, _), _) => (Complete(""), []),
     (State(Nodes(_, xs, edits, owners, _, _), _, _), split) => {
         header := "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n";
         nodes := List.toArray(List.reverse(xs));
         lines := map(match {
             ((i, _, s)) => concat(["!", show(i), " = ", Dict.get(edits, i) orelse s, "\n"]),
         }, nodes);
-        hashes := match (split) {
+        match (split) {
             (true) => {
                 byScope := Array.groupBy(match { ((owner, _)) => owner }, Array.zip(
                     map(match { ((_, owner, _)) => owner }, nodes), lines
                 ));
-                map(match {
+                (parts, hashes) := Array.unzip(map(match {
                     ((owner, entries)) => {
-                        text := concat(map(match { ((_, line)) => line }, entries));
-                        (Dict.get(owners, owner) orelse "", RegistryFiles.digest(text))
+                        body := map(match { ((_, line)) => line }, entries);
+                        text := concat(body);
+                        id := match (owner) { (0) => "", (_) => show(owner) };
+                        ((id, body.at(0) orelse "", text), (Dict.get(owners, owner) orelse "", RegistryFiles.digest(text)))
                     },
-                }, byScope).append(("", RegistryFiles.digest(header)))
+                }, byScope));
+                (Sections(header, parts), hashes.append(("", RegistryFiles.digest(header))))
             },
-            (false) => [],
-        };
-        (concat([header, concat(lines)]), hashes)
+            (false) => (Complete(concat([header, concat(lines)])), []),
+        }
     },
 }
 

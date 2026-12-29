@@ -347,7 +347,9 @@ By default, `build` optimizes the whole program. For cached projects with multip
 
 Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
 
-Run `eidosc build . --debug --incremental --cache-stats` to check object reuse in a debug build. When the compiler processes functions, `reusedLlvmFunctions` and `generatedLlvmFunctions` count the LLVM functions it reused and regenerated. Debug and optimized builds have separate caches. Debug builds do not support `--adaptive`.
+Run `eidosc build . --debug --incremental --cache-stats` to check reuse in a debug build. If the compiler reuses all object files directly, the output may omit function counts. Debug and optimized builds have separate caches. Debug builds do not support `--adaptive`.
+
+When the compiler reuses a specialization plan, `plannedInstances` counts all instances in the plan and `reusedInstances` counts those it restored. The `reusedLlvmFunctions` and `generatedLlvmFunctions` fields count LLVM functions reused and regenerated. If you only move source lines, the compiler may reprocess the affected instances while reusing their LLVM function bodies.
 
 Appending a comment at the end of a file can reuse verified objects directly if code positions and other build inputs stay the same. Add `--explain-cache` to see why. If a comment changes line numbers, the compiler updates the affected debug information.
 

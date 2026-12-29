@@ -60,9 +60,22 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
         (state, On(id, loc, points, starts, ends, slots)),
         Ir.Binding(block, prev, r, name, at)
     ) if (live.contains(r) && !startsWith("#", name)) => {
-        (step, desc) := DebugTypes.describe(storage, [], state, physical(r))?;
+        (done, ids) := variable(storage, state, source, scope, file, (name, at, physical(r)))?;
+        plan := On(id, loc, points, starts, ends, slots);
+        match (ids) {
+            (None) => Ok((done, plan)),
+            (Some((var, site))) => Ok((done, markers(frame, live, block, prev, r, var, site, plan))),
+        }
+    },
+    (_, pair, _) => Ok(pair),
+}
+
+variable :: Storage.Context -> DebugMeta.State -> Source.Buffer -> usize -> usize -> (Text, usize, Ty.Type) ->
+    Result(Ir.Error, (DebugMeta.State, Option((usize, usize)))) {
+    (storage, state, source, scope, file, (name, at, t)) => {
+        (step, desc) := DebugTypes.describe(storage, [], state, t)?;
         match {
-            (0) => Ok((step, On(id, loc, points, starts, ends, slots))),
+            (0) => Ok((step, None)),
             (_) => {
                 (line, col) := Source.position(source, at);
                 (next, var) := DebugMeta.local(
@@ -85,12 +98,10 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                     )
                 );
                 (done, site) := DebugMeta.location(next, scope, line, col);
-                Ok((done, markers(frame, live, block, prev, r, var, site,
-                    On(id, loc, points, starts, ends, slots))))
+                Ok((done, Some((var, site))))
             },
         }(DebugMeta.bits(desc))
     },
-    (_, pair, _) => Ok(pair),
 }
 
 markers :: Option(Llvm.Frame) -> Set.Set(usize) -> usize -> Option(usize) -> usize ->
@@ -212,13 +223,67 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
     },
 }
 
+// Replay needs offsets and physical types of live variables, never a
+// serialized instruction or a metadata number from the previous program.
+@derive(BinaryCodec)
+pub Sites :: union { Sites(Text, usize, Array(usize), Array((Text, usize, Ty.Type))) }
+
+pub Scopes :: alias Dict.Map(Text, Sites);
+
+pub remember :: Storage.Context -> Ir.Module -> Scopes -> Text -> NativeLoans.Info -> Scopes {
+    (storage, m, scopes, name, NativeLoans.Info(NativePlan.Definition(_, NativePlan.Instance(k, _, _), b), _, _, _)) => {
+        ops := TailCalls.code(b);
+        live := fold(match {
+            (seen, Ir.Instruction(_, r, _, _, false)) => Set.insert(seen, r),
+            (seen, _) => seen,
+        }, Items.set(Array.flatMap(Ir.params, Ir.blocks(b))), ops);
+        resolve := Llvm.registerType(Storage.physical(storage, Adapters.empty()), b, Folds.loops(m, b));
+        variables := Array.filterMap(match {
+            (Ir.Binding(_, _, r, label, at)) if (live.contains(r) && !startsWith("#", label)) =>
+                Some((label, at, resolve(r, Ir.ty(b, r)))),
+            (_) => None,
+        }, Ir.bindings(b));
+        offsets := map(match { (Ir.Instruction(at, _, _, _, _)) => at }, ops);
+        Dict.insert(scopes, name, Sites(k, Ir.start(b), offsets, variables))
+    },
+}
+
+// Always consult the current buffer. A newline replacing a space moves
+// a breakpoint even when every source byte offset is unchanged.
+reconstruct :: Llvm.Context -> Text -> Sites -> DebugMeta.State -> Result(Ir.Error, (DebugMeta.State, usize)) {
+    (ctx, symbol, Sites(key, start, offsets, variables), initial) => {
+        src := sourceOf(Llvm.world(ctx), key) orelse Source.fromText("<generated>", "");
+        (head, file) := DebugMeta.node(initial, DebugMeta.file(src.path));
+        (line, col) := Source.position(src, start);
+        (begin, scope) := DebugMeta.scope(head, key, symbol, file, line);
+        (first, _) := DebugMeta.location(begin, scope, line, col);
+        points := fold(fn(st, at) {
+            (row, column) := Source.position(src, at);
+            (next, _) := DebugMeta.location(st, scope, row, column);
+            next
+        }, first, offsets);
+        storage := Llvm.storage(ctx);
+        done := Array.tryFold(fn(st, v) {
+            (next, _) := variable(storage, st, src, scope, file, v)?;
+            Ok(next)
+        }, points, variables)?;
+        Ok((done, scope))
+    },
+}
+
 // Retain the original debug intrinsics only if every metadata operand
 // keeps its number. Rebuild the nodes themselves, including line tables,
 // shared types, local names and lexical scopes, in current emission order.
-pub refresh :: Llvm.Context -> Text -> Text -> Text -> DebugMeta.State -> Option(DebugMeta.State) {
-    (ctx, source, symbol, expected, initial) => {
-        item := NativeLoans.lookup(Llvm.loans(ctx), source)?;
-        (state, _, id) := Result.toOption(metadata(ctx, None, symbol, item, initial))?;
+pub refresh :: Llvm.Context -> Scopes -> Text -> Text -> Text -> DebugMeta.State -> Option(DebugMeta.State) {
+    (ctx, scopes, source, symbol, expected, initial) => {
+        (state, id) := match (Dict.get(scopes, source)) {
+            (Some(sites)) => Result.toOption(reconstruct(ctx, symbol, sites, initial)),
+            (None) => {
+                item := NativeLoans.lookup(Llvm.loans(ctx), source)?;
+                (next, _, scope) := Result.toOption(metadata(ctx, None, symbol, item, initial))?;
+                Some((next, scope))
+            },
+        }?;
         match (expected != "" && DebugMeta.references(state, id) == expected) {
             (true) => Some(state),
             (false) => None,

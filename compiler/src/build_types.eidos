@@ -483,14 +483,63 @@ pub resident :: Text -> EvidenceCache -> Option(Update) {
     (_, _) => None,
 }
 
-pub solve :: BuildStore.Store -> Resolve.Program ->{IO} Result(
+pub Input :: opaque union { Later, Loaded(Text, Text, Image, Option(ModuleIr.Archive)) }
+
+pub archive :: Input -> Option(ModuleIr.Archive) {
+    (Loaded(_, _, _, items)) => items,
+    (Later) => None,
+}
+
+prefetched :: Text -> Text ->{IO} Input {
+    (path, key) => match (load(Some(path), key)) {
+        (Some(Image(shape, stamp, layouts, rows, Checks(scope, (raw, sat), changed)))) => {
+            prior := Image(shape, stamp, layouts, rows, Checks(scope, (raw, sat), changed));
+            Loaded(path, key, prior, ModuleIr.load(Some(path), key, raw))
+        },
+        (None) => Later,
+    },
+}
+
+// Only the path and cache key cross into the worker. Run resolution on
+// the foreground thread so diagnostics and macro evaluation keep their
+// ordinary order. Every speculative result is private to this build.
+pub alongside :: BuildStore.Store -> bool -> (() ->{IO} a) ->{IO} (a, Input) {
+    (BuildStore.Slot(_, _, journal, _, seed), timed, resolve) => match (BuildStore.analysis(journal)) {
+        (Some(path)) => match (File.metadata(concat([path, ".types"]))) {
+            (Ok(File.Metadata(n, _, true, _, false))) if (n >= 1048576 && n <= 134217728) => {
+                key := concat(["module-ir-v13", seed]);
+                attempt := Async.withTask(fn(_) {
+                    start := BuildTime.start(timed);
+                    prior := prefetched(path, key);
+                    _ := BuildTime.phase(start, "analysisRead");
+                    prior
+                }, fn(task) {
+                    program := resolve();
+                    wait := BuildTime.start(timed);
+                    prior := Result.unwrapOr(Later, Async.await(task, Async.Forever));
+                    _ := BuildTime.phase(wait, "analysisWait");
+                    (program, prior)
+                });
+                match (attempt) {
+                    (Ok(pair)) => pair,
+                    (Err(_)) => (resolve(), Later),
+                }
+            },
+            (_) => (resolve(), Later),
+        },
+        (None) => (resolve(), Later),
+    },
+    (_, _, resolve) => (resolve(), Later),
+}
+
+pub solve :: BuildStore.Store -> Resolve.Program -> Input ->{IO} Result(
     Driver.Failure, (Groups.Checked, Text, Update, MacroCache.Cache)
 ) {
-    (BuildStore.Off, program) => {
+    (BuildStore.Off, program, _) => {
         (after, checked) := Groups.staged(program, true)?;
         Ok((checked, "", Skip, Expand.cache(after)))
     },
-    (BuildStore.Slot(_, _, journal, _, seed), Resolve.Program(index, decls, pass)) => {
+    (BuildStore.Slot(_, _, journal, _, seed), Resolve.Program(index, decls, pass), input) => {
         program := Resolve.Program(index, decls, pass);
         key := concat(["module-ir-v13", seed]);
         shape := CheckStore.context(key, decls);
@@ -510,7 +559,11 @@ pub solve :: BuildStore.Store -> Resolve.Program ->{IO} Result(
                     Dict.insert(table, name, (d, digest(name, id, d)))
                 }, Dict.empty(), functions);
                 shapes := Evidence.prepare(decls);
-                prior := load(BuildStore.analysis(journal), key);
+                prior := match (input) {
+                    (Loaded(path, scope, image, _)) if (scope == key && Some(path) == BuildStore.analysis(journal)) =>
+                        Some(image),
+                    (_) => load(BuildStore.analysis(journal), key),
+                };
                 result := Option.andThen(reuse(key, shape, shapes, program, inputs, components), prior);
                 (checked, restored, stamp, cache) := match (result) {
                     (Some(answer)) => Ok(answer),

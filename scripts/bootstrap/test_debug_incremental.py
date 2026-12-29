@@ -14,10 +14,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def pdb_lines(dump, name):
-    # Each entry starts with a path, then an address interval and its rows.
-    sections = re.split(r"\n[ \t]*\n", dump)
-    return {int(n) for part in sections if name in part
-            for n in re.findall(r"\b(\d+)\s+[0-9a-fA-F]{8}\s+!", part)}
+    # A file can have several address intervals separated by blank lines.
+    found = set()
+    active = False
+    for line in dump.splitlines():
+        if line.lstrip().startswith("Mod ") or (line and not line[0].isspace()):
+            active = name in line
+        elif active:
+            found.update(int(n) for n in re.findall(r"\b(\d+)\s+[0-9a-fA-F]{8}\s+!", line))
+    return found
 
 
 def dwarf_lines(dump, name):
@@ -190,6 +195,49 @@ class DebugIncrementalTest(unittest.TestCase):
             self.assertEqual(self.invoke(self.output).stdout, f"(24, {result})\n")
             self.lines(self.output, os.name == "nt", 1)
 
+    def test_sparse_debug_scope_proof(self):
+        # Keep a large reachable group in a separate object. Its scopes
+        # must survive position-only edits, a rename and a damaged plan.
+        chain = ["step0 :: i64 -> i64 { (n) => n + 1 }"]
+        for i in range(1, 256):
+            chain.append(f"step{i} :: i64 -> i64 {{ (n) => step{i-1}(n) + 1 }}")
+        chain.append("pub twice :: i64 -> i64 { (n) => step255(n) }")
+        (self.dir / "stable.eidos").write_text("\n".join(chain), encoding="utf-8")
+        module = self.dir / "changed.eidos"
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--timings"]
+        for index, (literal, prefix, arg) in enumerate([
+                (1, "  ", "firstVar"), (2, "  ", "firstVar"), (2, "\n\n", "firstVar"),
+                (2, "\n\n", "otherVar"), (3, "\n\n", "otherVar"), (4, "\n\n", "otherVar")]):
+            module.write_bytes((prefix + f"pub make :: i64 -> i64 {{ ({arg}) => {arg} + {literal} }}").encode())
+            if index == 4:
+                plans = list((self.dir / "state").rglob("*.llvm.plan"))
+                self.assertTrue(plans)
+                for path in plans:
+                    path.write_bytes(b"truncated")
+            stats = self.invoke(*args).stderr
+            planned = re.search(r"plannedInstances=(\d+) reusedInstances=(\d+)", stats)
+            self.assertIsNotNone(planned, stats)
+            total, reused = map(int, planned.groups())
+            self.assertGreaterEqual(total, 258)
+            if index in (0, 4):
+                self.assertEqual(reused, 0, stats)
+            else:
+                self.assertEqual(reused, total - (0 if index == 2 else 1), stats)
+                self.assertNotIn("build ownership ", stats)
+                self.assertIn("generatedLlvmFunctions=" + ("0" if index == 2 else "1"), stats)
+            self.assertEqual(self.invoke(self.output).stdout, f"(268, {4+literal})\n")
+            if os.name == "nt":
+                path = self.output.with_suffix(".pdb")
+                lines = pdb_lines(self.invoke("llvm-pdbutil", "dump", "-l", path).stdout, "changed.eidos")
+                symbols = self.invoke("llvm-pdbutil", "dump", "-symbols", path).stdout
+            else:
+                self.invoke("llvm-dwarfdump", "--verify", self.output)
+                lines = dwarf_lines(self.invoke("llvm-dwarfdump", "--debug-line", self.output).stdout, "changed.eidos")
+                symbols = self.invoke("llvm-dwarfdump", "--debug-info", self.output).stdout
+            self.assertEqual(lines, {1 + prefix.count("\n")})
+            self.assertIn(arg, symbols)
+            self.assertNotIn("otherVar" if arg == "firstVar" else "firstVar", symbols)
+
     def test_local_name_only(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]
         for name, previous in [("alphaArg", "omegaArg"), ("omegaArg", "alphaArg")]:
@@ -206,6 +254,46 @@ class DebugIncrementalTest(unittest.TestCase):
                 symbols = self.invoke("llvm-dwarfdump", "--debug-info", self.output)
             self.assertIn(name, symbols.stdout)
             self.assertNotIn(previous, symbols.stdout)
+
+    def test_analysis_prefetch_receipts_and_diagnostics(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--timings"]
+        state = self.dir / "state"
+        self.invoke(*args)
+        original, = state.rglob("*.ir")
+        before = original.read_bytes()
+
+        self.edit(2)
+        stats = self.invoke(*args).stderr
+        self.assertIn("build analysisRead ", stats)
+        self.assertRegex(stats, r"loweredIrModules=1 reusedIrChecks=[1-9]\d*")
+
+        # Simulate interrupted publication. The old IR still has a valid
+        # checksum but cannot inherit the latest type record's checks.
+        for path in state.rglob("*.ir"):
+            path.write_bytes(before)
+        (self.dir / "stable.eidos").write_text(
+            "pub twice :: i64 -> i64 { (n) => n * 3 }", encoding="utf-8")
+        stats = self.invoke(*args).stderr
+        self.assertIn("build analysisRead ", stats)
+        self.assertRegex(stats, r"reusedIrModules=[1-9]\d* loweredIrModules=2 reusedIrChecks=0\b")
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 6)\n")
+
+        # Keep the size above the prefetch threshold. A failed read must
+        # leave resolution errors visible and the last executable intact.
+        for path in state.rglob("*.types"):
+            with path.open("r+b") as record:
+                record.write(b"!")
+        self.edit("missingArgument")
+        invalid = subprocess.run(args, cwd=self.dir, env=self.env, capture_output=True, timeout=180)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn(b"build analysisRead ", invalid.stderr)
+        self.assertIn(b"[E200] unknown name missingArgument", invalid.stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 6)\n")
+        self.edit(4)
+        stats = self.invoke(*args).stderr
+        self.assertIn("reusedTypeFunctions=0 ", stats)
+        self.assertIn("reusedIrChecks=0 ", stats)
+        self.assertEqual(self.invoke(self.output).stdout, "(36, 8)\n")
 
     def test_corrupt_object(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
@@ -231,7 +319,10 @@ class DebugIncrementalTest(unittest.TestCase):
         (self.dir / "main.eidos").write_text(f"main :: () => {main};", encoding="utf-8")
 
         def module(i, value, offset=0):
-            source = "\n" * offset + f"step0 :: i64 -> i64 {{ (n) => n + {value} }}\n"
+            # The rebuilt group still needs M2's declaration. Its definition
+            # and line table belong to a verified object restored separately.
+            arg = "M2.step31(n)" if i == 3 else "n"
+            source = "\n" * offset + f"step0 :: i64 -> i64 {{ (n) => {arg} + {value} }}\n"
             for k in range(1, 32):
                 visibility = "pub " if k == 31 else ""
                 source += f"{visibility}step{k} :: i64 -> i64 {{ (n) => step{k-1}(n) + {i+1} }}\n"
@@ -240,25 +331,38 @@ class DebugIncrementalTest(unittest.TestCase):
         for i in range(8):
             module(i, 1)
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
-        for value, offset, reused in [(1, 0, 0), (2, 0, 256), (2, 12, 257), (3, 14, 0), (4, 20, 256)]:
+        for value, offset, reused in [(1, 0, 0), (2, 0, 256), (2, 12, 257), (3, 14, 0),
+                                      (4, 20, 256), (5, 24, 256)]:
             module(3, value, offset)
             if value == 3:
                 parts = list((self.dir / "state").rglob("*.llvm.unit.*"))
                 self.assertTrue(parts)
                 for part in parts:
                     part.write_bytes(b"truncated")
+            if value == 5:
+                # The advisory index still predicts only one missing unit.
+                # A failed checksum must discard that reduced LLVM input.
+                objects = list((self.dir / "cache").rglob("*.artifact"))
+                self.assertTrue(objects)
+                for obj in objects:
+                    obj.write_bytes(b"truncated")
             stats = self.invoke(*args).stderr
+            if value == 5:
+                self.assertIn("reusedModules=0", stats)
             self.assertIn(f"llvmFunctions=257 reusedLlvmFunctions={reused} generatedLlvmFunctions={257-reused}", stats)
-            self.assertEqual(self.invoke(self.output).stdout, f"{1131 + value}\n")
+            self.assertEqual(self.invoke(self.output).stdout, f"{1225 + value}\n")
             if offset:
                 if os.name == "nt":
                     dump = self.invoke("llvm-pdbutil", "dump", "-l", self.output.with_suffix(".pdb"))
-                    lines = pdb_lines(dump.stdout, "m3.eidos")
+                    read = pdb_lines
                 else:
+                    self.invoke("llvm-dwarfdump", "--verify", self.output)
                     dump = self.invoke("llvm-dwarfdump", "--debug-line", self.output)
-                    lines = dwarf_lines(dump.stdout, "m3.eidos")
+                    read = dwarf_lines
+                lines = read(dump.stdout, "m3.eidos")
                 self.assertTrue(lines)
                 self.assertGreater(min(lines), offset)
+                self.assertIn(32, read(dump.stdout, "m2.eidos"))
 
     def test_scope_page_overflow(self):
         # Changed precedes Stable in emission order. Growing past one page

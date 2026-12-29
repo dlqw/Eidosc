@@ -435,16 +435,19 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                         Ok((image.typed, image.ir, ModuleIr.Skip, BuildTime.start(timed))),
                     (None) => {
                         before := BuildTime.start(timed);
-                        program := resolve(project, sources, slot, settings.contains("--explain-cache"))?;
+                        (resolved, prefetched) := BuildTypes.alongside(store, timed, fn() {
+                            resolve(project, sources, slot, settings.contains("--explain-cache"))
+                        });
+                        program := resolved?;
                         solved := BuildTime.phase(before, "resolve");
-                        (checked, scope, types, macros) := BuildTypes.solve(store, program)?;
+                        (checked, scope, types, macros) := BuildTypes.solve(store, program, prefetched)?;
                         match (settings.contains("--explain-cache"), store) {
                             (true, BuildStore.Slot(_, _, _, _, _)) => CheckStore.explain(BuildTypes.reasons(types)),
                             (true, BuildStore.Off) if (split) => CheckStore.explain(["incremental storage disabled"]),
                             (_, _) => (),
                         };
                         lower := BuildTime.phase(solved, "solve");
-                        (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked)?;
+                        (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked, BuildTypes.archive(prefetched))?;
                         MacroCache.publish(slot, settings.contains("--cache-stats"), macros);
                         Ok((checked, m, update, lower))
                     },

@@ -373,7 +373,9 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
 
-我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建的目标文件复用情况。编译器需要处理函数时，`reusedLlvmFunctions` 和 `generatedLlvmFunctions` 会分别报告复用和重新生成的 LLVM 函数数量。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 `--adaptive`。
+我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建复用了哪些构建结果。如果编译器直接复用了全部目标文件，输出中就可能没有函数统计。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 `--adaptive`。
+
+编译器复用特化方案时，`plannedInstances` 会显示方案中的实例总数，`reusedInstances` 会显示其中复用的实例数。我们可以用 `reusedLlvmFunctions` 和 `generatedLlvmFunctions` 查看编译器复用和重新生成了多少个 LLVM 函数。如果我们只移动了源码行，编译器可能会重新处理受影响的实例，但是仍然可以复用它们的 LLVM 函数体。
 
 如果开发者只在文件末尾追加注释，并且代码的位置和其他构建输入都没有变化，编译器就可以直接复用已经校验过的目标文件。开发者可以加上 `--explain-cache` 查看原因。如果注释改变了代码的行号，编译器就会更新受影响的调试信息。
 
