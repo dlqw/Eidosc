@@ -56,8 +56,9 @@ class Maintenance(unittest.TestCase):
         # Compare against the production matcher, including invalid UTF-8.
         source = (ROOT / "compiler/src/lexer.eidos").read_text(encoding="utf8")
         actual = source[source.index("pair :: u8"):source.index("single :: u8")]
+        single = source[source.index("single :: u8"):source.index("pub tokenKind ::")]
         candidate = (ROOT / "tests/fixtures/lexer_pairs.eidos").read_text(encoding="utf8")
-        program = actual.replace("pair ::", "original ::") + candidate + """
+        program = actual.replace("pair ::", "original ::") + single + candidate + """
 @tailrec
 verify :: i32 -> bool {
     (65536) => true,
@@ -67,13 +68,28 @@ verify :: i32 -> bool {
         match {
             (true) => verify(i + 1),
             (false) => false,
-        }(pair(a, b) == original(a, b))
+        }(pair(a, b) == original(a, b) &&
+          (b != 0 || single(a) == contains(a, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|"))))
     },
 }
 main :: () => verify(0);
 """
         self.assertEqual(self.invoke("run", self.source_text(program), "--offline",
                                      "--standalone", "--no-cache"), ("true\n", ""))
+
+    def test_reserved_identifier_diagnostics(self):
+        reserved = ("fn match union module pub unsafe extern opaque impl protocol "
+                    "forall dyn where if orelse quote macro").split()
+        for word in reserved:
+            with self.subTest(word=word):
+                source = self.source_text(f"use Array.size as {word};\nmain :: () => missing();\n")
+                _, err = self.invoke("check", source, "--offline", "--no-cache", status=1)
+                self.assertIn(":1:19 [E001] reserved word cannot be an identifier", err)
+                self.assertIn(":2:15 [E200] unknown name missing", err)
+                self.assertLess(err.index("[E001]"), err.index("[E200]"))
+        names = ", ".join(f"{word}Value" for word in reserved)
+        source = self.source_text(f"keep :: ({names}) => ({names});\nmain :: () => 1;\n")
+        self.invoke("check", source, "--offline", "--no-cache")
 
     def test_deeply_nested_standard_macro(self):
         src = "main :: () => @do{ n <- Some(0); " + "n <- Some(n+1);" * 96 + " Some(n) };"

@@ -54,13 +54,18 @@ pub parent :: Text -> Text {
 
 @tailrec
 pub lookup :: Index -> Space -> Text -> Text -> Option((Text, Symbol)) {
-    (index, space, prefix, name) => {
-        full := Project.qualify(prefix, name);
-        match {
-            (Some(symbol)) => Some((full, symbol)),
-            (None) if (prefix == "") => None,
-            (_) => lookup(index, space, parent(prefix), name),
-        }(find(index, space, full))
+    (index, space, "", name) => Some((name, find(index, space, name)?)),
+    (index, space, prefix, "") => match (find(index, space, prefix)) {
+        (Some(symbol)) => Some((prefix, symbol)),
+        (None) => lookup(index, space, parent(prefix), ""),
+    },
+    (Index(table, paths, aliases), space, prefix, name) => {
+        // Construct the returned qualified name only on a successful lookup.
+        key := concat([tag(space), prefix, ".", name]);
+        match (Dict.get(table, key)) {
+            (Some(symbol)) => Some((Project.qualify(prefix, name), symbol)),
+            (None) => lookup(Index(table, paths, aliases), space, parent(prefix), name),
+        }
     },
 }
 

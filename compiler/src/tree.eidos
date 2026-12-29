@@ -227,7 +227,12 @@ pub peek :: Cursor -> Text {
     }(current(p)),
 }
 
-pub look :: Cursor -> Text { (p) => peek(advance(p)) }
+pub look :: Cursor -> Text {
+    (p) => match (Array.get(p.words, p.index + 1)) {
+        (Some(Word(_, text, _, _))) => text,
+        (None) => "",
+    },
+}
 
 pub kind :: Cursor -> Lexer.Kind {
     (p) => match {
@@ -263,7 +268,9 @@ pub make :: Form -> Cursor -> Cursor -> Text -> Array(Node) -> Node {
 }
 
 pub leaf :: Form -> Cursor -> Node {
-    (f, p) => make(f, p, advance(p), peek(p), []),
+    (f, p) => match (current(p)) {
+        (Word(_, text, first, last)) => Node(f, first, last, text, []),
+    },
 }
 
 pub failure :: Cursor -> Text -> Fault {
@@ -293,32 +300,14 @@ pub upper :: Text -> bool {
 }
 
 pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
-    (p) if (kind(p) != Lexer.Id) => Err(failure(p, "expected identifier")),
-    (p) => {
-        s := peek(p);
-        reserved := [
-            "fn",
-            "match",
-            "union",
-            "module",
-            "pub",
-            "unsafe",
-            "extern",
-            "opaque",
-            "impl",
-            "protocol",
-            "forall",
-            "dyn",
-            "where",
-            "if",
-            "orelse",
-            "quote",
-            "macro"
-        ];
-        match {
-            (true) => Err(failure(p, "reserved word cannot be an identifier")),
-            (false) => Ok((leaf(Name, p), advance(p))),
-        }(contains(s, reserved))
+    (p) => match (current(p)) {
+        (Word(Lexer.Id, text, first, last)) => match (text) {
+            ("fn" | "match" | "union" | "module" | "pub" | "unsafe" | "extern" | "opaque" |
+                "impl" | "protocol" | "forall" | "dyn" | "where" | "if" | "orelse" | "quote" | "macro") =>
+                Err(failure(p, "reserved word cannot be an identifier")),
+            (_) => Ok((Node(Name, first, last, text, []), advance(p))),
+        },
+        (_) => Err(failure(p, "expected identifier")),
     },
 }
 

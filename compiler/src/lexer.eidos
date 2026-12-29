@@ -81,7 +81,11 @@ pair :: u8 -> u8 -> bool {
 }
 
 single :: u8 -> bool {
-    (c) => Items.has(c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
+    // Single-character symbols, grouped in ASCII order. Pair recognition
+    // still runs first and a lone ampersand remains invalid.
+    (33 | 36 | 37 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 58 | 59 | 60 | 61 | 62 | 63 | 64 |
+        91 | 93 | 123 | 124 | 125) => true,
+    (_) => false,
 }
 
 pub tokenKind :: Text -> Kind {

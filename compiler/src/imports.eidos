@@ -59,9 +59,15 @@ unit :: Library.Decl -> Text {
 }
 
 slot :: Names.Space -> Text -> Text -> Text -> Text {
-    (space, file, scope, name) => Text.concat(
-        ["#use ", show(space), " ", file, "/", scope, "/", name]
-    ),
+    (space, file, scope, name) => {
+        prefix := match (space) {
+            (Names.Module) => "#use Module ",
+            (Names.Data) => "#use Data ",
+            (Names.Protocol) => "#use Protocol ",
+            (Names.Value) => "#use Value ",
+        };
+        Text.concat([prefix, file, "/", scope, "/", name])
+    },
 }
 
 add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> Names.Space -> Result(

@@ -87,14 +87,14 @@ pub order :: Array(Library.Decl) -> Array(Array(Text)) {
 
 pub ordered :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Array(Array(Text)) {
     (edges, seeds) => {
-        groups := Components.order(edges);
+        (groups, inverse) := Components.schedule(edges);
         // Infer independent dependencies before a projection asks its
         // callers for evidence. This is a stable topological partition:
         // no unmarked component can refer to a marked component.
         match (isEmpty(seeds)) {
             (true) => groups,
             (false) => {
-                affected := Components.dependents(edges, seeds);
+                affected := Components.dependencies(inverse, seeds);
                 (after, before) := Array.partition(any(Dict.contains(affected)), groups);
                 Items.concat(before, after)
             },

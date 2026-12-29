@@ -189,7 +189,7 @@ resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> 
 ) {
     (project, None, _, _) => Resolve.project(project),
     (project, Some(sources), store, explain) => {
-        user := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
+        user := Resolve.parse(Project.files(project))?;
         library := Library.loadWith(Library.snapshot(sources))?;
         (isolated, base, program) := Resolve.indexed(library, user)?;
         (expanded, _) := Schedule.stored(store, explain, isolated, base, program, None)?;

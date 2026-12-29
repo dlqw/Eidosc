@@ -275,6 +275,15 @@ pub callHoles :: bool -> Tree.Node -> Tree.Node {
 }
 
 visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (_, node) if ((form(node) == Tree.Literal || form(node) == Tree.Bind || form(node) == Tree.Name) &&
+        isEmpty(Tree.parts(node))) => Ok(node),
+    (scope, node) if ((form(node) == Tree.Variable || form(node) == Tree.TypeName) && isEmpty(Tree.parts(node))) => {
+        name := reference(scope, node)?;
+        match (name == value(node)) {
+            (true) => Ok(node),
+            (false) => Ok(Quotes.rename(node, name)),
+        }
+    },
     (Scope(index, d, locals, api), node) if (form(node) == Tree.Lambda && value(node) == "#callHoles") => {
         visible := match (meta(index, d, Names.Value, "_")) {
             (Some((key, symbol))) => Result.toOption(Names.access(d, node, Names.Value, false, key, symbol)) != None,
@@ -327,6 +336,7 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
             },
             (Tree.NamedPattern, Scope(index, d, _, _)) => RecordFields.normalize(index, d, result),
             (Tree.Let, Scope(index, d, _, _)) if (
+                (form(first(node)) != Tree.Bind || !isEmpty(Tree.parts(first(node)))) &&
                 Tree.anyWhere(
                     _ => true,
                     x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern ||
@@ -403,9 +413,13 @@ pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Dec
     },
 }
 
+pub parse :: Array(Project.Unit) -> Result(Driver.Failure, Array(Library.Decl)) {
+    (files) => tryFold(Library.parse(Library.User), [], files),
+}
+
 load :: Project.Loaded ->{IO} Result(Driver.Failure, (Names.Index, Array(Library.Decl), Program)) {
     (project) => {
-        user := tryFold(Library.parse(Library.User), [], Project.files(project))?;
+        user := parse(Project.files(project))?;
         indexed(Library.load()?, user)
     },
 }
