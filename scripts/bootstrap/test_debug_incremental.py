@@ -71,7 +71,7 @@ class DebugIncrementalTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, (args, run.stderr))
         return run
 
-    def lines(self, output, windows, expected):
+    def lines(self, output, windows, expected, stable_lines=None):
         if windows:
             info = self.invoke("llvm-pdbutil", "dump", "-l", output.with_suffix(".pdb"))
             read = pdb_lines
@@ -79,8 +79,8 @@ class DebugIncrementalTest(unittest.TestCase):
             self.invoke("llvm-dwarfdump", "--verify", output)
             info = self.invoke("llvm-dwarfdump", "--debug-line", output)
             read = dwarf_lines
-        for name, line in [("changed.eidos", expected), ("stable.eidos", 1), ("main.eidos", 1)]:
-            self.assertEqual(read(info.stdout, name), {line}, (name, info.stdout))
+        for name, lines in [("changed.eidos", {expected}), ("stable.eidos", stable_lines or {1}), ("main.eidos", {1})]:
+            self.assertEqual(read(info.stdout, name), lines, (name, info.stdout))
 
     def exercise(self, target=None):
         output = self.output if not target else self.dir / "cross"
@@ -241,6 +241,38 @@ class DebugIncrementalTest(unittest.TestCase):
             self.assertEqual(lines, {1 + prefix.count("\n")})
             self.assertIn(arg, symbols)
             self.assertNotIn("otherVar" if arg == "firstVar" else "firstVar", symbols)
+
+        # Changing one captured body also invalidates its owner. The two
+        # sibling closures and the unrelated call chain can still be reused.
+        for increment in (1, 2):
+            module.write_text("""pub make :: i64 -> i64 {
+    (n) => {
+        choices: Array(i64 -> i64) = [x => x + n + %d, x => x * n];
+        chosen := choices.at(0) orelse (x => x + n);
+        chosen(n)
+    },
+}
+""" % increment, encoding="utf-8")
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f"(268, {8+increment})\n")
+            if increment == 2:
+                planned = re.search(r"plannedInstances=(\d+) reusedInstances=(\d+)", stats)
+                self.assertIsNotNone(planned, stats)
+                total, reused = map(int, planned.groups())
+                self.assertEqual(reused, total - 2, stats)
+
+        # Removing the closures renumbers the scopes again. Subsequent
+        # body edits should use the freshly published debug plan.
+        for increment in (6, 7):
+            self.edit(increment)
+            stats = self.invoke(*args).stderr
+            self.assertEqual(self.invoke(self.output).stdout, f"(268, {4+increment})\n")
+            self.lines(self.output, os.name == "nt", 1, set(range(1, len(chain) + 1)))
+            if increment == 7:
+                planned = re.search(r"plannedInstances=(\d+) reusedInstances=(\d+)", stats)
+                self.assertIsNotNone(planned, stats)
+                total, reused = map(int, planned.groups())
+                self.assertEqual(reused, total - 1, stats)
 
     def test_local_name_only(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]

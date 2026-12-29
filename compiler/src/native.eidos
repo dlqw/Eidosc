@@ -455,6 +455,9 @@ repartition :: Catalog.World -> NativePlan.Order -> Llvm.Code -> Array(EmitLog.S
 
 rebase :: NativeMemo.Store -> NativeMemo.Plan -> NativeProof.Update -> Llvm.Context -> Llvm.Code ->{IO}
     Option((Llvm.Code, Array(LlvmParts.Group), NativeMemo.Update)) {
+    // An annotated build disables fragment reuse even when its complete
+    // snapshot is available. A new closure can renumber all later scopes.
+    (NativeMemo.Off, _, _, _, _) => None,
     (store, NativeMemo.Plan(path, key, rows), proof, ctx, runtime) if (path.plan != "") => {
         old := NativeProof.previous(path, proof)?;
         order := NativePlan.order(Llvm.plan(ctx));
