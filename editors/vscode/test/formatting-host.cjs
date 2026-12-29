@@ -4,6 +4,32 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
+// On a fresh profile the language client can be ready before the workbench
+// registers its save participants. Check a built-in participant on a separate
+// plain text file. The Eidos document below is still saved exactly once.
+async function waitForSaveParticipants(folder) {
+    const file = path.join(folder, 'save-probe.txt')
+    fs.writeFileSync(file, '')
+    const probe = await vs.workspace.openTextDocument(file)
+    const config = vs.workspace.getConfiguration('files', probe)
+    const target = vs.ConfigurationTarget.Workspace
+    await config.update('insertFinalNewline', true, target)
+    try {
+        const deadline = Date.now() + 10000
+        while (Date.now() < deadline) {
+            const edit = new vs.WorkspaceEdit()
+            edit.insert(probe.uri, new vs.Position(0, 0), 'x')
+            assert(await vs.workspace.applyEdit(edit))
+            assert(await probe.save())
+            if (probe.getText().endsWith('\n')) return
+            await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        assert.fail('Workbench save participants did not become ready')
+    } finally {
+        await config.update('insertFinalNewline', undefined, target)
+    }
+}
+
 exports.run = async function () {
     const folder = vs.workspace.workspaceFolders?.[0]?.uri.fsPath
     assert(folder && !fs.readdirSync(folder).length, 'Use an empty test folder.')
@@ -73,6 +99,7 @@ exports.run = async function () {
     assert.match(doc.getText(), legacy ? /\r\n    x := inc\(41\);/ : /\r\n   x := inc\(41\);/)
     if (!legacy) assert.match(doc.getText(), /tail :: \(\) => \[\r\n   1,\r\n/)
     assert(doc.isDirty)
+    await waitForSaveParticipants(folder)
     await set('editor.defaultFormatter', 'dlqw.eidos-ide')
     await set('editor.formatOnSave', true)
     await set('eidos.format.indentWidth', 4)
