@@ -240,6 +240,38 @@ pages :: () ->{FFI, IO} bool {
         if os.name == "nt":
             self.assertCountEqual(lines, ['"' + c * 4096 + '"' for c in "ab" for _ in range(12)])
 
+    def test_heap_across_tasks(self):
+        # Return live arrays to the parent while both threads use the same
+        # size classes. Grow the received buffers after the child has exited.
+        source = self.source_text("""
+buffers :: i32 -> Array(Array(i32)) {
+    (seed) => map(i => range(seed, seed + i % 127 + 1), range(0, 4096)),
+}
+receive :: () ->{IO} bool {
+    () => {
+        result := Async.withTask(
+            _ => buffers(17),
+            child => {
+                local := buffers(31);
+                remote := Async.await(child, Async.Forever)?;
+                Ok((local, remote))
+            }
+        );
+        match (result) {
+            (Ok(Ok((local, remote)))) => {
+                grown := map(xs => xs.append(99), remote);
+                local == buffers(31) && grown == map(xs => xs.append(99), buffers(17))
+            },
+            (_) => false,
+        }
+    },
+}
+main :: () => receive();
+""")
+        self.assertEqual(self.invoke("run", source, "--offline", "--standalone", "--no-cache"),
+                         ("true\n", ""))
+
+
     def test_compatible_imports(self):
         (self.root / "Eidos.toml").write_text("""
 [package]
