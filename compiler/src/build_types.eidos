@@ -341,23 +341,34 @@ records :: Text -> Text -> Option(Text) -> Array(Library.Decl) -> Evidence.Shape
     },
 }
 
-// A typed macro must observe the types inferred in this compilation.
-// Revisit its enclosing group, while retaining the proofs of other groups.
-supported :: Library.Decl -> bool {
-    // Compile-time evaluation is itself a macro call.
-    (d) => !Groups.contextual(d) &&
-        !Tree.anyWhere(Tree.unquoted, n => Tree.form(n) == Tree.MacroCall, Library.node(d)),
+// Check both macro forms in the same traversal. A typed macro forces its
+// enclosing user group through inference. An ordinary macro (including
+// eval) requires the full path, even if a typed call precedes it.
+macroSite :: Tree.Node -> bool {
+    (n) => match (Tree.form(n)) {
+        (Tree.MacroCall | Tree.TypedCall) => true,
+        (_) => false,
+    },
 }
 
-typedCall :: Library.Decl -> bool {
-    (d) => Library.origin(d) == Library.User &&
-        Tree.anyWhere(Tree.unquoted, n => Tree.form(n) == Tree.TypedCall, Library.node(d)),
+supported :: Set.Set(Text) -> Library.Decl -> Result((), Set.Set(Text)) {
+    (_, d) if (Groups.contextual(d)) => Err(()),
+    (fresh, d) => {
+        n := Library.node(d);
+        match (Tree.anyWhere(Tree.unquoted, macroSite, n)) {
+            (false) => Ok(fresh),
+            (true) if (Tree.anyWhere(Tree.unquoted, item => Tree.form(item) == Tree.MacroCall, n)) => Err(()),
+            (true) if (Library.origin(d) == Library.User && Tree.form(n) == Tree.Function) =>
+                Ok(Set.insert(fresh, Library.key(d))),
+            (true) => Ok(fresh),
+        }
+    },
 }
 
-restore :: Dict.Map(Text, Row) -> Dict.Map(Text, Groups.Saved) ->
+restore :: Dict.Map(Text, Row) -> Set.Set(Text) -> Dict.Map(Text, Groups.Saved) ->
     Text -> (Library.Decl, Text) -> Dict.Map(Text, Groups.Saved) {
-    (previous, items, key, (decl, hash)) => match (Dict.get(previous, key)) {
-        (Some(Row(old, _, _, data))) if (hash == old && data != "" && !typedCall(decl)) => {
+    (previous, fresh, items, key, (decl, hash)) => match (Dict.get(previous, key)) {
+        (Some(Row(old, _, _, data))) if (hash == old && data != "" && !Set.contains(fresh, key)) => {
             match (TypeCodec.decode(decl, data)) {
                 (Some(item)) => Dict.insert(items, key, item),
                 (None) => items,
@@ -418,13 +429,11 @@ unchanged :: Text -> Text -> Image -> Catalog.World -> Array(Library.Decl) -> Ar
     },
 }
 
-reuse :: Text -> Text -> Evidence.Shapes -> Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, (Library.Decl, Text)) ->
-    Array(Array(Text)) -> Image -> Option((Groups.Checked, Set.Set(Text), Option(Text), MacroCache.Cache)) {
-    (key, shape, shapes, Resolve.Program(index, decls, pass), functions, inputs, order, Image(before, stamp, old, rows, ids)) => {
-        saved := Dict.foldLeft(restore(rows), Dict.empty(), inputs);
-        program := Resolve.Program(index, decls, pass);
-        initial := Result.toOption(Catalog.build(program))?;
-        w := Result.toOption(Groups.validate(initial, decls))?;
+reuse :: Text -> Text -> Evidence.Shapes -> Catalog.World -> Array(Library.Decl) -> Expand.Pass ->
+    Array(Library.Decl) -> Dict.Map(Text, (Library.Decl, Text)) -> Set.Set(Text) -> Array(Array(Text)) ->
+    Image -> Option((Groups.Checked, Set.Set(Text), Option(Text), MacroCache.Cache)) {
+    (key, shape, shapes, w, decls, pass, functions, inputs, fresh, order, Image(before, stamp, old, rows, ids)) => {
+        saved := Dict.foldLeft(restore(rows, fresh), Dict.empty(), inputs);
         fast := match (before == shape) {
             (true) => unchanged(key, shape, Image(before, stamp, old, rows, ids), w, decls, functions, pass, saved, order),
             (false) => None,
@@ -438,15 +447,6 @@ reuse :: Text -> Text -> Evidence.Shapes -> Resolve.Program -> Array(Library.Dec
                 Some((checked, reused, None, Expand.cache(expanded)))
             },
         }
-    },
-}
-
-full :: Resolve.Program -> Result(
-    Driver.Failure, (Groups.Checked, Set.Set(Text), Option(Text), MacroCache.Cache)
-) {
-    (program) => {
-        (expanded, checked) := Groups.staged(program, true)?;
-        Ok((checked, Set.empty(), None, Expand.cache(expanded)))
     },
 }
 
@@ -524,13 +524,21 @@ prefetched :: Text -> Text ->{IO} Input {
     },
 }
 
+// On Windows, decoding large images alongside resolution makes both
+// traversals contend for small allocations. Let solve and lower read
+// their own tables on demand instead. The file limit is unchanged.
+prefetch :: Location.Root -> u64 -> bool {
+    (Location.Root(Path.Windows, _), n) if (n >= 16777216) => false,
+    (_, n) => n >= 2097152 && n <= 134217728,
+}
+
 // Only the path and cache key cross into the worker. Run resolution on
 // the foreground thread so diagnostics and macro evaluation keep their
 // ordinary order. Every speculative result is private to this build.
 pub alongside :: BuildStore.Store -> bool -> (() ->{IO} a) ->{IO} (a, Input) {
-    (BuildStore.Slot(_, _, journal, _, seed), timed, resolve) => match (BuildStore.analysis(journal)) {
+    (BuildStore.Slot(root, _, journal, _, seed), timed, resolve) => match (BuildStore.analysis(journal)) {
         (Some(path)) => match (File.metadata(concat([path, ".types"]))) {
-            (Ok(File.Metadata(n, _, true, _, false))) if (n >= 2097152 && n <= 134217728) => {
+            (Ok(File.Metadata(n, _, true, _, false))) if (prefetch(root, n)) => {
                 key := cacheKey(seed);
                 attempt := Async.withTask(fn(_) {
                     start := BuildTime.start(timed);
@@ -568,14 +576,15 @@ pub solve :: BuildStore.Store -> Resolve.Program -> Input ->{IO} Result(
         key := cacheKey(seed);
         shape := CheckStore.context(key, decls);
         active := filter(d => Library.executable(d, true), decls);
-        match (Array.all(supported, active)) {
-            (false) => {
-                (checked, _, _, cache) := full(program)?;
+        match (Array.tryFold(supported, Set.empty(), active)) {
+            (Err(_)) => {
+                (expanded, checked) := Groups.staged(program, true)?;
                 match (checked) {
-                    (Groups.Checked(world, _)) => Ok((checked, ModuleIr.scope(shape, world, _ => None), Skip, cache)),
+                    (Groups.Checked(world, _)) => Ok((checked, ModuleIr.scope(shape, world, _ => None), Skip, Expand.cache(expanded))),
                 }
             },
-            (true) => {
+            (Ok(fresh)) => {
+                world := Groups.validate(Catalog.build(program)?, decls)?;
                 functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, active);
                 // supported excludes all contextual seeds, so no caller
                 // partition is needed after scheduling recursive groups.
@@ -597,10 +606,17 @@ pub solve :: BuildStore.Store -> Resolve.Program -> Input ->{IO} Result(
                     (Some(Image(before, _, old, _, _))) if (before == shape) => old,
                     (_) => Evidence.prepare(decls),
                 };
-                result := Option.andThen(reuse(key, shape, shapes, program, functions, inputs, components), prior);
+                result := Option.andThen(reuse(key, shape, shapes, world, decls, pass, functions, inputs, fresh, components), prior);
                 (checked, restored, stamp, cache) := match (result) {
                     (Some(answer)) => Ok(answer),
-                    (None) => full(program),
+                    // The original validated catalog and complete schedule
+                    // are independent of any speculative restoration.
+                    (None) => {
+                        (after, solved, _) := Result.mapError(Expand.annotate(pass), Groups.reuseBuild(
+                            world, functions, pass, Dict.empty(), components, fn(_, _) { true }
+                        ))?;
+                        Ok((solved, Set.empty(), None, Expand.cache(after)))
+                    },
                 }?;
                 update := records(key, shape, stamp, decls, shapes, checked, inputs, prior, restored);
                 Ok((checked, key, update, cache))

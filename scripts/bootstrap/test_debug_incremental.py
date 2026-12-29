@@ -338,6 +338,19 @@ class DebugIncrementalTest(unittest.TestCase):
         self.assertIn("reusedIrChecks=0 ", stats)
         self.assertEqual(self.invoke(self.output).stdout, "(36, 8)\n")
 
+        if os.name == "nt":
+            # Large Windows images are loaded on demand. A malformed
+            # record must still fail verification before any reuse.
+            for path in state.rglob("*.types"):
+                with path.open("r+b") as record:
+                    record.truncate(16 << 20)
+            self.edit(5)
+            stats = self.invoke(*args).stderr
+            self.assertNotIn("build analysisRead ", stats)
+            self.assertIn("reusedTypeFunctions=0 ", stats)
+            self.assertIn("reusedIrChecks=0 ", stats)
+            self.assertEqual(self.invoke(self.output).stdout, "(36, 9)\n")
+
     def test_syntax_reuse_across_processes(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
         stats = self.invoke(*args).stderr

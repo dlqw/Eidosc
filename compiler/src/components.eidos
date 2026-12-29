@@ -38,25 +38,50 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
 ) {
     (_, (seen, result), key) if (seen.contains(key)) => (seen, result),
     (edges, (seen, result), key) => {
-        (next, items) := walk(edges, Cons(Enter(key), Nil), seen, []);
-        (next, result.append(Array.sort(items)))
+        // In this pass only membership matters. All edges of a singleton
+        // point to itself or to earlier groups, so it needs no DFS or sort.
+        visited := insert(seen, key, true);
+        pending := fold(fn(stack, n) {
+            match (visited.contains(n)) {
+                (true) => stack,
+                (false) => Cons(Enter(n), stack),
+            }
+        }, Nil, Dict.get(edges, key) orelse []);
+        match (pending) {
+            (Nil) => (visited, result.append([key])),
+            (_) => {
+                (next, items) := walk(edges, pending, visited, [key]);
+                (next, result.append(Array.sort(items)))
+            },
+        }
     },
 }
 
 // Reverse the same graph used by the solver. This also invalidates every
 // member of a recursive component when one of its definitions changes.
 pub dependents :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
+    (_, []) => empty(),
     (graph, changed) => {
         inverse := Dict.foldLeft(reverse, empty(), graph);
         dependencies(inverse, changed)
     },
 }
 
+// Reachability needs neither the exit stack nor the finishing order.
+@tailrec
+reach :: Dict.Map(Text, Array(Text)) -> List(Text) -> Dict.Map(Text, bool) -> Dict.Map(Text, bool) {
+    (_, Nil, seen) => seen,
+    (graph, Cons(key, rest), seen) if (seen.contains(key)) => reach(graph, rest, seen),
+    (graph, Cons(key, rest), seen) => {
+        pending := fold(fn(stack, n) { Cons(n, stack) }, rest, Dict.get(graph, key) orelse []);
+        reach(graph, pending, insert(seen, key, true))
+    },
+}
+
 pub dependencies :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
     (graph, roots) => {
-        todo := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, roots);
-        (seen, _) := walk(graph, todo, empty(), []);
-        seen
+        todo := fold(fn(stack, name) { Cons(name, stack) }, Nil, roots);
+        reach(graph, todo, empty())
     },
 }
 
