@@ -187,7 +187,7 @@ fileAdapter :: Context -> bool {
 // Neither a function type nor a declaration's old inferred scheme suffices.
 Loan :: union { Loan(Text, usize, usize) }
 
-Parameter :: union { Parameter(Tree.Node, Text) }
+Parameter :: union { Parameter(locals: Set.Set(Text), key: Text, deferred: bool) }
 
 handles :: Capability -> bool {
     (Reader | Writer | Stream | Listener | Socket) => true,
@@ -200,15 +200,22 @@ operation :: Capability -> Text -> usize -> bool {
     (cap, name, n) => handles(cap) && n > 0 && action(name) == Some((cap, n - 1)),
 }
 
-mentions :: Text -> Tree.Node -> bool {
-    (key, node) => (form(node) == Tree.Variable && value(node) == key) || any(
-        mentions(key),
-        parts(node)
-    ),
+// A shadow affects only its own arm or the following statements in the
+// current block. In particular an unrelated lambda cannot hide a callee.
+bindings :: Set.Set(Text) -> Tree.Node -> Set.Set(Text) {
+    (names, Tree.Node(Tree.Bind, _, _, name, _)) => Set.insert(names, name),
+    (names, node) => fold(bindings, names, parts(node)),
 }
 
-bound :: Text -> Tree.Node -> bool {
-    (key, node) => (form(node) == Tree.Bind && value(node) == key) || any(bound(key), parts(node)),
+collectStatement :: (Parameter, Array(Loan)) -> Tree.Node -> Result((), (Parameter, Array(Loan))) {
+    ((param, pending), node) => {
+        after := collect(param, pending, node)?;
+        next := match (form(node)) {
+            (Tree.Let) => param with { locals = bindings(param.locals, Kind.child(node, 0)) },
+            (_) => param,
+        };
+        Ok((next, after))
+    },
 }
 
 // These adapters finish invoking the callback before returning. Mirror
@@ -233,30 +240,37 @@ nested :: Text -> usize -> usize -> Tree.Node -> bool {
 // Never mistake a local callee with the same spelling for a global function.
 argument :: Parameter -> Tree.Node -> usize -> (usize, Array(Loan)) -> Tree.Node ->
     Result((), (usize, Array(Loan))) {
-    (Parameter(branch, key), target, count, (i, pending), arg) if (
-        form(arg) == Tree.Variable && value(arg) == key
-    ) => match (form(target) == Tree.Variable && !bound(value(target), branch)) {
+    (param, target, count, (i, pending), arg) if (
+        form(arg) == Tree.Variable && value(arg) == param.key
+    ) => match (form(target) == Tree.Variable && !Set.contains(param.locals, value(target))) {
         (true) => Ok((i + 1, pending.append(Loan(value(target), i, count)))),
         (false) => Err(()),
     },
-    (Parameter(branch, key), target, count, (i, pending), arg) if (
+    (param, target, count, (i, pending), arg) if (
         form(arg) == Tree.Lambda && form(target) == Tree.Variable &&
-        nested(value(target), count, i, arg) && !bound(value(target), branch)
-    ) => Ok((i + 1, Array.tryFold(collect(Parameter(branch, key)), pending, parts(arg))?)),
+        nested(value(target), count, i, arg) && !Set.contains(param.locals, value(target))
+    ) => Ok((i + 1, Array.tryFold(collect(param), pending, parts(arg))?)),
     (param, _, _, (i, pending), arg) => Ok((i + 1, collect(param, pending, arg)?)),
 }
 
 collect :: Parameter -> Array(Loan) -> Tree.Node -> Result((), Array(Loan)) {
-    (Parameter(branch, key), pending, node) => {
-        param := Parameter(branch, key);
+    (param, pending, _) if (Set.contains(param.locals, param.key)) => Ok(pending),
+    (param, pending, node) => {
         items := parts(node);
         match (form(node)) {
-            (Tree.Variable | Tree.Bind) if (value(node) == key) => Err(()),
-            (Tree.Lambda | Tree.TypedCall | Tree.MacroCall) => match (mentions(key, node)) {
-                (true) => Err(()),
-                (false) => Ok(pending),
+            (Tree.Variable) if (value(node) == param.key) => Err(()),
+            (Tree.Branch) => {
+                local := param with { locals = bindings(param.locals, Kind.child(node, 0)) };
+                Array.tryFold(collect(local), pending, drop(1, items))
             },
-            (Tree.Call) => {
+            (Tree.Block) => {
+                (_, after) := Array.tryFold(collectStatement, (param, pending), items)?;
+                Ok(after)
+            },
+            (Tree.Lambda) => Array.tryFold(collect(param with { deferred = true }), pending, items),
+            // Typed macros bind evaluated arguments. Intrinsics such as
+            // @pack and @typeName may consume a read result, never the loan.
+            (Tree.Call) if (!param.deferred) => {
                 target := Kind.child(node, 0);
                 count := size(items) - 1;
                 // Saturated lambda arms, including immediate matches, are
@@ -275,9 +289,11 @@ collect :: Parameter -> Array(Loan) -> Tree.Node -> Result((), Array(Loan)) {
 
 obligations :: usize -> Array(Loan) -> Tree.Node -> Result((), Array(Loan)) {
     (index, pending, branch) => match (Kind.child(Kind.child(branch, 0), index)) {
-        (Tree.Node(Tree.Bind, _, _, key, _)) => Array.tryFold(
-            collect(Parameter(branch, key)), pending, drop(1, parts(branch))
-        ),
+        (Tree.Node(Tree.Bind, _, _, key, _)) => {
+            names := bindings(Set.empty(), Kind.child(branch, 0));
+            param := Parameter(Set.remove(names, key), key, false);
+            Array.tryFold(collect(param), pending, drop(1, parts(branch)))
+        },
         (_) => Err(()),
     },
 }

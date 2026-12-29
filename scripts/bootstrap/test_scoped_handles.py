@@ -16,10 +16,10 @@ class Handles(unittest.TestCase):
     invoke = suite.Maintenance.invoke
     source_text = suite.Maintenance.source_text
 
-    def run_backends(self, source, expected):
+    def run_backends(self, source, expected, *, owned_memory=False):
         path = self.source_text(source)
         commands = [["interpret"], ["run", "--standalone", "--no-cache"]]
-        if shutil.which(os.getenv("RUSTC", "rustc")):
+        if not owned_memory and shutil.which(os.getenv("RUSTC", "rustc")):
             commands.append(["run", "--backend", "rust"])
         for cmd in commands:
             with self.subTest(command=cmd):
@@ -113,6 +113,43 @@ datagram :: Net.Socket ->{IO.Network} Result(Net.Error, bool) {
     },
 }
 main :: () => (tcp(), Net.withUdp("127.0.0.1", 0, datagram));""", "(Ok([42]), Ok(true))")
+
+    def test_loan_scope_and_shadowing(self):
+        (self.root / "data").write_bytes(b"example")
+        self.run_backends("""read :: (h) => File.readText(h);
+grab :: (f) => {
+    _ := map(read => read, [1]);
+    _ := map(f => f + 1, [1]);
+    v := read(f);
+    read := 42;
+    (v, read)
+};
+count :: (h) => File.foldBytes(h, 1, fn(h, xs) { h + size(xs) }, 0);
+main :: () => (File.withRead("data", grab), File.withRead("data", count));
+""", '(Some((Some("example"), 42)), Some(Some(7)))')
+        # A local binding in the same scope still hides the global function.
+        self.reject("""read :: (h) => File.readText(h);
+bad :: (h) => { _ := read(h); read := x => x; read(h) };
+main :: () => File.withRead("data", bad);""")
+        self.reject("""bad :: (h) => { _ := map(h => h, [1]); fn() { File.readText(h) } };
+main :: () => File.withRead("data", bad);""")
+
+    def test_macro_inputs_can_consume_read_results(self):
+        source = """Display :: protocol(a: Type) { display: a -> Text; }
+impl Display(u8) { display :: (x) => show(x); }
+render :: dyn Display -> Text { (v) => display(v) }
+ident :: macro Typed(u8) -> Typed(u8) { (x) => quote { $x } }
+peek :: (b) => (@typeName(Memory.blockRead8(b, 0)),
+    render(@pack(Display, Memory.blockRead8(b, 0) orelse 0)),
+    @ident(Memory.blockRead8(b, 0) orelse 0));
+main :: () => Memory.withBuffer(1, b => { _ := Memory.blockWrite8(b, 0, 7); peek(b) });
+"""
+        # Owned blocks require the interpreter or the standalone runtime.
+        self.run_backends(source, 'Some(("Option(u8)", "7", 7))', owned_memory=True)
+        self.reject("""Display :: protocol(a: Type) { display: a -> Text; }
+impl Display(Memory.Block) { display :: (x) => "block"; }
+leak :: (b) => { _ := Memory.blockRead8(b, 0); @pack(Display, b) };
+main :: () => Memory.withBuffer(1, b => leak(b));""")
 
     def test_rejected_uses(self):
         for body in (
