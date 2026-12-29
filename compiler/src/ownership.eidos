@@ -105,14 +105,29 @@ pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, Ir.Body) {
     },
 }
 
+// A move plan needs only the live sets. Use the same operand, storage
+// and successor rules without rebuilding instructions or edge drops twice.
+needed :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (live, Ir.Instruction(_, dst, op, args, _)) => {
+        (before, _) := storage(Set.remove(live, dst), op);
+        fold(fn(s, v) {
+            (next, _) := consume(s, v);
+            next
+        }, before, args)
+    },
+}
+
 pub liveOut :: Ir.Body -> Array(usize) -> Array(Set.Set(usize)) {
-    (body, order) => match {
-        (Plan(needs, _)) => map(
-            fn(b) {
+    (body, order) => {
+        (_, exits) := fold(match {
+            ((needs, out), id) => {
+                b := Ir.block(body, id);
                 (live, _) := outgoing(needs, Ir.end(b));
-                live
+                entry := fold(needed, live, reverse(Ir.code(b)));
+                required := fold(Set.remove, entry, Ir.params(b));
+                (Dict.insert(needs, id, required), Dict.insert(out, id, live))
             },
-            Ir.blocks(body)
-        ),
-    }(fold(block(body), Plan(Dict.empty(), Dict.empty()), reverse(order))),
+        }, (Dict.empty(), Dict.empty()), reverse(order));
+        Dict.values(exits)
+    },
 }

@@ -106,19 +106,21 @@ allocates :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
 
 block :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set.Set(usize)) -> usize -> Ir.Block -> Ir.Block {
     (helpers, layout, b, roots, live, id, Ir.Block(ps, drops, ops, end)) => {
-        used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
-        ready := fold(
-            match {
-                ((seen, pool), r) if (seen.contains(r) == false) => (
-                    Set.insert(seen, r),
-                    add(b, pool, r)
-                ),
-                (pair, _) => pair,
+        pool := match (Dict.get(roots, id)) {
+            (Some(candidates)) if (!isEmpty(candidates)) => {
+                used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
+                (_, available) := fold(
+                    match {
+                        ((seen, ready), r) if (!seen.contains(r)) => (Set.insert(seen, r), add(b, ready, r)),
+                        (pair, _) => pair,
+                    },
+                    (used, empty()),
+                    candidates
+                );
+                available
             },
-            (used, empty()),
-            Dict.get(roots, id) orelse []
-        );
-        (_, pool) := ready;
+            (_) => empty(),
+        };
         match {
             (Candidates(_, code)) => Ir.Block(ps, drops, code, end),
         }(fold(reuse(helpers, layout, b), Candidates(pool, []), ops))
@@ -134,8 +136,28 @@ select :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Array(usize) -
         links := Array.flatMap(part => Ir.successors(Ir.end(part)), blocks(b));
         counts := fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, empty(), links);
         roots := fold(chain(layout, b, counts), empty(), order);
-        live := Ownership.liveOut(b, order);
-        Array.mapIndexed(block(helpers, layout, b, roots, live), blocks(b))
+        // Pools never cross a block boundary. A helper pass can only
+        // change a direct call, and a local pass only a constructor.
+        relevant := match (Dict.isEmpty(helpers)) {
+            (true) => allocates(layout, b),
+            (false) => needs(helpers),
+        };
+        active := map(part => Array.any(relevant, Ir.code(part)), blocks(b));
+        // A local projection supplies its own last-use proof. Compute
+        // liveness only for candidates inherited from a branch.
+        inherited := Array.any(fn(id) {
+            (active.at(id) orelse false) && !isEmpty(Dict.get(roots, id) orelse [])
+        }, Dict.keys(roots));
+        live := match (inherited) {
+            (true) => Ownership.liveOut(b, order),
+            (false) => [],
+        };
+        Array.mapIndexed(fn(id, part) {
+            match (active.at(id) orelse false) {
+                (true) => block(helpers, layout, b, roots, live, id, part),
+                (false) => part,
+            }
+        }, blocks(b))
     },
 }
 
