@@ -76,6 +76,26 @@ $compiler = "eidosc"
 
 [作用域检查器](../compiler/src/regions.eidos)会阻止工作线程捕获文件句柄、网络套接字和数组构建器。开发者可以在工作线程内打开资源，并且可以通过通道传递已经读出的数据。
 
+### 共享槽何时会关闭
+
+如果用户界面在一次操作结束后仍然保留了回调，而这个回调不应再更改操作结果，程序可以用 `Async.withSlot` 限制共享状态的使用时间。
+
+```eidos
+main :: () {
+    (first, later) := Async.withSlot(40, slot => {
+        increment := fn() { Async.modifySlot(slot, n => (n + 1, n + 1)) };
+        (increment(), increment)
+    });
+    (first, later())
+}
+```
+
+这个程序会返回 `(Ok(41), Err(Closed))`。第一次调用会在互斥锁的保护下把计数器从 40 增加到 41。`Async.withSlot` 的回调返回时，程序会清空并关闭共享槽。因此，第二次调用仍然可以进入保存的闭包，但是 `Async.modifySlot` 会跳过更新函数。
+
+调用方也可以用 `Async.closeSlot` 提前关闭槽。只有成功关闭槽的那次调用才会返回 `true`。如果另一个线程已经开始在锁内更新数据，关闭操作就会等待本次更新完成。即使回调通过 `?` 提前返回了错误，共享槽也会在回调返回时关闭。
+
+关闭操作只会移除槽对内容的引用。如果两个普通互斥对象仍然互相引用，关闭存放它们的槽无法断开这两个对象之间的引用。如果调用方需要在回调返回之后继续更新数据，就应使用 `Async.mutex`。
+
 ## 服务怎样在等待网络时响应任务取消
 
 程序可以把 `Async.withTask` 提供的令牌传给 [Net 模块](api.md)的 `withAcceptedServiceFor`、`serviceReadFor` 和 `serviceWriteAllFor`。每次调用都会使用以毫秒表示的等待预算。程序收到 `Net.Failed(Net.Cancelled, n)` 时，当前任务已经被取消了。程序收到 `Net.Failed(Net.Timeout, n)` 时，等待预算已经用完了。对于写入操作，`n` 会记录已经发送的字节数。调用方如果决定重试，就需要从尚未发送的部分继续。

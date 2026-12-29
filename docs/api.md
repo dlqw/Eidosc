@@ -1053,6 +1053,8 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, 
 
 [同步示例](parallel.md)会用 `Async.atomic` 保存计数器。交换、比较交换和加法操作都会返回修改前的值。`Async.modify` 会在互斥锁保护下运行纯函数。调用方会先通过 `Async.observe` 读取通知次数，再检查共享状态。如果条件还没有满足，调用方可以通过 `Async.waitForChange` 等待通知次数发生变化，并且在唤醒后重新检查共享状态。
 
+如果回调只应在任务期间更新共享状态，调用方可以使用[共享槽](parallel.md#共享槽何时会关闭)。`Async.withSlot` 会在回调返回时清空并关闭槽，即使返回值是 `Err`。关闭之后，`Async.modifySlot` 会直接返回 `Err(Async.Closed)`，并且不会执行更新函数。只有首次关闭槽的 `Async.closeSlot` 调用才会返回 `true`。
+
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
 
 [1.11.0 开发版](compiler.md#我们怎样用-eidos-重建编译器)已经提供了 `Async.withResourceTask(work, release, body)`，用于管理工作线程返回的、需要显式释放的资源。程序会把任务交给 `body`。只有一次 `Async.takeResource(task, wait)` 可以成功接管结果。接管成功后，调用方将负责释放资源。在作用域内再次接管同一个已完成的结果时，调用方会收到 `Closed`。等待超时后，调用方仍然可以重试。
@@ -1069,6 +1071,9 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e} b) ->{IO.Shared, ..e} b
+Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
+Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition
 Async.observe :: Async.Condition ->{IO.Shared} u64
 Async.notifyAll :: Async.Condition ->{IO.Shared} ()

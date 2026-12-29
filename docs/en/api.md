@@ -1053,6 +1053,20 @@ The [datagram example](../../examples/async_datagram.eidos) shares a port over a
 
 The [synchronization example](../../examples/standalone.eidos) uses an atomic counter. Exchange, compare-exchange and fetch-add return the previous value. `Async.modify` runs a pure function under a mutex. Call `Async.observe` before checking a shared condition. If the condition is still false, use `Async.waitForChange` to wait for a new notification and check the shared state again.
 
+Use `Async.withSlot` when a callback should only be able to update shared state during one operation. Returning from the body clears and closes the slot, including when the body returns `Err`. Call `Async.closeSlot` to close it early. The call returns `true` only if the slot was open.
+
+```eidos
+main :: () {
+    (first, later) := Async.withSlot(40, slot => {
+        increment := fn() { Async.modifySlot(slot, n => (n + 1, n + 1)) };
+        (increment(), increment)
+    });
+    (first, later())
+}
+```
+
+The example returns `(Ok(41), Err(Closed))`. The saved callback can still run, but `Async.modifySlot` skips the update function once the slot closes. An update already holding the lock finishes before the slot closes. Closing releases the slot's reference to its value. It cannot break cycles between other objects. Use `Async.mutex` for state that must remain writable after the body returns.
+
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
 
 With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
@@ -1069,6 +1083,9 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e} b) ->{IO.Shared, ..e} b
+Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
+Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition
 Async.observe :: Async.Condition ->{IO.Shared} u64
 Async.notifyAll :: Async.Condition ->{IO.Shared} ()
