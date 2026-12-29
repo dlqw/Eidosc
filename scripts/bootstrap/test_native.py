@@ -253,6 +253,14 @@ main :: () {
         self.assertIn("icmp ult i32", text)
         self.assertIn("define internal fastcc i64 @native.", text)
 
+    def test_scoped_slots(self):
+        for name in ("async_slots", "async_slot_race"):
+            with self.subTest(program=name):
+                src = (ROOT / "tests/fixtures" / (name + ".eidos")).read_text(encoding="utf8")
+                self.compare(src, b"true\n")
+                for _ in range(8):
+                    self.assertEqual(self.invoke(self.output), (b"true\n", b""))
+
     def test_waiter_generations(self):
         self.compare((ROOT / "tests/fixtures/async_generations.eidos").read_text(encoding="utf8"),
                      b"true\n")

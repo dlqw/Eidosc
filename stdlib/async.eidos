@@ -20,6 +20,39 @@ Async :: module {
     pub modify :: Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b {
         (Protected(cell), f) => change(cell, f),
     }
+    // A slot may outlive its scope through another task or a saved closure.
+    // Clearing the value also breaks references from it back to this slot.
+    pub withSlot :: a -> (Slot(a) ->{e} b) ->{IO.Shared, ..e} b {
+        (initial, body) => {
+            slot := Slot(create(Some(initial)));
+            result := body(slot);
+            _ := closeSlot(slot);
+            result
+        },
+    }
+    // Check and replace under one lock. A concurrent close either waits
+    // for the update to finish or prevents the callback from running.
+    pub modifySlot :: Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Error, b) {
+        (Slot(cell), update) => change(
+            cell,
+            match {
+                (None) => (None, Err(Closed)),
+                (Some(value)) => {
+                    (next, result) := update(value);
+                    (Some(next), Ok(result))
+                },
+            }
+        ),
+    }
+    pub closeSlot :: Slot(a) ->{IO.Shared} bool {
+        (Slot(cell)) => change(
+            cell,
+            match {
+                (None) => (None, false),
+                (Some(_)) => (None, true),
+            }
+        ),
+    }
     pub condition :: () ->{IO.Shared} Condition {
         () => Event(create(0)),
     }

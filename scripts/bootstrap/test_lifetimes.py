@@ -58,7 +58,8 @@ def exercise(args, folder):
     arch = args.arch
     target = WINDOWS if arch == "win64" else arch + "-unknown-linux-gnu"
     programs = {}
-    for name, count in [("async_generations", 3), ("async_race", 64)]:
+    for name, count in [("async_generations", 3), ("async_race", 64),
+                        ("async_slots", 0), ("async_slot_race", 66)]:
         programs[name] = checked(args, folder, target, name, count)
     if target == WINDOWS:
         for name, binary in programs.items():
@@ -116,7 +117,7 @@ mount -t proc proc /proc
 mkdir -p /dev
 if [ ! -c /dev/null ]; then mknod /dev/null c 1 3; fi
 ulimit -s 65536
-for name in async_generations async_race; do
+for name in async_generations async_race async_slots async_slot_race; do
     for i in 1 2 3 4 5 6 7 8; do
         echo RUN-$name-$i
         timeout 60 "/probe/$name" >/out 2>/err || { echo exit-$?; exit 1; }

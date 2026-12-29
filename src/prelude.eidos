@@ -99,6 +99,7 @@ Net :: module {
 Async :: module {
     pub Atomic :: opaque union { Word(Async.Shared(u64)) }
     pub Mutex :: opaque union(a) { Protected(Async.Shared(a)) }
+    pub Slot :: opaque union(a) { Slot(Async.Shared(Option(a))) }
     pub Condition :: opaque union { Event(Async.Shared(u64)) }
     pub Error :: union {
         Cancelled,

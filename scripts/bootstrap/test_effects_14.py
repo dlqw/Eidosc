@@ -288,6 +288,21 @@ class Effects(unittest.TestCase):
                     labels = ", ".join(x for x in required if x != omitted)
                     self.reject("E304", f"main :: () ->{{{labels}}} {result} {{ () => {expr} }}", omitted)
 
+    def test_scoped_slots(self):
+        update = "Async.withSlot(1, s => Async.modifySlot(s, x => (x + 1, x)))"
+        self.assertIn("main :: () ->{IO.Shared} Result(Async.Error, i32)",
+                      self.infer("main :: () => " + update + ";"))
+        self.assertIn("main :: () ->{IO.ConsoleWrite, IO.Shared} bool",
+                      self.infer("main :: () => Async.withSlot(1, s => trace(Async.closeSlot(s)));"))
+        self.reject("E304", "main :: () -> Result(Async.Error, i32) { () => " + update + " }",
+                    "IO.Shared")
+        self.reject("E304", "main :: () => Async.withSlot(1, s => "
+                    "Async.modifySlot(s, x => (x, println(x))));", "IO.ConsoleWrite")
+        self.reject("E401", "main :: () => Async.withSlot(1, s => "
+                    "match (s) { (Async.Slot(cell)) => cell });", "private representation of Async.Slot")
+        self.reject("E401", "main :: () => Async.Slot(Async.mutex(Some(1)));",
+                    "private representation of Async.Slot")
+
     def test_diagnostics(self):
         src = ('audit :: (x) => println(x);\n'
                'main :: () -> () { () => { _ := "汉🙂"; audit(42); audit(43); } }')
