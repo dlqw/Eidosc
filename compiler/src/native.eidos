@@ -514,11 +514,11 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             // reads, including locations. They do not need the sparse plan.
             (calls, saved) := optimizeWith(before, prior, requested, m)?;
             moves := BuildTime.start(timed);
-            result := NativeMoves.optimize(reuse, !DebugMeta.enabled(debug) || DebugMeta.optimized(debug), calls);
+            result := NativeMoves.prepared(reuse, !DebugMeta.enabled(debug) || DebugMeta.optimized(debug), calls);
             _ := BuildTime.phase(moves, "nativeMoves");
             Ok((result?, saved))
         });
-        (optimized, saved) := result?;
+        ((optimized, layout), saved) := result?;
         services := LlvmHost.services(m);
         Shape.ensure(0, "host services require freestanding LLVM", free || isEmpty(services))?;
         init := fold(
@@ -533,7 +533,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             (true) => Some((key, mode == EntryOnly, budget)),
             (false) => None,
         };
-        prepared := NativeProof.select(store, optimized, reuse, roots, snapshot);
+        prepared := NativeProof.select(store, (optimized, layout), reuse, roots, snapshot);
         emittedAt := BuildTime.phase(indexedAt, "nativePlan");
         restored := match (prepared) {
             (Some((NativeProof.Prepared(p, storage, loans, selected, memo, proof, route), prior))) => {

@@ -210,7 +210,13 @@ forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) 
 }
 
 pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
-    (false, false, m) => Ok(m),
+    (reuse, narrow, original) => map(match { ((m, _)) => m }, prepared(reuse, narrow, original)),
+}
+
+// Projection, record and move rewriting preserve the module's world.
+// Sparse ownership checks can use its computed layout directly.
+pub prepared :: bool -> bool -> Ir.Module -> Result(Ir.Error, (Ir.Module, Option(Layout.Context))) {
+    (false, false, m) => Ok((m, None)),
     (reuse, narrow, original) => {
         layout := Layout.prepare(Ir.world(original));
         m := match (narrow) {
@@ -218,7 +224,7 @@ pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
             (true) => RecordDemand.optimize(layout, ProjectionReuse.optimize(original)),
             (false) => Ok(original),
         }?;
-        reuseNodes(reuse, layout, m)
+        Ok((reuseNodes(reuse, layout, m)?, Some(layout)))
     },
 }
 

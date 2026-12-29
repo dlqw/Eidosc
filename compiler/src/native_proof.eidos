@@ -8,7 +8,10 @@ Record :: union {
     Record(Text, NativePlan.Instance, SharedCode.Profile, Array(Text), Array(usize), bool, Text)
 }
 
-Image :: union { Image(Text, Text, Array((Text, Text)), Array(Record), DebugFlow.Scopes) }
+@derive(BinaryCodec)
+Fingerprint :: union { Fingerprint(Text, Text, Array(Text)) }
+
+Image :: union { Image(Text, Text, Array(Fingerprint), Array(Record), DebugFlow.Scopes) }
 
 pub Update :: opaque union { Skip, Save(Text, usize, Image) }
 
@@ -50,7 +53,7 @@ readRecord :: IrCodec.Input -> Option((IrCodec.Input, Record)) {
 
 encode :: Image -> Text {
     (Image(key, shape, inputs, entries, scopes)) => {
-        raw := array(IrCodec.section, string(string(number([], 3), key), shape), inputs);
+        raw := writeBinary(string(string(number([], 4), key), shape), inputs);
         Text.fromBytes(writeBinary(array(record, raw, entries), Dict.entries(scopes))) orelse ""
     },
 }
@@ -58,10 +61,10 @@ encode :: Image -> Text {
 decode :: Text -> Option(Image) {
     (data) => {
         (header, version) := readNumber(IrCodec.start(data))?;
-        mode := match (version) { (3) => Some(header), (_) => None }?;
+        mode := match (version) { (4) => Some(header), (_) => None }?;
         (a, key) := readString(mode)?;
         (b, shape) := readString(a)?;
-        (c, inputs) := readArray(IrCodec.readSection, b)?;
+        (c, inputs) := Result.toOption(readBinary(b))?;
         (d, entries) := readArray(readRecord, c)?;
         (end, rows) := Result.toOption(readBinary(d))?;
         scopes := fold(match { (out, (k, v)) => Dict.insert(out, k, v) }, Dict.empty(), rows);
@@ -212,10 +215,22 @@ callersOf :: Set.Set(Text) -> Array(Record) -> Array(Text) {
 // Debug specialization also depends on instruction offsets, binding
 // names and lexical positions. LLVM body fingerprints stay independent
 // of positions so a line-only edit can still reuse the instructions.
-raw :: bool -> Dict.Map(Text, Ir.Body) -> Array((Text, Text)) {
-    (false, bodies) => map(match { ((key, b)) => (key, hash(b)) }, Dict.entries(bodies)),
-    (true, bodies) => map(match {
-        ((key, b)) => (key, Digest.hex(Digest.hash(IrCodec.body([], b)))),
+// Both encodings include every Closure and Invoke target. Their child
+// list is reusable only after checking the current body and its name.
+// Inserting or deleting a row can shift indices and costs a fresh scan.
+raw :: bool -> Dict.Map(Text, Ir.Body) -> Array(Fingerprint) -> Array(Fingerprint) {
+    (debug, bodies, prior) => Array.mapIndexed(match {
+        (i, (key, b)) => {
+            digest := match (debug) {
+                (true) => Digest.hex(Digest.hash(IrCodec.body([], b))),
+                (false) => hash(b),
+            };
+            links := match (prior.at(i)) {
+                (Some(Fingerprint(name, before, children))) if (key == name && before == digest) => children,
+                (_) => Array.filterMap(child, TailCalls.code(b)),
+            };
+            Fingerprint(key, digest, links)
+        },
     }, Dict.entries(bodies)),
 }
 
@@ -255,7 +270,7 @@ pub capture :: NativeMemo.Store -> NativeMemo.Plan -> Ir.Module -> NativePlan.Pl
                     (Some(storage)) => Dict.foldLeft(DebugFlow.remember(storage, program), Dict.empty(), entries),
                     (None) => Dict.empty(),
                 };
-                Save(scope, 0, Image(key, shape(Ir.bodies(m)), raw(Option.isSome(debug), Ir.bodies(m)), items, saved))
+                Save(scope, 0, Image(key, shape(Ir.bodies(m)), raw(Option.isSome(debug), Ir.bodies(m), []), items, saved))
             },
             (_) => Skip,
         }
@@ -271,14 +286,29 @@ child :: Ir.Instruction -> Option(Text) {
     (_) => None,
 }
 
-affected :: Dict.Map(Text, Ir.Body) -> Array((Text, Text)) -> Array((Text, Text)) -> Dict.Map(Text, bool) {
-    (bodies, previous, current) => {
+reverseEdges :: Dict.Map(Text, Array(Text)) -> Text -> Array(Text) -> Dict.Map(Text, Array(Text)) {
+    (graph, owner, targets) => fold(fn(out, target) {
+        Dict.updateWith(out, target, [], xs => xs.append(owner))
+    }, graph, targets),
+}
+
+dependents :: Array(Fingerprint) -> Array(Text) -> Dict.Map(Text, bool) {
+    (_, []) => Dict.empty(),
+    (current, edits) => {
+        graph := fold(match {
+            (out, Fingerprint(name, _, children)) => reverseEdges(out, name, children),
+        }, Dict.empty(), current);
+        Components.dependencies(graph, edits)
+    },
+}
+
+affected :: Array(Fingerprint) -> Array(Fingerprint) -> Dict.Map(Text, bool) {
+    (previous, current) => {
         edits := Array.filterMap(match {
-            (((name, before), (key, after))) if (name != key || before != after) => Some(key),
+            ((Fingerprint(name, before, _), Fingerprint(key, after, _))) if (name != key || before != after) => Some(key),
             (_) => None,
         }, Array.zip(previous, current));
-        links := Dict.mapValues(fn(_, b) { Array.filterMap(child, TailCalls.code(b)) }, bodies);
-        Components.dependents(links, edits)
+        dependents(current, edits)
     },
 }
 
@@ -292,9 +322,15 @@ tables :: Tables -> Record -> Tables {
             (true) => Set.insert(shared, symbol),
             (false) => shared,
         };
-        Tables(Dict.insert(names, NativePlan.id(inst), symbol), Dict.insert(graph, symbol, calls),
+        Tables(Dict.insert(names, NativePlan.id(inst), symbol), reverseEdges(graph, symbol, calls),
             Dict.insert(known, symbol, Items.set(args)), chosen)
     },
+}
+
+// These indices depend solely on the checked plan. The foreground still
+// validates signatures, call edges and the ownership fixed point.
+indices :: Array(Record) -> Tables {
+    (records) => fold(tables, Tables(Dict.empty(), Dict.empty(), Dict.empty(), Set.empty()), records),
 }
 
 active :: Dict.Map(Text, bool) -> Record -> bool {
@@ -336,25 +372,23 @@ pub Prepared :: union {
         Option((Text, NativePlan.Order, Set.Set(Text))))
 }
 
-restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Prepared) {
-    (path, scope, m, reuse, Image(key, stamp, inputs, records, saved)) if (
+restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Tables) -> Storage.Context -> Option(Prepared) {
+    (path, scope, m, reuse, Image(key, stamp, inputs, records, saved), ready, storage) if (
         stamp != "" && size(inputs) == size(Ir.bodies(m)) && shape(Ir.bodies(m)) == stamp
     ) => {
         debug := !Dict.isEmpty(saved);
-        current := raw(debug, Ir.bodies(m));
-        changed := affected(Ir.bodies(m), inputs, current);
+        current := raw(debug, Ir.bodies(m), inputs);
+        changed := affected(inputs, current);
         work := filter(active(changed), records);
         definitions := Result.toOption(Array.tryMap(rebuild(m), work))?;
-        start := Tables(Dict.empty(), Dict.empty(), Dict.empty(), Set.empty());
-        (symbols, graph, known, shared) := match (fold(tables, start, records)) {
+        (symbols, graph, known, shared) := match (ready orelse indices(records)) {
             (Tables(names, calls, all, chosen)) => (names, calls, all, chosen),
         };
         plan := NativePlan.Plan(m, symbols, definitions, Adapters.empty(), true);
-        storage := Storage.cold(Layout.prepare(Ir.world(m)), Adapters.empty());
         entries := Result.toOption(Array.tryFold(
             NativeLoans.index(reuse, storage, plan), Dict.empty(), definitions
         ))?;
-        callers := Components.dependents(graph, Dict.keys(entries));
+        callers := Components.dependencies(graph, Dict.keys(entries));
         floor := Dict.filter(fn(k, _) { !Dict.contains(callers, k) }, known);
         // Changed functions may still justify each other's summaries.
         // Propagate from the lower bound, never from their old answers.
@@ -378,21 +412,21 @@ restore :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Image -> Option(Prep
             (false) => None,
         }
     },
-    (_, _, _, _, _) => None,
+    (_, _, _, _, _, _, _) => None,
 }
 
 // Read a previous plan alongside independent work. Only paths and keys
 // cross the task boundary. A resident hint belongs to the last successful
 // build, so validate the current store before consuming the result.
 pub Hint :: opaque union { Hint(NativeMemo.Paths, Text) }
-pub Input :: opaque union { Later, Missing, Loaded(NativeMemo.Paths, Text, Image, Option(NativeMemo.Snapshot)) }
+pub Input :: opaque union { Later, Missing, Loaded(NativeMemo.Paths, Text, Image, Tables, Option(NativeMemo.Snapshot)) }
 
 load :: NativeMemo.Paths -> Text ->{IO} Input {
     (path, scope) => {
         content := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864);
         match (Option.andThen(decode, content)) {
             (Some(Image(key, stamp, rows, records, scopes))) => Loaded(
-                path, scope, Image(key, stamp, rows, records, scopes), NativeMemo.load(path.image, key)
+                path, scope, Image(key, stamp, rows, records, scopes), indices(records), NativeMemo.load(path.image, key)
             ),
             (None) => Missing,
         }
@@ -407,8 +441,8 @@ pub hint :: NativeMemo.Store -> Option(Hint) {
 pub later :: () -> Input { () => Later }
 
 pub alongside :: Option(u64) -> NativeMemo.Store -> Input -> (() ->{IO} a) ->{IO} (a, Input) {
-    (_, NativeMemo.Store(path, scope, true, _), Loaded(from, key, image, memo), lower)
-        if (path == from && scope == key) => (lower(), Loaded(from, key, image, memo)),
+    (_, NativeMemo.Store(path, scope, true, _), Loaded(from, key, image, tables, memo), lower)
+        if (path == from && scope == key) => (lower(), Loaded(from, key, image, tables, memo)),
     (start, store, _, lower) => prefetch(start, hint(store), lower),
 }
 
@@ -446,15 +480,14 @@ pub prefetch :: Option(u64) -> Option(Hint) -> (() ->{IO} a) ->{IO} (a, Input) {
 // signature stays fixed. Reproduce the original traversal with current
 // roots, follow checked outgoing edges, and specialize only new or
 // invalidated nodes. This path has the same cache key as a full plan.
-editSet :: Dict.Map(Text, Ir.Body) -> Array((Text, Text)) -> Array((Text, Text)) -> Array(Text) -> Dict.Map(Text, bool) {
-    (bodies, previous, current, extra) => {
-        old := fold(match { (out, (k, h)) => Dict.insert(out, k, h) }, Dict.empty(), previous);
+editSet :: Array(Fingerprint) -> Array(Fingerprint) -> Array(Text) -> Dict.Map(Text, bool) {
+    (previous, current, extra) => {
+        old := fold(match { (out, Fingerprint(k, h, _)) => Dict.insert(out, k, h) }, Dict.empty(), previous);
         edits := Array.filterMap(match {
-            ((key, after)) if (Dict.get(old, key) != Some(after)) => Some(key),
+            (Fingerprint(key, after, _)) if (Dict.get(old, key) != Some(after)) => Some(key),
             (_) => None,
         }, current);
-        links := Dict.mapValues(fn(_, b) { Array.filterMap(child, TailCalls.code(b)) }, bodies);
-        Components.dependents(links, Items.concat(edits, extra))
+        dependents(current, Items.concat(edits, extra))
     },
 }
 
@@ -535,18 +568,17 @@ conventions :: Dict.Map(Text, Record) -> Array(Record) -> Set.Set(Text) {
     },
 }
 
-replan :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Image -> Option(Prepared) {
-    (path, scope, m, reuse, Some((main, entryOnly, budget)), Image(old, stamp, inputs, records, scopes))
+replan :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Image -> Storage.Context -> Option(Prepared) {
+    (path, scope, m, reuse, Some((main, entryOnly, budget)), Image(old, stamp, inputs, records, scopes), storage)
         if (Dict.isEmpty(scopes)) => {
         bodies := Ir.bodies(m);
         signature := shape(bodies);
         interfaces := privateChanges(Ir.world(m), stamp, signature)?;
-        current := raw(false, bodies);
-        changed := editSet(bodies, inputs, current, callersOf(interfaces, records));
+        current := raw(false, bodies, inputs);
+        changed := editSet(inputs, current, callersOf(interfaces, records));
         revision := NativeGraph.revise(m, main, entryOnly, map(entry, records), changed)?;
         (plan, order) := match (revision) { (NativeGraph.Revision(p, schedule)) => (p, schedule) };
         definitions := NativePlan.definitions(plan);
-        storage := Storage.cold(Layout.prepare(Ir.world(m)), Adapters.empty());
         entries := Result.toOption(Array.tryFold(
             NativeLoans.index(reuse, storage, plan), Dict.empty(), definitions
         ))?;
@@ -593,24 +625,29 @@ replan :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, u
             (false) => None,
         }
     },
-    (_, _, _, _, _, _) => None,
+    (_, _, _, _, _, _, _) => None,
 }
 
-choose :: NativeMemo.Paths -> Text -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Image -> Option(Prepared) {
-    (path, scope, m, reuse, roots, image) => match (restore(path, scope, m, reuse, image)) {
-        (Some(done)) => Some(done),
-        (None) => replan(path, scope, m, reuse, roots, image),
+choose :: NativeMemo.Paths -> Text -> (Ir.Module, Option(Layout.Context)) -> bool ->
+    Option((Text, bool, usize)) -> Image -> Option(Tables) -> Option(Prepared) {
+    (path, scope, (m, layout), reuse, roots, image, ready) => {
+        storage := Storage.cold(layout orelse Layout.prepare(Ir.world(m)), Adapters.empty());
+        match (restore(path, scope, m, reuse, image, ready, storage)) {
+            (Some(done)) => Some(done),
+            (None) => replan(path, scope, m, reuse, roots, image, storage),
+        }
     },
 }
 
-pub select :: NativeMemo.Store -> Ir.Module -> bool -> Option((Text, bool, usize)) -> Input ->{IO} Option((Prepared, Option(NativeMemo.Snapshot))) {
+pub select :: NativeMemo.Store -> (Ir.Module, Option(Layout.Context)) -> bool -> Option((Text, bool, usize)) ->
+    Input ->{IO} Option((Prepared, Option(NativeMemo.Snapshot))) {
     (NativeMemo.Store(path, scope, true, _), m, reuse, roots, loaded) => match (loaded) {
-        (Loaded(source, previous, image, snapshot)) if (source == path && scope == previous) =>
-            Some((choose(path, scope, m, reuse, roots, image)?, snapshot)),
+        (Loaded(source, previous, image, tables, snapshot)) if (source == path && scope == previous) =>
+            Some((choose(path, scope, m, reuse, roots, image, Some(tables))?, snapshot)),
         (Missing) => None,
         (_) => {
             data := CheckStore.read(concat([path.plan, ".plan"]), scope, 67108864)?;
-            Some((choose(path, scope, m, reuse, roots, decode(data)?)?, None))
+            Some((choose(path, scope, m, reuse, roots, decode(data)?, None)?, None))
         },
     },
     (_, _, _, _, _) => None,
