@@ -200,13 +200,17 @@ class DebugIncrementalTest(unittest.TestCase):
             self.assertEqual(self.invoke(self.output).stdout, f"(24, {result})\n")
             self.lines(self.output, os.name == "nt", 1)
 
-    def test_sparse_debug_scope_proof(self):
-        # Keep a large reachable group in a separate object. Its scopes
-        # must survive position-only edits, a rename and a damaged plan.
+    def reachable_chain(self):
         chain = ["step0 :: i64 -> i64 { (n) => n + 1 }"]
         for i in range(1, 256):
             chain.append(f"step{i} :: i64 -> i64 {{ (n) => step{i-1}(n) + 1 }}")
         chain.append("pub twice :: i64 -> i64 { (n) => step255(n) }")
+        return chain
+
+    def test_sparse_debug_scope_proof(self):
+        # Keep a large reachable group in a separate object. Its scopes
+        # must survive position-only edits, a rename and a damaged plan.
+        chain = self.reachable_chain()
         (self.dir / "stable.eidos").write_text("\n".join(chain), encoding="utf-8")
         module = self.dir / "changed.eidos"
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--timings"]
@@ -987,6 +991,133 @@ pub twice :: i64 -> i64 { (n) => n * %d }""" % (base, factor)
         if not (self.runtime / "objects" / target / "standalone").is_dir():
             self.skipTest("no Linux runtime in this SDK")
         self.exercise(target)
+
+    def test_resident_sparse_replay_after_checks_and_errors(self):
+        chain = self.reachable_chain()
+        stable = self.dir / "stable.eidos"
+        module = self.dir / "changed.eidos"
+        stable.write_bytes((" " + "\n".join(chain)).encode())
+        log = self.dir / "service.log"
+
+        def edit(value, name="original", prefix="  ", closures=False):
+            expression = f"{name} + {value}"
+            if closures:
+                expression = ("{ choices: Array(i64 -> i64) = [x => x + " + name + f" + {value}, "
+                              "x => x * " + name + "]; chosen := choices.at(0) orelse (x => x); "
+                              "chosen(" + name + ") }")
+            module.write_bytes((prefix + "pub make :: i64 -> i64 { (" + name + ") => " + expression + " }").encode())
+
+        def remove_output():
+            self.output.unlink(missing_ok=True)
+            self.output.with_suffix(".pdb").unlink(missing_ok=True)
+
+        def info():
+            if os.name == "nt":
+                pdb = self.output.with_suffix(".pdb")
+                lines = self.invoke("llvm-pdbutil", "dump", "-l", pdb).stdout
+                symbols = self.invoke("llvm-pdbutil", "dump", "-symbols", pdb).stdout
+                read = pdb_lines
+            else:
+                self.invoke("llvm-dwarfdump", "--verify", self.output)
+                lines = self.invoke("llvm-dwarfdump", "--debug-line", self.output).stdout
+                symbols = self.invoke("llvm-dwarfdump", "--debug-info", self.output).stdout
+                read = dwarf_points
+            return ([read(lines, name + ".eidos") for name in ("stable", "changed", "main")],
+                    {name for name in ("original", "replaced") if name in symbols})
+
+        with log.open("wb") as errors, subprocess.Popen(
+                [self.compiler, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=errors, cwd=self.dir, env=self.env) as server:
+            timer = threading.Timer(240, server.kill)
+            timer.start()
+            number = 0
+
+            def ask(method="eidos/build", flags=("-g",), status=0):
+                nonlocal number
+                number += 1
+                params = {"path": str(self.dir), "args": ["--offline"]}
+                if method == "eidos/build":
+                    remove_output()
+                    params.update(output=str(self.output), args=[*self.options, "--timings", *flags])
+                request = {"jsonrpc": "2.0", "id": number, "method": method, "params": params}
+                offset = log.stat().st_size
+                server.stdin.write((json.dumps(request) + "\n").encode())
+                server.stdin.flush()
+                response = json.loads(server.stdout.readline())
+                self.assertEqual(response.get("id"), number)
+                self.assertEqual(response.get("result", {}).get("status"), status, response)
+                if status:
+                    self.assertIn("E202", str(response))
+                    self.assertFalse(self.output.exists())
+                    self.assertFalse(self.output.with_suffix(".pdb").exists())
+                return log.read_bytes()[offset:].decode(errors="replace")
+
+            def build(value, name, line, changed=None, flag="-g", cold=False):
+                stats = ask(flags=(flag,))
+                self.assertNotIn("closure cache candidates=", stats)
+                match = re.search(r"plannedInstances=(\d+) reusedInstances=(\d+)", stats)
+                self.assertIsNotNone(match, stats)
+                total, reused = map(int, match.groups())
+                self.assertGreaterEqual(total, 259)
+                if changed is None:
+                    self.assertEqual(reused, 0, stats)
+                else:
+                    self.assertIn("build nativeReplay ", stats)
+                    self.assertEqual(reused, total - changed, stats)
+                expected = f"(268, {value})\n"
+                self.assertEqual(self.invoke(self.output).stdout, expected)
+                rows, names = info()
+                self.assertEqual(names, {name})
+                self.assertEqual({p if os.name == "nt" else p[0] for p in rows[1]}, {line})
+                self.assertTrue(rows[0] and rows[2])
+                if cold:
+                    # Avoid reading either the resident state or the persisted plan.
+                    remove_output()
+                    self.invoke(self.compiler, "build", self.dir, "-o", self.output, "--offline",
+                                "--standalone", "--entry-only", "--no-cache", "-g")
+                    self.assertEqual(self.invoke(self.output).stdout, expected)
+                    self.assertEqual(info(), (rows, names))
+
+            try:
+                edit(1)
+                build(5, "original", 1)
+                edit(2)
+                build(6, "original", 1, 1, "--debug")
+                edit(2, prefix="\n\n")
+                build(6, "original", 3, 0)
+                # Both edits preserve byte offsets. The failed build must not
+                # discard the pending changes to the successful revision.
+                stable.write_bytes(("\n" + "\n".join(chain)).encode())
+                ask("eidos/check")
+                edit(2, "replaced", "\n\n")
+                ask("eidos/check")
+                edit('"bad"', "replaced", "\n\n")
+                ask(status=1)
+                edit(3, "replaced", "\n\n")
+                build(7, "replaced", 3, 1, cold=True)
+                edit(4, "replaced", "\n\n")
+                ask(flags=())
+                self.assertEqual(self.invoke(self.output).stdout, "(268, 8)\n")
+                edit(5, "replaced", "\n\n")
+                build(9, "replaced", 3, 1)
+                edit(1, "replaced", closures=True)
+                build(9, "replaced", 1)
+                edit(2, "replaced", closures=True)
+                build(10, "replaced", 1, 2, cold=True)
+                plans = list((self.dir / "state").rglob("*.llvm.plan"))
+                self.assertTrue(plans)
+                for path in plans:
+                    path.write_bytes(b"truncated")
+                edit(3, "replaced", closures=True)
+                build(11, "replaced", 1)
+                edit(7)
+                build(11, "original", 1, cold=True)
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=30), 0)
+            finally:
+                timer.cancel()
+                if server.poll() is None:
+                    server.kill()
 
     def test_resident_locations(self):
         request = {"jsonrpc": "2.0", "method": "eidos/build", "params": {
