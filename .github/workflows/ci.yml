@@ -19,19 +19,16 @@ jobs:
         include:
           - os: windows-2025
             target: win64
-            triple: x86_64-pc-windows-msvc
             archive: eidosc-1.7.0-windows-x64.zip
             hash: 56836ce46e83ccac6e3e38dc27785e4241952bbee3d4eb988942f4d936e281df
             binary: eidosc.exe
           - os: ubuntu-24.04
             target: linux-x64
-            triple: x86_64-unknown-linux-gnu
             archive: eidosc-1.7.0-linux-x64.tar.gz
             hash: 8991b104e4b2f0c805abd96500dc753d98c0f27aeb37ceda6f93d12841a42910
             binary: eidosc
           - os: ubuntu-24.04-arm
             target: linux-arm64
-            triple: aarch64-unknown-linux-gnu
             archive: eidosc-1.7.0-linux-arm64.tar.gz
             hash: a2182805eff0d6297a1a8b2801c5920f10c37fd4ad36dfd35c272c695dea28ae
             binary: eidosc
@@ -48,7 +45,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm lld
+          # LLVM 18 cannot read the #dbg_value records in debug builds.
+          sudo apt-get install -y llvm-19 lld-19
+          for tool in opt llc ld.lld llvm-extract llvm-readobj llvm-dwarfdump; do
+            test -x "/usr/lib/llvm-19/bin/$tool" || { echo "Missing LLVM tool $tool"; exit 1; }
+          done
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
       - name: Install LLVM and LLD
         if: runner.os == 'Windows'
         shell: pwsh
@@ -62,7 +64,7 @@ jobs:
           tar -xf $archive -C llvm --strip-components=1 '*/bin/*'
           if ($LASTEXITCODE) { throw 'LLVM extraction failed' }
           $bin = (Resolve-Path llvm/bin).Path
-          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-readobj', 'llvm-objcopy', 'clang') {
+          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-extract', 'llvm-readobj', 'llvm-objcopy', 'llvm-pdbutil', 'clang') {
             if (!(Test-Path "$bin/$tool.exe")) { throw "Missing LLVM tool $tool" }
           }
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append
@@ -92,7 +94,16 @@ jobs:
           compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
           python -B scripts/bootstrap/test_formatter_alignment.py "$compiler" -v
           python -B scripts/bootstrap/test_lsp_format.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v
-      - name: Run the inventory project
+      - name: Verify incremental debug builds and recovery from damaged caches
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_debug_incremental.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v \
+            DebugIncrementalTest.test_native \
+            DebugIncrementalTest.test_sparse_debug_scope_proof \
+            DebugIncrementalTest.test_corrupt_object \
+            DebugIncrementalTest.test_debug_archive_replay_and_corrupt_unit
+      - name: Check inventory results, resource ownership and concurrent allocation
         shell: bash
         env:
           EIDOS_SYSROOT: ${{ github.workspace }}
@@ -100,8 +111,14 @@ jobs:
         run: |
           compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
           "$compiler" doctor
-          "$compiler" interpret examples/inventory --locked --offline
-          "$compiler" run examples/inventory --locked --offline --standalone --target "${{ matrix.triple }}"
+          python -B scripts/bootstrap/test_native.py "$compiler" "$EIDOS_RUNTIME_ROOT" -v \
+            NativeTest.test_run_host_target \
+            NativeTest.test_targets \
+            NativeTest.test_inventory_report \
+            NativeTest.test_resource_task_ownership \
+            NativeTest.test_single_consumer_resource_race
+          python -B scripts/bootstrap/test_grafo_14.py "$compiler" -v \
+            Grafo.test_concurrent_heap_and_output Grafo.test_heap_across_tasks
       - uses: actions/setup-node@v4
         if: matrix.target == 'win64'
         with:
