@@ -919,6 +919,15 @@ Path.separator :: Path.Style -> Text
 
 ## Files, parallel computation and foreign callbacks
 
+You can pass `File.Reader` or `File.Writer` to a named helper, including one in another module. The compiler checks each direct call and requires all arguments at once. This program reads up to eight bytes and closes the file when `readHeader` returns.
+
+```eidos
+readHeader :: (file) => File.tryReadBytes(file, 8);
+main :: () => File.tryWithRead("packet.bin", readHeader);
+```
+
+Returning a handle, storing it in a container, capturing it in an ordinary closure or a task, or passing it through an indirect call produces `E402`. If you need a transferable read operation, use `File.withByteReader`.
+
 Scoped file handles close when the callback returns. Simple reads and writes report failure as `None` and `false` respectively. The `try` variants return structured errors. `Parallel.join` returns the results of two pure callbacks in argument order. Foreign callbacks use registered handles. `withRegistered` unregisters the handle when the user callback returns.
 
 [File metadata](../../stdlib/file.eidos) comes from one open handle. `metadata` and `modifiedTime` follow symbolic links. `symlinkMetadata` inspects the final link itself, even when its target has disappeared. `File.Metadata` exposes `size` in bytes as `u64`, `modified` as `File.Timestamp` and the Boolean fields `isFile`, `isDirectory` and `isSymlink`. For other file kinds all three can be false. `seconds` is a signed `i64` count since the Unix epoch, rounded down. `nanoseconds` is a `u32` from 0 through 999999999. File system resolution can be coarser. An empty path or embedded NUL returns `System.InvalidPath`. A missing file returns `System.NotFound`.
@@ -1047,6 +1056,8 @@ Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 ```
 
+Named helpers may borrow `Net.Stream`, `Net.Listener` and `Net.Socket` during a synchronous call. Pass all arguments directly. If a different task needs to perform the operation, use the corresponding `Net.Service` interface.
+
 The [datagram example](../../examples/async_datagram.eidos) shares a port over a channel and sends gzip-compressed, Base64-encoded bytes over UDP. The [TCP example](../../examples/network.eidos) exchanges binary data locally. Socket handles live only for the duration of their callbacks. You can nest callbacks but cannot store sockets in ordinary closures. A callback error takes precedence over `CloseFailed`. These interfaces provide neither DNS resolution nor encryption. MSVC objects request the Winsock import library. Add `-lws2_32` when linking the static library externally with MinGW.
 
 ## Tasks and channels
@@ -1083,7 +1094,7 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
-Async.withSlot :: a -> (Async.Slot(a) ->{e} b) ->{IO.Shared, ..e} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e1} b) ->{IO.Shared, ..e1} b
 Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
 Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition

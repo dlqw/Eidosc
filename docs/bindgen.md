@@ -101,11 +101,11 @@ eidosc run target/points --standalone --offline --link target/points/point.o
 | 输入 | 生成器的处理方式 |
 | --- | --- |
 | 库名 | 生成器默认会采用去掉扩展名的头文件名。指定 `--library my-lib` 后，生成器会把 `My_lib_ffi` 模块写入 `my-lib_ffi.eidos`。我们仍需用 `--link` 向 `eidosc` 提供实际的库或目标文件。 |
-| 目标平台 | 我们可以用 `--target` 或 JSON 中的 `target` 指定 `x86_64-pc-windows-msvc`、`x86_64-unknown-linux-gnu` 或 `aarch64-unknown-linux-gnu`。两处指定的目标必须一致。如果都省略了，生成器将采用宿主平台的数据模型。C 的 `long` 在 Windows x64 上占用四个字节，在这两个 Linux 平台上占用八个字节。如果库更改了 `char` 的默认符号属性，我们需要用 `is_unsigned` 记录实际设置。 |
+| 目标平台 | 我们可以用 `--target` 或 JSON 中的 `target` 指定 `x86_64-pc-windows-msvc`、`x86_64-unknown-linux-gnu` 或 `aarch64-unknown-linux-gnu`。两处指定的目标必须一致。当宿主平台属于这三个目标之一时，我们可以省略两处设置，生成器会采用宿主平台的数据模型。其他平台上的用户需要明确指定目标。C 的 `long` 在 Windows x64 上占用四个字节，在这两个 Linux 平台上占用八个字节。如果库更改了 `char` 的默认符号属性，我们需要用 `is_unsigned` 记录实际设置。 |
 | 整数与别名 | 我们可以用 `{"kind":"typedef","spelling":"uint64_t"}` 指定固定宽度的整数。对于自定义别名，我们可以在 `typedefs` 中加入 `{"name":"Byte","underlying":"unsigned char"}`。生成器会以字节为单位读取大小、对齐要求和偏移量。 |
-| 枚举 | 我们需要提供 `size`、`underlying_is_signed` 和 `values`。每个枚举项都包含 `name` 和 `value`。生成器默认会采用四字节的有符号整数，并且会为每个枚举项生成一个无参函数。 |
+| 枚举 | 我们需要在 `values` 中提供每个枚举项的 `name` 和 `value`。生成器会为每个枚举项生成一个无参函数。如果我们省略了 `size` 和 `underlying_is_signed`，生成器就会采用四字节的有符号整数。如果 C 编译器报告了枚举的符号属性不符，我们需要把 `underlying_is_signed` 改成与库一致的值。 |
 | 指针 | 生成器会把数据指针映射为 `usize`。调用者需要保证指针指向的内存在使用期间始终有效。 |
 
-至于回调参数，我们可以提供 `{"kind":"functionPtr","spelling":"int (*)(int)"}` 这样的原型，也可以像描述函数那样填写 `return_type` 和 `params`。如果 C 函数名为 `applyOne`，生成器还会提供 `apply_one_with_callback`。它的回调参数将接受 `Memory.FunctionAddress(i32 ->{FFI} i32)`。我们可以用 `@callbackAddress` 获取本模块内签名匹配的 `@export` 函数的地址。[闭包登记句柄](callbacks.md)不能用作 C 函数指针。
+至于回调参数，我们可以提供 `{"kind":"functionPtr","spelling":"int (*)(int)"}` 这样的原型，也可以同时填写 `return_type` 和 `params`。如果我们同时提供了多个描述，原型、别名和这两个字段必须表示同一个函数签名。如果 C 函数名为 `applyOne`，生成器还会提供 `apply_one_with_callback`。它的回调参数将接受 `Memory.FunctionAddress(i32 ->{FFI} i32)`。我们可以用 `@callbackAddress` 获取本模块内签名匹配的 `@export` 函数的地址。[闭包登记句柄](callbacks.md)不能用作 C 函数指针。
 
-生成器会在写入文件之前拒绝可变参数函数、数组、联合体、位域和紧凑布局的结构体。如果只需要受支持的声明，我们可以添加 `--allow-partial`，再查看标准错误流中列出的跳过项。输入格式错误或名称冲突仍可能导致生成失败。因为生成失败后目录中可能保留了上次的文件，所以我们需要使用本次成功执行时列出的文件。
+生成器会在写入文件之前拒绝可变参数函数、数组、联合体、位域和紧凑布局的结构体。如果只需要受支持的声明，我们可以添加 `--allow-partial`，再查看标准错误流中列出的跳过项。如果输入包含[数据模型](../src/Eidosc.Bindgen/Models.cs)无法识别的字段，生成器就会拒绝整份输入。`--allow-partial` 也无法忽略这些字段。名称冲突也可能导致生成失败。因为生成失败后目录中可能保留了上次的文件，所以我们需要使用本次成功执行时列出的文件。

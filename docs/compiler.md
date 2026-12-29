@@ -329,6 +329,8 @@ eidosc run style.eidos --offline --runtime-metrics
 
 客户端可以用 `path` 指定目录、项目清单或源文件，并且需要把每个选项和参数作为独立字符串放入 `args`。服务会以启动目录为基准解析相对路径。测试客户端还可以用 `cwd` 指明所需的工作目录。如果这个目录与启动目录不同，并且选中的测试带有效应，服务就可能在执行测试前将 `requiresProcess` 设为 `true`。此时，客户端可以在指定目录单独运行 `eidosc test`。如果连接意外中断，客户端就无法据此判断测试是否已经执行了。
 
+如果我们需要在修改后继续调试，就可以把 `--debug` 加入上例的 `eidos/build` 请求参数 `args` 中。即使上次生成的程序仍在磁盘上，本次类型检查也可能失败。因此，客户端只有在 `result.status` 为零时才应启动 `result.output` 指向的程序。
+
 如果请求格式有误，服务会返回 JSON-RPC 的 `error`。如果程序有误，服务就会在 `result` 中返回非零的 `status`。即使客户端请求了测试或构建，`cache` 和 `reusedFunctions` 也只会描述项目检查的复用情况。`reusedExpansions` 和 `executedExpansions` 会分别统计本次检查复用和重新执行的宏展开次数。如果项目没有变化，这两个数字都可能为零。服务可以计时时，`elapsedNanos` 会给出请求耗时。
 
 可信的编辑器可以在初始化语言服务器时把 `initializationOptions.compilerService` 设为 `true`，再检查 `capabilities.experimental.eidosCompilerService` 是否已经启用。编辑器通过语言服务器调用上述四个 `eidos/*` 方法时，仍需按照 LSP 的方式传输消息。检查和测试发现可以使用尚未保存的缓冲区。构建程序和执行测试前，我们需要先保存已经修改的项目源码。
@@ -611,6 +613,8 @@ Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
 `build`、`emit` 和 `run` 都已经支持这个选项。因为缓存中的目标文件没有保存优化器的诊断，所以请求报告时，编译器会跳过目标文件缓存。报告需要启用优化的 LLVM 后端，因此它不能与 `--scalar`、`--debug` 或 `--backend rust` 一起使用。
 
 ## 如何与 C 程序交换结构体
+
+如果我们已经有了描述头文件的 JSON 数据，就可以用[绑定生成器](bindgen.md)生成函数声明，并且用 C 编译器核对结构体的布局。
 
 我们接下来会使用 Clang 编译 [C 代码](../examples/ffi/layout.c)，再把目标文件链接到 [Eidos 程序](../examples/ffi/layout.eidos)。C 函数将会调用 Eidos 导出的 `ed_transpose`，并且把交换字段后的结构体返回给 Eidos。程序将会打印 `(7, 42)`。
 

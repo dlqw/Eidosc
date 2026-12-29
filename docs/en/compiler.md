@@ -303,6 +303,8 @@ For example, run `eidosc new demo --with-tests`, then start the server in the sa
 
 `path` identifies a directory, manifest or source file. Send options as separate strings in `args`. Relative paths use the server's working directory. Test clients can supply `cwd` to indicate the working directory they require. If it differs and a selected test has effects, the server can return `requiresProcess: true` before executing tests. In that case, run `eidosc test` in the requested directory. A lost connection does not guarantee that a test has not run.
 
+To debug after edits, add `--debug` to the `args` array in the `eidos/build` request above. A failed type check can leave the previous executable on disk. Launch the program at `result.output` only when `result.status` is zero.
+
 An invalid request returns a JSON-RPC `error`. A program error appears in `result` with a nonzero `status`. The `cache` and `reusedFunctions` fields describe checking, even when the request runs tests or builds a program. `reusedExpansions` and `executedExpansions` count macro work for that check. Both can be zero on an unchanged project. `elapsedNanos` gives the request time when available.
 
 A trusted editor can enable the four `eidos/*` requests over the language server by setting `initializationOptions.compilerService` to `true` and checking `capabilities.experimental.eidosCompilerService`. Use normal LSP framing there. Checks and test discovery can use unsaved buffers. Save modified project sources before building or running tests.
@@ -585,6 +587,8 @@ In the Windows x86_64 reference run LLVM chose four lanes for the map on line 2.
 `build`, `emit` and `run` bypass the object cache when producing this report because cached objects omit optimizer diagnostics. The report requires the optimizing LLVM backend and is incompatible with `--scalar`, `--debug` and `--backend rust`.
 
 ## Share structures with C
+
+If you have a JSON description of a header, use the [binding generator](bindgen.md) to produce Eidos declarations and check structure layouts with your C compiler.
 
 Compile the [C implementation](../../examples/ffi/layout.c) and link it with the [Eidos declarations](../../examples/ffi/layout.eidos).
 

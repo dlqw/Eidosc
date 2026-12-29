@@ -917,6 +917,8 @@ Path.separator :: Path.Style -> Text
 
 ## 文件、并行计算与外部回调
 
+程序可以把 `File.Reader` 和 `File.Writer` 传给[同步辅助函数](files.md#如何把文件操作提取到辅助函数中)。编译器会检查具名函数对句柄的使用。调用方必须一次传入全部参数，并且不能让句柄离开文件作用域。
+
 [文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
 
 [文件模块](../stdlib/file.eidos)会通过同一个句柄读取一份元数据。`metadata` 和 `modifiedTime` 会跟随符号链接。`symlinkMetadata` 会读取路径末尾的链接本身，即使目标已经被删除，程序仍能查询这个链接。`File.Metadata` 的 `size` 会用 `u64` 表示字节数，`modified` 会保存 `File.Timestamp`，`isFile`、`isDirectory` 和 `isSymlink` 会分别标明普通文件、目录和符号链接。其他类型的文件可能会让这三个字段都为假。
@@ -1047,6 +1049,8 @@ Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 ```
 
+程序可以将 `Net.Stream`、`Net.Listener` 和 `Net.Socket` 直接传给同步调用的具名函数。编译器会检查这些函数是否只在回调期间使用句柄。如果另一个任务需要执行网络操作，程序可以改用相应的 `Net.Service` 接口。
+
 [异步数据报示例](../examples/async_datagram.eidos)会通过通道传递端口号，再用 UDP 传输经过 gzip 压缩和 Base64 编码的字节。[网络示例](../examples/network.eidos)会在本机先创建监听套接字，再建立连接并交换二进制数据。套接字的生命周期会在对应的回调返回时结束。开发者可以嵌套使用这些回调，但是不能把套接字保存到普通闭包中。关闭失败时，如果回调已经返回了错误，程序就会保留原来的错误。否则程序会报告 `CloseFailed`。当前接口不解析域名，也不提供加密传输。Windows 的 MSVC 目标文件已经包含了 Winsock 导入库的链接指令。使用 MinGW 在外部链接静态库时，调用者需要为链接器添加 `-lws2_32`。
 
 ## 异步任务和通道
@@ -1071,7 +1075,7 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
-Async.withSlot :: a -> (Async.Slot(a) ->{e} b) ->{IO.Shared, ..e} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e1} b) ->{IO.Shared, ..e1} b
 Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
 Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition
