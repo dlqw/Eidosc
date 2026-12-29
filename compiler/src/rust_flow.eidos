@@ -98,6 +98,19 @@ edge :: Ir.Body -> Ir.Edge -> Text {
     },
 }
 
+// A short-circuit arm can contain just a jump to the other arm's join.
+// Keep its transfers on the incoming edge: an extra turn through the pc
+// loop can lose live Option registers in optimized Rust. No arguments,
+// bindings or instructions may be skipped, and drops retain their order.
+branchEdge :: Ir.Body -> Ir.Edge -> Ir.Edge -> Text {
+    (b, Ir.Edge(to, [], drops), other) => match (Ir.block(b, to)) {
+        (Ir.Block([], discard, [], Ir.Jump(next))) if (Ir.dest(next) == Ir.dest(other)) =>
+            concat([release(drops), release(discard), edge(b, next)]),
+        (_) => edge(b, Ir.Edge(to, [], drops)),
+    },
+    (b, e, _) => edge(b, e),
+}
+
 condition :: RustTypes.Context -> Ir.Body -> Ir.Test -> Ir.Operand -> Result(Ir.Error, Text) {
     (_, _, Ir.True, v) => Ok(operand(v)),
     (ctx, b, Ir.Tag(key), v) => Ok(RustData.matches(ctx, Ir.ty(b, Ir.reg(v)), operand(v), key)),
@@ -110,7 +123,8 @@ finish :: RustTypes.Context -> Ir.Body -> Ir.End -> Result(Ir.Error, Text) {
     (_, _, Ir.Return(v)) => Ok(concat(["return ", operand(v), ";"])),
     (_, b, Ir.Jump(e)) => Ok(edge(b, e)),
     (ctx, b, Ir.Branch(test, v, x, y)) => Ok(
-        concat(["if ", condition(ctx, b, test, v)?, "{", edge(b, x), "}else{", edge(b, y), "}"])
+        concat(["if ", condition(ctx, b, test, v)?, "{", branchEdge(b, x, y),
+                "}else{", branchEdge(b, y, x), "}"])
     ),
     (_, _, Ir.Fail) => Ok("unreachable!(\"pattern match failure\");"),
     (_, b, _) => Err(Ir.bad(b, "missing Rust terminator")),

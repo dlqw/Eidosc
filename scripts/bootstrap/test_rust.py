@@ -67,6 +67,33 @@ class RustTest(unittest.TestCase):
                 oracle = self.invoke(self.oracle, "interpret", path).stdout
                 self.assertEqual(self.run_rust(path), oracle)
 
+    def test_scoped_slot_transfers(self):
+        # The first case keeps a Result and its closure live across
+        # short-circuit joins. Exercise the optimized executable too.
+        for name in ("async_slots", "async_slot_race"):
+            with self.subTest(program=name):
+                src = ROOT / "tests/fixtures" / (name + ".eidos")
+                self.assertEqual(self.run_rust(src), b"true\n")
+
+    def test_short_circuit_transfers(self):
+        # Both empty forwarding arms and arms with real calls must preserve
+        # the live capture. Exactly one of the two trace calls runs per input.
+        self.source.write_text("""check :: bool -> bool -> Text ->{IO.ConsoleWrite} (bool, bool, bool, bool, Text) {
+    (a, b, text) => {
+        saved := fn() { text };
+        both := a && b;
+        either := a || b;
+        lhs := a && trace(saved()) == text;
+        rhs := a || trace(saved()) == text;
+        (both, either, lhs, rhs, saved())
+    },
+}
+main :: () => (check(true, false, "left"), check(false, true, "right"));
+""", encoding="utf-8")
+        expected = (b'"left"\n"right"\n((false, true, true, true, "left"), '
+                    b'(false, true, false, true, "right"))\n')
+        self.assertEqual(self.run_rust(self.source), expected)
+
     def test_control_flow(self):
         self.assertEqual(self.run_rust(EXAMPLES / "lists.eidos"), b"(1, 2, 3, 1000000)\n")
         self.source.write_text("""
