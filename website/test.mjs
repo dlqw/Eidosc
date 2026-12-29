@@ -134,6 +134,36 @@ test('English documentation keeps local navigation and offers the matching Chine
     }
   }
 })
+test('Both site builds link to the localized VS Code instructions and their translation', () => {
+  execFileSync(process.execPath, ['src/build.mjs', '--release'], { cwd: import.meta.dirname })
+  const version = read('compiler/Eidos.toml').match(/^version = "([^"]+)"/m)[1]
+  const development = version !== JSON.parse(read('website/package.json')).version
+  const zh = 'source/editors/vscode/README.zh-CN.md.html'
+  const english = 'en/source/editors/vscode/README.md.html'
+  for (const folder of [dist, 'website/dist-release/']) {
+    for (const en of [false, true]) {
+      const page = en ? 'en/docs/projects.html' : 'docs/projects.html'
+      const guide = read(folder + page)
+      const label = development ? version + (en ? ' development' : ' 开发版') : version
+      assert.ok(guide.includes(`class="crumb">Eidos ${label} `))
+      assert.ok(guide.includes(`<span>eidosc ${label}</span>`))
+      const target = en ? english : zh
+      const paragraphs = guide.match(/<p>[\s\S]*?<\/p>/g) ?? []
+      const actions = ['F12', 'Eidos: Format Selection']
+      for (const action of actions) {
+        const paragraph = paragraphs.find((text) => text.includes(action))
+        const link = paragraph?.match(/<a href="([^"]+)">[^<]*VS Code[^<]*<\/a>/)?.[1]
+        assert.ok(link, folder + page + ' → ' + action)
+        assert.equal(posix.join(posix.dirname(page), link), target)
+      }
+      const listing = read(folder + target)
+      for (const action of actions) assert.ok(listing.includes(action), folder + target + ' → ' + action)
+      assert.ok(listing.includes(en ? 'lang="en"' : 'lang="zh-CN"'))
+      const alternate = listing.match(/class="language" href="([^"]+)"/)[1]
+      assert.equal(posix.join(posix.dirname(target), alternate), en ? zh : english)
+    }
+  }
+})
 const examples = [read(dist + 'examples.html'), read(dist + 'en/examples.html')]
 test('Both homepages introduce the language through visual demos', () => {
   for (const page of [html, english]) {
