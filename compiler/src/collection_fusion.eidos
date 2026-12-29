@@ -225,6 +225,12 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
     (_, m, _) => Ok(m),
 }
 
+// This is only a negative test. A possible call still needs the current
+// module when considering exposure, collection rewrites and key updates.
+pub possible :: Ir.Instruction -> bool {
+    (i) => CallFusion.possible(i) || candidate(i) || KeyUpdates.candidate(i),
+}
+
 pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
     (m, defs) => selected(m, defs, Dict.entries(bodies(m))),
 }

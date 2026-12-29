@@ -469,6 +469,39 @@ pub view :: Pair -> i64 { (m) => pick(m) }
         self.assertIn("reusedFiles=2 reusedResolutions=4", self.invoke(*args).stderr)
         self.assertEqual(self.invoke(self.output).stdout, "(6, true, false, 6)\n")
 
+    def test_fusion_selection_after_edits(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "--debug"]
+        changed = self.dir / "changed.eidos"
+        stable = self.dir / "stable.eidos"
+
+        def check(expected):
+            stats = self.invoke(*args).stderr
+            self.assertRegex(stats, r"skippedFusionBodies=[1-9]\d*\b")
+            self.assertEqual(self.invoke(self.output).stdout, expected)
+            plain = self.dir / ("fresh.exe" if os.name == "nt" else "fresh")
+            self.invoke(self.compiler, "build", self.dir, "-o", plain, *self.options, "--debug", "--no-cache")
+            self.assertEqual(self.invoke(plain).stdout, expected)
+            return stats
+
+        check("(24, 5)\n")
+        # A function previously skipped by both passes now contains a pipeline.
+        changed.write_text(
+            "pub make :: i64 -> i64 { (n) => fold(fn(s,x){s+x},n,map(x => x+1,[1,2,3])) }",
+            encoding="utf-8")
+        check("(24, 13)\n")
+        stable.write_text("pub twice :: i64 -> i64 { (n) => n * 3 }", encoding="utf-8")
+        self.assertRegex(check("(36, 13)\n"), r"reusedSaturations=[1-9]\d*\b")
+        # Neither a damaged saturation record nor its saved exclusions
+        # should survive into a fresh proof.
+        records = list((self.dir / "state").rglob("*.sat"))
+        self.assertTrue(records)
+        for record in records:
+            record.write_bytes(record.read_bytes()[:-1])
+        stable.write_text("pub twice :: i64 -> i64 { (n) => n * 4 }", encoding="utf-8")
+        self.assertIn("reusedSaturations=0 ", check("(48, 13)\n"))
+        self.edit(3)
+        check("(48, 7)\n")
+
     def test_recursive_group_and_interface_reuse(self):
         source = self.dir / "main.eidos"
         original = """Cell :: union { Cell(value: i64) }

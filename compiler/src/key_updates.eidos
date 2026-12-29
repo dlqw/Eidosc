@@ -30,7 +30,7 @@ Path :: union { Path(ops: Array(Ir.Instruction), result: usize) }
 Write :: union { Write(name: Text, at: usize, dst: usize, value: Path, after: Array(Ir.Instruction)) }
 Edit :: union { Edit(Ir.Body, Option((Text, Ir.Body))) }
 
-candidate :: Ir.Instruction -> bool {
+pub candidate :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(
         "Dict.get" | "HashMap.get" | "Dict.contains" | "HashMap.contains", _, Ir.Ordinary
     )), [_, _], _)) => true,

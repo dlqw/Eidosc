@@ -231,11 +231,15 @@ pub lower :: Resolve.Program -> bool -> BuildStore.Store -> Text -> BuildTypes.U
                 bodies := fold(match {
                     (all, Unit(_, _, local, _)) => Dict.unite(all, local),
                 }, Dict.empty(), units);
+                fresh := Items.set(Array.filterMap(match {
+                    (Unit(k, _, _, false)) => Some(k),
+                    (_) => None,
+                }, units));
                 (saturated, optimized) := SaturationStore.apply(
-                    path, key, proof, changed, Ir.Module(world, bodies), defs, versions(units)
+                    path, key, proof, changed, Ir.Module(world, bodies), defs, versions(units), fresh
                 )?;
                 next := BuildTime.phase(at, "saturate");
-                fused := Lower.fuse(saturated, defs)?;
+                fused := SaturationStore.fuse(saturated, defs, optimized)?;
                 contracts := BuildTime.phase(next, "fusion");
                 m := Lower.contracts(checked, fused)?;
                 _ := BuildTime.phase(contracts, "contracts");

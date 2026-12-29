@@ -5,31 +5,47 @@
 // receipt of that check with the same catalog and versioned reads.
 use IrCodec.{string, array, readString, readArray};
 
-pub Update :: union { Skip, Update(Array((Text, Text)), usize) }
+pub Update :: union { Skip, Update(Array((Text, Text)), usize, Dict.Map(Text, Text)) }
 
 pub stats :: Update -> Text {
     (Skip) => "",
-    (Update(rows, hits)) => Text.concat([
-        " saturationCandidates=", show(size(rows)), " reusedSaturations=", show(hits)
+    (Update(rows, hits, idle)) => Text.concat([
+        " saturationCandidates=", show(size(rows)), " reusedSaturations=", show(hits),
+        " skippedFusionBodies=", show(Dict.size(idle))
     ]),
 }
 
 pub publish :: BuildStore.Store -> Text -> Text -> Update ->{IO} Text {
-    (BuildStore.Slot(root, path, _, inputs, _), output, key, Update(rows, _)) => {
+    (BuildStore.Slot(root, path, _, inputs, _), output, key, Update(rows, _, idle)) => {
+        bytes := Binary.encode((rows, Dict.entries(idle)));
         Result.unwrapOr("", CheckStore.saveSigned(
-            root, inputs.append(output), Text.concat([path, ".sat"]), key, IrCodec.pack(rows)
+            root, inputs.append(output), Text.concat([path, ".sat"]), Text.concat(["saturation-v2", key]),
+            Text.fromBytes(bytes) orelse ""
         ))
     },
     (_, _, _, _) => "",
 }
 
-load :: Option(Text) -> Text -> Text ->{IO} Option((Dict.Map(Text, Text), bool)) {
+index :: Array((Text, Text)) -> Option(Dict.Map(Text, Text)) {
+    (items) => {
+        table := fold(match { (xs, (k, value)) => Dict.insert(xs, k, value) }, Dict.empty(), items);
+        match (Dict.size(table) == size(items)) {
+            (true) => Some(table),
+            (false) => None,
+        }
+    },
+}
+
+load :: Option(Text) -> Text -> Text ->{IO} Option((Dict.Map(Text, Text), bool, Dict.Map(Text, Text))) {
     (None, _, _) => None,
     (Some(path), key, expected) => {
-        (receipt, raw) := CheckStore.signed(Text.concat([path, ".sat"]), key, 134217728)?;
-        items := IrCodec.unpack(raw)?;
-        table := fold(match { (xs, (k, value)) => Dict.insert(xs, k, value) }, Dict.empty(), items);
-        Some((table, receipt == expected))
+        (receipt, raw) := CheckStore.signed(Text.concat([path, ".sat"]), Text.concat(["saturation-v2", key]), 134217728)?;
+        (items, idle) := Result.toOption(Binary.decodeWithLimits(8, 4194304, Text.bytes(raw)))?;
+        known := match (receipt == expected) {
+            (true) => index(idle),
+            (false) => Some(Dict.empty()),
+        }?;
+        Some((index(items)?, receipt == expected, known))
     },
 }
 
@@ -78,34 +94,68 @@ reuse :: Ir.Module -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) -> Text -> T
     },
 }
 
-State :: union { State(Dict.Map(Text, Ir.Body), Array((Text, Text)), usize) }
+// Only the absence of a local trigger is independent of other bodies.
+// In particular, a failed attempt to inline a callee is never a proof.
+// A restored saturation has already validated all of its external reads.
+classify :: Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) ->
+    Text -> Ir.Body -> Dict.Map(Text, Text) {
+    (versions, prior, idle, key, b) => {
+        version := Dict.get(versions, key) orelse "";
+        match (version != "" && (Dict.get(prior, key) == Some(version) ||
+            (!Ir.anyInstruction(CollectionFusion.possible, b) && isEmpty(FoldFusion.candidates(b))))) {
+            (true) => Dict.insert(idle, key, version),
+            (false) => idle,
+        }
+    },
+}
+
+State :: union { State(Dict.Map(Text, Ir.Body), Array((Text, Text)), usize, Dict.Map(Text, Text)) }
 
 one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) -> bool -> Set.Set(Text) ->
-    State -> (Text, Ir.Body) -> Result(Driver.Failure, State) {
-    (m, defs, versions, previous, verified, edits, State(out, rows, hits), (key, b)) if (Ir.anyInstruction(Saturate.candidate, b)) => {
+    Dict.Map(Text, Text) -> State -> (Text, Ir.Body) -> Result(Driver.Failure, State) {
+    (m, defs, versions, previous, verified, edits, prior, State(out, rows, hits, idle), (key, b)) if (Ir.anyInstruction(Saturate.candidate, b)) => {
         data := Dict.get(previous, key) orelse "";
         match (reuse(m, versions, verified, edits, key, data, b)) {
-            (Some(body)) => Ok(State(Dict.insert(out, key, body), rows.append((key, data)), hits + 1)),
+            (Some(body)) => Ok(State(Dict.insert(out, key, body), rows.append((key, data)), hits + 1,
+                classify(versions, prior, idle, key, body))),
             (None) => {
                 (body, trace, changed) := Saturate.transform(Saturate.Verified, m, defs, key, b, Some(Set.empty()))?;
                 record := encode(versions, key, trace orelse Set.empty(), body, changed);
-                Ok(State(Dict.insert(out, key, body), rows.append((key, record)), hits))
+                Ok(State(Dict.insert(out, key, body), rows.append((key, record)), hits,
+                    classify(versions, Dict.empty(), idle, key, body)))
             },
         }
     },
-    (_, _, _, _, _, _, state, _) => Ok(state),
+    (_, _, versions, _, _, _, prior, State(out, rows, hits, idle), (key, b)) =>
+        Ok(State(out, rows, hits, classify(versions, prior, idle, key, b))),
 }
 
-pub apply :: Option(Text) -> Text -> Text -> Set.Set(Text) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) ->
+// Preserve each pass's ordering and full module view. Collection updates
+// may add workers, so enumerate the new module before selecting folds.
+pub fuse :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Update -> Result(Driver.Failure, Ir.Module) {
+    (m, defs, Skip) => Lower.fuse(m, defs),
+    (m, defs, Update(_, _, idle)) => {
+        active := match { ((key, _)) => !Dict.contains(idle, key) };
+        collections := CollectionFusion.selected(m, defs, filter(active, Dict.entries(Ir.bodies(m))))?;
+        folds := FoldFusion.selected(collections, defs, filter(active, Dict.entries(Ir.bodies(collections))))?;
+        TextFusion.optimize(folds, defs)
+    },
+}
+
+pub apply :: Option(Text) -> Text -> Text -> Set.Set(Text) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Text) -> Set.Set(Text) ->
     {IO} Result(Driver.Failure, (Ir.Module, Update)) {
-    (_, _, _, _, m, defs, versions) if (Dict.isEmpty(versions)) =>
+    (_, _, _, _, m, defs, versions, _) if (Dict.isEmpty(versions)) =>
         Ok((Saturate.optimize(Saturate.Verified, m, defs)?, Skip)),
-    (path, key, expected, edits, m, defs, versions) => {
-        (previous, verified) := load(path, key, expected) orelse (Dict.empty(), false);
+    (path, key, expected, edits, m, defs, versions, fresh) => {
+        (previous, verified, known) := load(path, key, expected) orelse (Dict.empty(), false, Dict.empty());
+        // Lowering may reject an implicit call despite an unchanged module
+        // key. Never carry the old classification into a rebuilt module.
+        prior := Dict.filter(fn(_, version) { !Set.contains(fresh, version) }, known);
         bodies := Ir.bodies(m);
-        state := Array.tryFold(one(m, defs, versions, previous, verified, edits), State(bodies, [], 0), Dict.entries(bodies))?;
+        state := Array.tryFold(one(m, defs, versions, previous, verified, edits, prior),
+            State(bodies, [], 0, Dict.empty()), Dict.entries(bodies))?;
         match (state) {
-            (State(out, rows, hits)) => Ok((Ir.Module(Ir.world(m), out), Update(rows, hits))),
+            (State(out, rows, hits, idle)) => Ok((Ir.Module(Ir.world(m), out), Update(rows, hits, idle))),
         }
     },
 }
