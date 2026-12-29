@@ -164,14 +164,33 @@ pub image :: Cache -> Option(Image) {
     (Cache(_, _, _, _, _, _, _, _, _, _, value)) => value,
 }
 
-pub native :: bool -> bool -> Cache ->{IO} Cache {
-    (timed, stats, Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(info))) => {
+// Debug scopes depend on current locations. Only type evidence is shared
+// with the optimized path, never its location-free closure conversion.
+pub NativeWork :: union { DebugEvidence, OptimizeCalls(bool) }
+
+pub native :: bool -> NativeWork -> Cache ->{IO} Cache {
+    (timed, work, Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(info))) => {
         before := BuildTime.start(timed);
         proofs := BuildTypes.prepare(info.decls, info.typed, info.evidence);
         start := BuildTime.report(before, "check nativeEvidence");
+        next := match (work) {
+            (DebugEvidence) => info with { evidence = proofs },
+            (OptimizeCalls(stats)) => {
+                calls := prepareCalls(stats, info);
+                _ := BuildTime.report(start, "check nativeClosures");
+                info with { evidence = proofs, calls = calls }
+            },
+        };
+        Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(next))
+    },
+    (_, _, other) => other,
+}
+
+prepareCalls :: bool -> Image ->{IO} StaticCalls.Cache {
+    (stats, info) => {
         // Retain only a complete pass. On failure the ordinary native
         // path will report the error with the requested build options.
-        calls := match (StaticCalls.resident(info.ir, info.calls)) {
+        match (StaticCalls.resident(info.ir, info.calls)) {
             (Ok((cache, total, hits))) => {
                 _ := match (stats) {
                     (true) => Console.errorText(Text.concat([
@@ -182,12 +201,8 @@ pub native :: bool -> bool -> Cache ->{IO} Cache {
                 cache
             },
             (Err(_)) => StaticCalls.empty(),
-        };
-        _ := BuildTime.report(start, "check nativeClosures");
-        next := info with { evidence = proofs, calls = calls };
-        Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(next))
+        }
     },
-    (_, _, other) => other,
 }
 
 pub resident :: bool -> Array((Text, Text)) -> Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {

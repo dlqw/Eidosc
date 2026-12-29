@@ -206,19 +206,18 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                 (Ok(project)) => {
                     open := Editor.localFiles(docs);
                     timed := contains("--timings", request.args);
-                    // Only prepare the resident native proof for builds
-                    // that can consume its archived LLVM fragments.
-                    incremental := method == "eidos/build" &&
-                        !Items.overlap(request.args, ["--no-cache", "--debug", "-g"]) &&
+                    incremental := method == "eidos/build" && !contains("--no-cache", request.args) &&
                         Items.overlap(request.args, ["--incremental", "--adaptive"]);
-                    guide := match (incremental) {
+                    debug := Items.overlap(request.args, ["--debug", "-g"]);
+                    guide := match (incremental && !debug) {
                         (true) => hint(old, request, project),
                         (false) => None,
                     };
                     (snapshot, loaded) := NativeProof.prefetch(BuildTime.start(timed), guide, fn() {
                         checked := Editor.prepare(timed, old, request.path, project);
                         match (incremental) {
-                            (true) => Editor.native(timed, contains("--cache-stats", request.args), checked),
+                            (true) if (debug) => Editor.native(timed, Incremental.DebugEvidence, checked),
+                            (true) => Editor.native(timed, Incremental.OptimizeCalls(contains("--cache-stats", request.args)), checked),
                             (false) => checked,
                         }
                     });

@@ -247,9 +247,9 @@ pub prepare :: bool -> Sessions -> Text -> Project.Loaded ->{IO} Snapshot {
     },
 }
 
-pub native :: bool -> bool -> Snapshot ->{IO} Snapshot {
-    (timed, stats, Snapshot(project, Ok(result), revision)) => {
-        cache := Incremental.native(timed, stats, revision.cache);
+pub native :: bool -> Incremental.NativeWork -> Snapshot ->{IO} Snapshot {
+    (timed, work, Snapshot(project, Ok(result), revision)) => {
+        cache := Incremental.native(timed, work, revision.cache);
         Snapshot(project, Ok(result), revision with { cache = cache })
     },
     (_, _, other) => other,
