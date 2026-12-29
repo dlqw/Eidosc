@@ -4,7 +4,7 @@
 use IrCodec.{array, string, readArray, readString};
 use Text.concat;
 
-cacheKey :: Text -> Text { (seed) => concat(["module-ir-v14", seed]) }
+cacheKey :: Text -> Text { (seed) => concat(["module-ir-v15", seed]) }
 
 Row :: union { Row(Text, Text, Evidence.Proof, Text) }
 // Persist the stable catalog separately from the exact interface. Only

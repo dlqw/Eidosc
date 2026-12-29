@@ -294,7 +294,14 @@ class DebugIncrementalTest(unittest.TestCase):
     def test_analysis_prefetch_receipts_and_diagnostics(self):
         args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g", "--timings"]
         state = self.dir / "state"
+        # An interned type table can put the standard library alone below
+        # the prefetch threshold. Keep the extra definitions in an unedited file.
+        with (self.dir / "main.eidos").open("a", encoding="utf-8") as source:
+            for i in range(256):
+                source.write(f"\nprefetch{i} :: i64 -> i64 {{ (x) => x * 2 + {i} }}")
         self.invoke(*args)
+        types, = state.rglob("*.types")
+        self.assertGreaterEqual(types.stat().st_size, 1 << 20)
         original, = state.rglob("*.ir")
         before = original.read_bytes()
 
@@ -434,6 +441,33 @@ class DebugIncrementalTest(unittest.TestCase):
         self.edit(6)
         self.assertIn("reusedFiles=2 reusedResolutions=2", self.invoke(*args).stderr)
         self.assertEqual(self.invoke(self.output).stdout, "(24, 10)\n")
+
+    def test_syntax_replays_record_rewrites_and_tracked_helpers(self):
+        args = [self.compiler, "build", self.dir, "-o", self.output, *self.options, "-g"]
+        (self.dir / "stable.eidos").write_text("""
+pub Pair :: union { Pair(at: i64, total: i64) }
+pub make :: i64 -> Pair { (n) => Pair { total = n + 2, at = n } }
+pub pick :: Pair -> i64 { (m) => m.at }
+pub view :: Pair -> i64 { (m) => pick(m) }
+""", encoding="utf-8")
+        source = self.dir / "main.eidos"
+        body = """main :: () {
+    m := Stable.make(4);
+    (a, valid) := @tracked(Stable.view)(m);
+    (a, valid(m with { total = 9 }), valid(m with { at = 9 }), Changed.make(4))
+}
+"""
+        source.write_text(body, encoding="utf-8")
+        self.invoke(*args)
+        self.assertEqual(self.invoke(self.output).stdout, "(4, true, false, 5)\n")
+
+        # Re-expand the tracked call against functions found in the saved file.
+        source.write_text(body.replace("Stable.make(4)", "Stable.make(6)"), encoding="utf-8")
+        self.assertIn("reusedFiles=2 reusedResolutions=4", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(6, true, false, 5)\n")
+        self.edit(2)
+        self.assertIn("reusedFiles=2 reusedResolutions=4", self.invoke(*args).stderr)
+        self.assertEqual(self.invoke(self.output).stdout, "(6, true, false, 6)\n")
 
     def test_recursive_group_and_interface_reuse(self):
         source = self.dir / "main.eidos"

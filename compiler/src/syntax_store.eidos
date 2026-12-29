@@ -15,7 +15,7 @@ pub Update :: opaque union { Skip, Write(Text, Text, Array(u8)) }
 
 pub skip :: () -> Update { () => Skip }
 
-key :: Text -> Text { (seed) => concat(["source-trees-v1", seed]) }
+key :: Text -> Text { (seed) => concat(["source-trees-v2", seed]) }
 
 read :: Text -> Text ->{IO} Option(Base) {
     (path, scope) => {
@@ -92,21 +92,96 @@ function :: Library.Decl -> bool {
     (d) => Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function,
 }
 
+// Keep the complete source tree in Names.Index. Tracked helpers can be
+// resolved again from that index during macro expansion. Store only the
+// differences needed to reconstruct the first resolution of a function.
+@derive(Binary)
+Change :: union { Keep, Rename(Text), Rewrite(Text, Array(Change)), Replace(Tree.Node) }
+
+@derive(Binary)
+Saved :: union { Saved(Text, usize, usize, Change) }
+
+nameChange :: Tree.Node -> Tree.Node -> Change {
+    (a, b) if (Tree.value(a) == Tree.value(b)) => Keep,
+    (_, b) => Rename(Tree.value(b)),
+}
+
+difference :: Tree.Node -> Tree.Node -> Change {
+    (a, b) if (Tree.form(a) != Tree.form(b) || Tree.start(a) != Tree.start(b) ||
+        Tree.end(a) != Tree.end(b) || size(Tree.parts(a)) != size(Tree.parts(b))) => Replace(b),
+    (a, b) if (isEmpty(Tree.parts(a))) => nameChange(a, b),
+    (a, b) => {
+        changes := Array.zipWith(difference, Tree.parts(a), Tree.parts(b));
+        match (Array.all(match { (Keep) => true, (_) => false }, changes)) {
+            (false) => Rewrite(Tree.value(b), changes),
+            (true) => nameChange(a, b),
+        }
+    },
+}
+
+encode :: Array(Library.Decl) -> Array(Tree.Node) -> Text {
+    (decls, nodes) => {
+        functions := filter(function, decls);
+        match (size(functions) == size(nodes)) {
+            (false) => "",
+            (true) => {
+                changes := Array.zipWith(fn(d, n) {
+                    Saved(Tree.value(n), Tree.start(n), Tree.end(n), difference(Library.node(d), n))
+                }, functions, nodes);
+                Text.fromBytes(Binary.encode(changes)) orelse ""
+            },
+        }
+    },
+}
+
+replay :: Tree.Node -> Change -> Option(Tree.Node) {
+    (n, Keep) => Some(n),
+    (n, Rename(name)) => Some(Quotes.rename(n, name)),
+    (_, Replace(n)) => Some(n),
+    (Tree.Node(kind, start, end, _, items), Rewrite(name, changes)) if (size(items) == size(changes)) => {
+        children := rebuild(replay, items, changes, 0, [])?;
+        Some(Tree.Node(kind, start, end, name, children))
+    },
+    (_, _) => None,
+}
+
+@tailrec
+rebuild :: (Tree.Node -> Change -> Option(Tree.Node)) -> Array(Tree.Node) -> Array(
+    Change
+) -> usize -> Array(Tree.Node) -> Option(Array(Tree.Node)) {
+    (_, items, _, i, out) if (i == size(items)) => Some(out),
+    (apply, items, changes, i, out) => {
+        n := apply(items.at(i)?, changes.at(i)?)?;
+        rebuild(apply, items, changes, i + 1, out.append(n))
+    },
+}
+
+restoreFunction :: Tree.Node -> Saved -> Option(Tree.Node) {
+    (raw, Saved(name, start, end, change)) if (
+        Tree.value(raw) == name && Tree.start(raw) == start && Tree.end(raw) == end
+    ) => {
+        n := replay(raw, change)?;
+        match (Tree.form(n) == Tree.Function && Tree.value(n) == name &&
+            Tree.start(n) == start && Tree.end(n) == end) {
+            (true) => Some(n),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
 // Pair by ordinal within the exact source, then use the current qualified
 // key. Ambiguous declarations are diagnosed by Names.extend before lookup.
 restore :: Dict.Map(Text, Tree.Node) -> File -> Option(Dict.Map(Text, Tree.Node)) {
     (known, File(_, Row(_, _, _, data), true, _, decls)) => {
-        nodes: Array(Tree.Node) = Result.toOption(Binary.decodeWithLimits(1024, 4194304, Text.bytes(data)))?;
+        saved: Array(Saved) = Result.toOption(Binary.decodeWithLimits(1024, 4194304, Text.bytes(data)))?;
         functions := filter(function, decls);
-        match (size(nodes) == size(functions)) {
+        match (size(saved) == size(functions)) {
             (false) => None,
             (true) => fold(match {
-                (Some(out), (d, n)) if (Tree.form(n) == Tree.Function &&
-                    Tree.value(n) == Tree.value(Library.node(d)) &&
-                    Tree.start(n) == Tree.start(Library.node(d)) && Tree.end(n) == Tree.end(Library.node(d))) =>
-                    Some(Dict.insert(out, Library.key(d), n)),
+                (Some(out), (d, item)) => Some(Dict.insert(out, Library.key(d), restoreFunction(Library.node(d), item)?)),
                 (_, _) => None,
-            }, Some(known), Array.zip(functions, nodes)),
+            }, Some(known), Array.zip(functions, saved)),
         }
     },
     (known, _) => Some(known),
@@ -174,9 +249,9 @@ pub prepare :: Input -> Array(Library.Decl) -> bool -> usize ->{IO} Update {
                 groups := fold(collect, Dict.empty(), resolved);
                 rows := map(match {
                     (File(_, row, true, _, _)) if (stable) => row,
-                    (File(base, Row(hash, shape, text, _), _, _, _)) => {
+                    (File(base, Row(hash, shape, text, _), _, _, decls)) => {
                         nodes := Dict.get(groups, base) orelse [];
-                        Row(hash, shape, text, Text.fromBytes(Binary.encode(nodes)) orelse "")
+                        Row(hash, shape, text, encode(decls, nodes))
                     },
                 }, files);
                 save(path, scope, baseImage, stable, rows)

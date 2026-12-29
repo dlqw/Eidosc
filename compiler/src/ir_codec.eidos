@@ -179,10 +179,86 @@ complete :: Text -> Option(a) where BinaryCodec(a) {
     },
 }
 
-pub encode :: Array((Text, Ir.Body)) -> Text {
-    (xs) => Text.fromBytes(Binary.encode(xs)) orelse "",
+// Register types repeat across bodies in a module. Use the complete
+// canonical encoding, including variable identities, as the lookup key.
+// Keep the table local to its record so an unchanged module can be copied
+// verbatim even when another module changes or moves.
+pub Pool :: opaque union { Pool(Dict.Map(Text, usize), Array(u8), usize) }
+
+pub emptyPool :: () -> Pool { () => Pool(Dict.empty(), [], 0) }
+
+pub intern :: Pool -> Ty.Type -> (Pool, usize) {
+    (Pool(index, bytes, count), t) => {
+        encoded := ty([], t);
+        key := Text.fromBytes(encoded);
+        match (Option.andThen(Dict.get(index), key)) {
+            (Some(id)) => (Pool(index, bytes, count), id),
+            (None) => {
+                next := match (key) {
+                    (Some(k)) => Dict.insert(index, k, count),
+                    (None) => index,
+                };
+                (Pool(next, Array.concat(bytes, encoded), count + 1), count)
+            },
+        }
+    },
 }
-pub decode :: Text -> Option(Array((Text, Ir.Body))) { (data) => complete(data) }
+
+pub writePool :: Array(u8) -> Pool -> Array(u8) {
+    (out, Pool(_, bytes, count)) => Array.concat(number(out, count), bytes),
+}
+
+pub readPool :: Input -> Option((Input, Array(Ty.Type))) {
+    (input) => Result.toOption(readBinary(input)),
+}
+
+@derive(BinaryCodec)
+Stored :: union {
+    Stored(usize, usize, usize, usize, Array(usize), Array(Ir.Block),
+        Set.Set(usize), Set.Set(usize), Array(Ir.Binding))
+}
+
+store :: (Pool, Array((Text, Stored))) -> (Text, Ir.Body) -> (Pool, Array((Text, Stored))) {
+    ((pool, rows), (key, Ir.Body(at, sig, arity, result, types, blocks, schemes, tails, names))) => {
+        (a, signature) := intern(pool, sig);
+        (b, returned) := intern(a, result);
+        (next, ids) := fold(match {
+            ((table, out), t) => {
+                (updated, id) := intern(table, t);
+                (updated, out.append(id))
+            },
+        }, (b, []), types);
+        row := Stored(at, signature, arity, returned, ids, blocks, schemes, tails, names);
+        (next, rows.append((key, row)))
+    },
+}
+
+restore :: Array(Ty.Type) -> (Text, Stored) -> Result((), (Text, Ir.Body)) {
+    (pool, (key, Stored(at, sig, arity, result, ids, blocks, schemes, tails, names))) => {
+        signature := Option.toResult((), Array.get(pool, sig))?;
+        returned := Option.toResult((), Array.get(pool, result))?;
+        types := Array.tryMap(id => Option.toResult((), Array.get(pool, id)), ids)?;
+        Ok((key, Ir.Body(at, signature, arity, returned, types, blocks, schemes, tails, names)))
+    },
+}
+
+pub encode :: Array((Text, Ir.Body)) -> Text {
+    (xs) => {
+        (pool, rows) := fold(store, (emptyPool(), []), xs);
+        Text.fromBytes(writeBinary(writePool([], pool), rows)) orelse ""
+    },
+}
+
+pub decode :: Text -> Option(Array((Text, Ir.Body))) {
+    (data) => {
+        (next, pool) := readPool(start(data))?;
+        (last, rows) := Result.toOption(readBinary(next))?;
+        match (done(last)) {
+            (true) => Result.toOption(Array.tryMap(restore(pool), rows)),
+            (false) => None,
+        }
+    },
+}
 
 pub pack :: Array((Text, Text)) -> Text {
     (xs) => Text.fromBytes(Binary.encode(xs)) orelse "",

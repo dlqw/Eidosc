@@ -162,6 +162,12 @@ main :: () => @number(0);
         shutil.copytree(ROOT / "compiler/src", self.root / "src")
         shutil.copyfile(entry, self.root / "src/main.eidos")
 
+    def test_cached_type_references(self):
+        self.compiler_fixture("cache_codecs.eidos")
+        out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 10)
+
     def test_compiler_items(self):
         self.compiler_fixture("items.eidos")
         out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
