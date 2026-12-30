@@ -222,7 +222,8 @@ main :: () => Memory.withBuffer(1, b => leak(b));""")
                     if status:
                         self.assertIn("E402", str(response))
                     if text == indirect:
-                        self.assertEqual(Path(response["result"]["diagnostics"][0]["path"]), self.source)
+                        diagnostic = Path(response["result"]["diagnostics"][0]["path"])
+                        self.assertTrue(diagnostic.samefile(self.source), (diagnostic, self.source))
                 proc.stdin.close()
                 self.assertEqual(proc.wait(timeout=15), 0)
             finally:
