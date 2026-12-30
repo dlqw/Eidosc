@@ -919,6 +919,13 @@ Path.separator :: Path.Style -> Text
 
 程序可以把 `File.Reader` 和 `File.Writer` 传给[同步辅助函数](files.md#如何把文件操作提取到辅助函数中)。编译器会检查具名函数对句柄的使用。调用方必须一次传入全部参数，并且不能让句柄离开文件作用域。
 
+下面的程序将从 `packet.bin` 中读取最多八个字节，然后在 `readHeader` 返回时关闭文件。
+
+```eidos
+readHeader :: (file) => File.tryReadBytes(file, 8);
+main :: () => File.tryWithRead("packet.bin", readHeader);
+```
+
 [文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
 
 [文件模块](../stdlib/file.eidos)会通过同一个句柄读取一份元数据。`metadata` 和 `modifiedTime` 会跟随符号链接。`symlinkMetadata` 会读取路径末尾的链接本身，即使目标已经被删除，程序仍能查询这个链接。`File.Metadata` 的 `size` 会用 `u64` 表示字节数，`modified` 会保存 `File.Timestamp`，`isFile`、`isDirectory` 和 `isSymlink` 会分别标明普通文件、目录和符号链接。其他类型的文件可能会让这三个字段都为假。
@@ -1058,6 +1065,18 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, 
 [同步示例](parallel.md)会用 `Async.atomic` 保存计数器。交换、比较交换和加法操作都会返回修改前的值。`Async.modify` 会在互斥锁保护下运行纯函数。调用方会先通过 `Async.observe` 读取通知次数，再检查共享状态。如果条件还没有满足，调用方可以通过 `Async.waitForChange` 等待通知次数发生变化，并且在唤醒后重新检查共享状态。
 
 如果回调只应在任务期间更新共享状态，调用方可以使用[共享槽](parallel.md#共享槽何时会关闭)。`Async.withSlot` 会在回调返回时清空并关闭槽，即使返回值是 `Err`。关闭之后，`Async.modifySlot` 会直接返回 `Err(Async.Closed)`，并且不会执行更新函数。只有首次关闭槽的 `Async.closeSlot` 调用才会返回 `true`。
+
+```eidos
+main :: () {
+    (first, later) := Async.withSlot(40, slot => {
+        increment := fn() { Async.modifySlot(slot, n => (n + 1, n + 1)) };
+        (increment(), increment)
+    });
+    (first, later())
+}
+```
+
+这个示例将返回 `(Ok(41), Err(Closed))`。因为第二次调用 `increment` 时共享槽已经关闭了，所以 `Async.modifySlot` 将跳过更新函数。
 
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
 

@@ -459,6 +459,7 @@ const chineseTopics = {
   },
   原生开发: {
     'control-flow': 'LLVM 后端',
+    bindgen: '生成 C 绑定',
     callbacks: 'C 回调',
     freestanding: '独立环境',
     'cross-linux': '交叉编译',
@@ -469,6 +470,7 @@ const englishTopics = {
   'Getting started': {
     compiler: 'Compiler guide',
     projects: 'Projects and dependencies',
+    bindgen: 'Generate C bindings',
     'cross-linux': 'Cross-compile for Linux',
   },
   Language: {
