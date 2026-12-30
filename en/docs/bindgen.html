@@ -1,0 +1,103 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generate C bindings · Eidos</title><meta name="description" content="Eidos documentation · Generate C bindings">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/en/docs/bindgen.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/docs/bindgen.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/docs/bindgen.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/bindgen.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="bindgen.html" aria-current="page">Generate C bindings</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Generate C bindings</div><h1 id="call-a-c-function-from-generated-eidos-bindings">Call a C function from generated Eidos bindings</h1>
+<p>The generator in this checkout reads a JSON description of a C header and writes Eidos declarations. Supply the JSON yourself or use an extractor that produces the same format. Passing a C header directly will fail.</p>
+<p>This example uses the Eidos 1.11.0 compiler, the .NET 10 SDK and Clang. The generator builds separately from the compiler. <a href="compiler.html">Set up the compiler</a> and run the commands from the repository root.</p>
+<h2 id="describe-a-c-interface">Describe a C interface</h2>
+<p>Create <code>target/points</code> and save the following files there. The example passes a point by value and gets a new point back.</p>
+<p><code>point.h</code></p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>struct point { int x; int y; };
+struct point move_x(struct point p, int dx);
+</code></pre></div><p><code>point.c</code></p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>#include &quot;point.h&quot;
+
+struct point move_x(struct point p, int dx) {
+    p.x += dx;
+    return p;
+}
+</code></pre></div><p><code>point.json</code></p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>{
+  &quot;header&quot;: &quot;point.h&quot;,
+  &quot;structs&quot;: [
+    {
+      &quot;name&quot;: &quot;point&quot;,
+      &quot;size&quot;: 8,
+      &quot;alignment&quot;: 4,
+      &quot;fields&quot;: [
+        {&quot;name&quot;: &quot;x&quot;, &quot;offset&quot;: 0, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}},
+        {&quot;name&quot;: &quot;y&quot;, &quot;offset&quot;: 4, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}}
+      ]
+    }
+  ],
+  &quot;functions&quot;: [
+    {
+      &quot;name&quot;: &quot;move_x&quot;,
+      &quot;return_type&quot;: {&quot;kind&quot;: &quot;struct&quot;, &quot;spelling&quot;: &quot;struct point&quot;},
+      &quot;params&quot;: [
+        {&quot;name&quot;: &quot;p&quot;, &quot;type&quot;: {&quot;kind&quot;: &quot;struct&quot;, &quot;spelling&quot;: &quot;struct point&quot;}},
+        {&quot;name&quot;: &quot;dx&quot;, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}}
+      ]
+    }
+  ]
+}
+</code></pre></div><h2 id="generate-and-check-the-declarations">Generate and check the declarations</h2>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>dotnet run --project src/Eidosc.Bindgen -- target/points/point.json --output target/points
+clang -std=c11 -ffreestanding -c target/points/point_shim.c -o target/points/check.o
+clang -std=c11 -ffreestanding -c target/points/point.c -o target/points/point.o
+</code></pre></div><p>The generator writes a public <code>Point_ffi</code> module to <code>point_ffi.eidos</code>. The companion <code>point_shim.c</code> checks the sizes, alignment and field offsets against the header at compile time. Use the same target, include paths and compiler flags as the library. Correct any layout mismatch before linking. The layout check supplies no runtime symbols, so the application only needs <code>point.o</code>.</p>
+<h2 id="call-the-original-symbol">Call the original symbol</h2>
+<p>Save these files in <code>target/points</code> alongside the generated source.</p>
+<p><code>Eidos.toml</code></p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;points&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;main.eidos&quot;
+
+[modules]
+Bind = &quot;point_ffi.eidos&quot;
+</code></pre></div><p><code>main.eidos</code></p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>main :: () =&gt; unsafe {
+    p := Bind.Point_ffi.move_x(Bind.Point_ffi.Point(40, 7), 2);
+    (p.x, p.y)
+};
+</code></pre></div><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc run target/points --standalone --offline --link target/points/point.o
+</code></pre></div><p>The program prints <code>(42, 7)</code>. The project exposes the generated file as <code>Bind</code>, and <code>Point_ffi</code> is the module declared inside it. An extern keeps the exact C symbol, including case. Calls require an <code>unsafe</code> block and carry the <code>FFI</code> effect.</p>
+<h2 id="describe-another-library">Describe another library</h2>
+<ul>
+<li>The generator uses the header stem as its output prefix. Use <code>--library my-lib</code> to generate <code>my-lib_ffi.eidos</code> with module <code>My_lib_ffi</code>. Pass the actual library or object to <code>eidosc</code> with <code>--link</code>.</li>
+<li>For cross-compilation, set <code>--target</code> or the JSON <code>target</code> to <code>x86_64-pc-windows-msvc</code>, <code>x86_64-unknown-linux-gnu</code> or <code>aarch64-unknown-linux-gnu</code>. If both are present they must agree. On these three hosts, omitting both settings selects the host data model. On other hosts, specify a target explicitly. A C <code>long</code> occupies four bytes on Windows x64 and eight on the Linux targets. Record plain <code>char</code> signedness with <code>is_unsigned</code> when the library overrides its target default.</li>
+<li>Specify fixed-width integers by spelling, for example <code>{&quot;kind&quot;:&quot;typedef&quot;,&quot;spelling&quot;:&quot;uint64_t&quot;}</code>. For a custom alias, add an entry such as <code>{&quot;name&quot;:&quot;Byte&quot;,&quot;underlying&quot;:&quot;unsigned char&quot;}</code> to <code>typedefs</code>. Sizes, alignments and offsets use bytes.</li>
+<li>For enums, supply <code>values</code> containing <code>name</code> and <code>value</code> pairs. The defaults for <code>size</code> and <code>underlying_is_signed</code> describe a signed four-byte type. If the C layout check reports a signedness mismatch, set <code>underlying_is_signed</code> to match the library. The generator exposes each enumerator as a zero-argument function. Data pointers map to <code>usize</code>. The caller must keep the pointed-to storage alive.</li>
+<li>For a callback parameter, supply a prototype such as <code>{&quot;kind&quot;:&quot;functionPtr&quot;,&quot;spelling&quot;:&quot;int (*)(int)&quot;}</code> or provide both <code>return_type</code> and <code>params</code>. If you provide more than one description, the prototype, typedef and structured fields must agree. For a C symbol named <code>applyOne</code>, the generator also provides <code>apply_one_with_callback</code>. Its callback parameter takes a <code>Memory.FunctionAddress(i32 -&gt;{FFI} i32)</code> produced with <code>@callbackAddress</code> for a matching local <code>@export</code>. A closure registration token cannot serve as a C function pointer.</li>
+</ul>
+<p>The generator rejects unsupported declarations such as variadic functions, arrays, unions, bit-fields and packed records before publishing output. To keep only supported declarations, pass <code>--allow-partial</code> and check the skipped entries on standard error. Fields that the input model does not recognize cause the entire input to fail, even with <code>--allow-partial</code>. Name conflicts can also stop generation. A failed generation can leave files from a previous run in place. Use the files listed by the successful command.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#describe-a-c-interface">Describe a C interface</a><a href="#generate-and-check-the-declarations">Generate and check the declarations</a><a href="#call-the-original-symbol">Call the original symbol</a><a href="#describe-another-library">Describe another library</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

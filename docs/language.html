@@ -23,8 +23,8 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" aria-current="page">函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 函数、类型与模块</div><h1 id="函数类型与模块">函数、类型与模块</h1>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" aria-current="page">函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="bindgen.html" >生成 C 绑定</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 函数、类型与模块</div><h1 id="函数类型与模块">函数、类型与模块</h1>
 <h2 id="简洁的写法会产生哪些开销">简洁的写法会产生哪些开销</h2>
 <p>在<a href="../source/examples/inventory/movement/parse.eidos.html">库存解析函数</a>中，<code>[id, item, quantity]</code> 会匹配恰好三个字段。你可以直接说明哪些数量有效，以及字段数量不符时程序应该返回什么错误。编译器会检查长度并且取出字段。随后，<a href="../source/examples/inventory/src/report.eidos.html">报表函数</a>会用 <code>Dict.mapEntries(Balance, stock)</code> 按键的升序生成余额记录。</p>
 <p>Eidos 将零成本抽象作为设计目标。你没有用到的功能不应增加程序的运行开销。对于你用到的功能，简洁的写法应该和提供相同保证的直接实现一样高效。例如，编译器会提前推断局部变量的类型，所以程序读取字段时无需根据字段名查找记录类型。</p>
@@ -125,6 +125,20 @@ firstOr :: match {
     (_, Cons(x, _)) =&gt; x,
 }
 </code></pre></div><p>声明中的 <code>::</code> 会把左侧名称绑定到右侧的定义。如果作者已经写出了箭头签名，签名后的花括号将会直接包含匹配分支。私有函数也可以用 <code>match</code> 代替整个签名。编译器将会从第一组模式确定函数体的参数个数，并且用签名中相应数量的最外层箭头检查这些参数。剩余的类型将会约束每个分支的结果。每组模式的圆括号都会与调用时的参数列表对应，逗号将会分隔相邻分支，最后一个分支也可以保留逗号。</p>
+<p>使用 <a href="compiler.html#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E4%BD%BF%E7%94%A8%E7%8B%AC%E7%AB%8B%E5%B7%A5%E5%85%B7%E5%8C%85">1.11.0 编译器</a>时，我们可以用 <code>2..</code> 忽略连续两个位置。在 1.10.0 中，我们需要写成 <code>_, _</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>keep :: (2.., value, 3..) =&gt; value;
+
+later :: i32 -&gt; bool -&gt; Text -&gt; Text {
+    (2..) =&gt; fn(text) { text },
+}
+
+main :: () {
+    read := later(1, true);
+    (keep(1, 2, &quot;song&quot;, 3, 4, 5), read(&quot;title&quot;))
+}
+</code></pre></div><p>程序会返回 <code>(&quot;song&quot;, &quot;title&quot;)</code>。<code>keep</code> 会接收六个参数，并且只返回第三个参数。<code>later</code> 会先接收两个参数，然后返回一个函数。因为函数可以返回另一个函数，所以编译器不会根据箭头的数量推断要忽略几个参数。即使参数被忽略，程序仍然会按原来的顺序计算实参。</p>
+<p>函数参数、匹配分支、构造器、元组和数组的位置模式都可以使用正整数加 <code>..</code>。例如，<code>Line(2.., text, 1..)</code> 会保留第三个字段。单独的 <code>_</code> 仍然会忽略一个位置。因为展开模式会占用内存，所以编译器会检查忽略范围的终点。如果这个范围超出了当前列表的第 1,024 个位置，编译器就会报告错误。</p>
+<p>调用函数时，调用方仍然需要提供实参。数组模式中的 <code>[first, ..tail]</code> 和具名字段模式中的 <code>Line { text, .. }</code> 仍然会保留原有的含义。</p>
 <p>当所有参数都已经求值后，程序将会按照源码顺序尝试每个分支，并且从左到右匹配各个参数。只有全部模式匹配成功后，程序才会计算可选的 <code>if</code> 条件。如果条件为假，程序将会尝试下一行。第一个成功的分支将会决定结果。条件必须具有 <code>bool</code> 类型和空效果行。同一行中的绑定名必须互异，作者可以使用 <code>if (x == y)</code> 检查相等关系。</p>
 <p>至于只需要绑定参数的函数，作者可以直接把形参写在 <code>::</code> 后面。下面三个函数将会按同一条内核规则执行。编译器会将普通形参转换为单个分支中的变量模式。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>first :: (x, y) =&gt; x;
@@ -338,6 +352,67 @@ stage :: i32 -&gt;{IO} i32 -&gt; i32 {
 </table></div>
 <p>编译器会先求值被调用的表达式，再从左到右求值实参。每当一次应用已经要求执行某个函数体时，程序就会先执行该函数体，然后才会计算下一个实参。即使某个函数没有可见效果，它仍然可能不终止，所以优化器也不能无条件提前计算后续实参。</p>
 <p>至于闭包，编译期能够确定的是应用步骤和捕获字段。因为返回的函数可能捕获运行时输入并且比原调用活得更久，所以逃逸的闭包有时仍然需要动态存储。编译器会对未逃逸的闭包优先采用寄存器或栈存储，并且通过<a href="#%E7%BC%96%E8%AF%91%E5%99%A8%E4%BC%9A%E5%9C%A8%E5%93%AA%E4%B8%AA%E9%98%B6%E6%AE%B5%E6%A3%80%E6%9F%A5%E6%AF%8F%E9%A1%B9%E7%BA%A6%E6%9D%9F">分配检查</a>让程序员确认关键函数的实际行为。</p>
+<h3 id="怎样用字段生成回调">怎样用字段生成回调</h3>
+<p>从本节到<a href="#%E6%80%8E%E6%A0%B7%E6%A0%B9%E6%8D%AE%E5%8E%9F%E5%80%BC%E6%9B%B4%E6%96%B0%E5%AD%97%E6%AE%B5">根据原值更新字段</a>的示例都会用到 <a href="compiler.html#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E4%BD%BF%E7%94%A8%E7%8B%AC%E7%AB%8B%E5%B7%A5%E5%85%B7%E5%8C%85">1.11.0 编译器</a>支持的新语法。如果我们正在使用 1.10.0，就可以改用显式参数、<code>match</code> 和普通的字段赋值。</p>
+<p>开发者可以用 <code>.artist.name</code> 表示 <code>t =&gt; t.artist.name</code>。同一个表达式中的多个字段会读取同一个参数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Artist</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Artist</b>(name: <b class="type">Text</b>) }
+<b class="type">Track</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Track</b>(artist: <b class="type">Artist</b>, available: bool, duration: <b class="type">i32</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    tracks <b class="op">:=</b> [<b class="type">Track</b>(<b class="type">Artist</b>(<b class="value">&quot;Ada&quot;</b>), true, <b class="value">30</b>), <b class="type">Track</b>(<b class="type">Artist</b>(<b class="value">&quot;Lin&quot;</b>), false, <b class="value">60</b>)];
+    tracks.filter((.available &amp;&amp; .duration &gt; <b class="value">0</b>)).<b class="fn">map</b>(.artist.name)
+}
+</code></pre></div><p>程序会返回 <code>[&quot;Ada&quot;]</code>。筛选条件中的 <code>.available</code> 和 <code>.duration</code> 会读取同一首曲目的字段。接下来，<code>map</code> 会把每首通过筛选的曲目传给另一个回调。因为算术表达式中的括号不会改变参数的归属，所以 <code>(.x * (.x + .y))</code> 只会接收一个参数。</p>
+<p>如果编译器无法推断记录类型，开发者可以给回调加上类型，例如 <code>name: Track -&gt; Text = .artist.name;</code>。</p>
+<p>如果开发者在多处对同一种曲目类型使用 <code>.artist.name</code>，编译器就可以让这些回调共用一个函数。使用 <code>--debug</code> 时，编译器会为每处回调保留独立的函数，方便开发者分别设置断点。</p>
+<h3 id="怎样在调用中预留参数">怎样在调用中预留参数</h3>
+<p>调用中的每个独立 <code>_</code> 都会预留一个参数。新函数会按照这些位置从左到右的顺序接收参数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">divide</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> { (x, y) <b class="op">=&gt;</b> x / y }
+<b class="fn">digits</b> <b class="op">::</b> (a, b, c) <b class="op">=&gt;</b> a * <b class="value">100</b> + b * <b class="value">10</b> + c;
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    half <b class="op">:=</b> <b class="fn">divide</b>(_, <b class="value">2</b>);
+    middle <b class="op">:=</b> <b class="fn">digits</b>(_, <b class="value">5</b>, _);
+    (half(<b class="value">18</b>), middle(<b class="value">2</b>)(<b class="value">7</b>))
+}
+</code></pre></div><p>程序会返回 <code>(9, 257)</code>。<code>digits(_, 5, _)</code> 相当于 <code>fn(a, c) { digits(a, 5, c) }</code>。内层调用会单独处理自己的占位符。如果当前作用域中已经有名为 <code>_</code> 的可见函数，编译器仍然会引用这个函数。</p>
+<p>只有当调用方补齐所有参数后，程序才会计算被调用的函数、方法的接收者和其他实参。例如，<code>divide(_, trace(2))</code> 会在每次调用新函数时输出一次 <code>2</code>。如果只需要计算一次，开发者可以先写 <code>n := trace(2);</code>，再写 <code>divide(_, n)</code>。</p>
+<h3 id="怎样判断一个值是否匹配模式">怎样判断一个值是否匹配模式</h3>
+<p><code>is</code> 会对左侧表达式求值一次，并且返回布尔值。右侧的模式可以包含构造器、用 <code>|</code> 连接的备选模式和 <code>2..</code> 这样的写法。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">State</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Ready</b>, <b class="type">Loading</b>(<b class="type">i32</b>, <b class="type">Text</b>), <b class="type">Retry</b> }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    state <b class="op">:=</b> <b class="type">Loading</b>(<b class="value">1</b>, <b class="value">&quot;cover&quot;</b>);
+    (state is (<b class="type">Loading</b>(<b class="value">2</b>..) | <b class="type">Retry</b>), state is <b class="type">Ready</b>)
+}
+</code></pre></div><p>程序会返回 <code>(true, false)</code>。<code>is</code> 具有与 <code>==</code> 相同的优先级。因为判断结果只包含布尔值，所以编译器会拒绝 <code>value is Some(x)</code> 中的变量绑定。开发者需要读取 <code>x</code> 时可以使用 <code>match</code>。</p>
+<h3 id="怎样保留匹配到的原值">怎样保留匹配到的原值</h3>
+<p>开发者可以在模式后写 <code>as 名字</code>。例如，<code>Receiving(key, pipe, 2..) as flow</code> 会把前两个字段分别绑定到 <code>key</code> 和 <code>pipe</code>，并且会用 <code>flow</code> 表示整个值。别名不会增加函数的参数个数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Flow</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Empty</b>, <b class="type">Receiving</b>(key: <b class="type">i32</b>, pipe: <b class="type">Text</b>, declared: <b class="type">i64</b>, written: <b class="type">i64</b>) }
+
+<b class="fn">advance</b> <b class="op">::</b> <b class="type">Flow</b> <b class="op">-&gt;</b> <b class="type">i64</b> <b class="op">-&gt;</b> <b class="type">Flow</b> {
+    (<b class="type">Receiving</b>(<b class="value">4</b>..) as flow, bytes) <b class="op">=&gt;</b> flow with { written += bytes },
+    (flow, _) <b class="op">=&gt;</b> flow
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    old <b class="op">:=</b> <b class="type">Receiving</b>(<b class="value">7</b>, <b class="value">&quot;audio&quot;</b>, <b class="value">100</b>, <b class="value">20</b>);
+    (<b class="fn">advance</b>(old, <b class="value">5</b>), old, <b class="fn">advance</b>(<b class="type">Empty</b>, <b class="value">5</b>))
+}
+</code></pre></div><p>程序会返回 <code>(Receiving(7, &quot;audio&quot;, 100, 25), Receiving(7, &quot;audio&quot;, 100, 20), Empty)</code>。因为第一个分支的模式已经确认了 <code>flow</code> 的构造器是 <code>Receiving</code>，所以该分支可以读取 <code>flow.written</code>，也可以用 <code>with</code> 更新这个字段。原值会保持不变。</p>
+<p>如果我们把分支写成 <code>(f) if (f is Receiving(4..) &amp;&amp; f.written &lt; f.declared)</code>，编译器就会允许我们在 <code>&amp;&amp;</code> 的右侧和该分支的函数体中访问 <code>Receiving</code> 的字段。编译器只会对已经绑定的局部变量保留这个判断。重复调用同一个函数可能会得到不同的值。</p>
+<p>如果多个候选模式用 <code>|</code> 连接，那么每个候选模式都需要绑定相同的名字和类型。只有当各个候选模式都确认了这个别名对应同一个构造器时，分支才能通过这个别名访问构造器的字段。</p>
+<h3 id="怎样根据原值更新字段">怎样根据原值更新字段</h3>
+<p>开发者可以在 <code>with</code> 中使用 <code>+=</code>、<code>-=</code>、<code>*=</code> 和 <code>/=</code> 更新数值字段。程序会保留原记录。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Player</b>(position: <b class="type">i32</b>, volume: <b class="type">i32</b>) }
+<b class="type">Model</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Model</b>(player: <b class="type">Player</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    m <b class="op">:=</b> <b class="type">Model</b>(<b class="type">Player</b>(<b class="value">20</b>, <b class="value">80</b>));
+    next <b class="op">:=</b> m with { player.position += <b class="value">5</b>, player.volume /= <b class="value">2</b> };
+    (m.player.position, next.player.position, next.player.volume)
+}
+</code></pre></div><p>程序会返回 <code>(20, 25, 40)</code>。执行更新时，程序只会计算一次原记录，随后会按书写顺序计算每个右侧表达式。每项运算都会读取原记录中的字段。开发者不能在同一次更新中重复指定同一路径，也不能同时更新 <code>player</code> 和 <code>player.position</code>。</p>
 <h3 id="map-的参数顺序会影响哪些操作"><code>map</code> 的参数顺序会影响哪些操作</h3>
 <p><code>Functor.map</code> 的签名是 <code>(a -&gt; b) -&gt; f(a) -&gt; f(b)</code>。因为部分应用会先固定左边的参数，所以 <code>map(f)</code> 会保留变换规则，等待调用方传入数据。作者也可以把数据写在点号左侧。此时编译器仍然会把数据传给最后一个参数。</p>
 <div class="table"><table>
@@ -768,6 +843,6 @@ e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
 </article>
       <aside class="outline"><strong>本页目录</strong><a href="#简洁的写法会产生哪些开销">简洁的写法会产生哪些开销</a><a href="#1-函数签名与函数体">1. 函数签名与函数体</a><a href="#2-编译器如何处理自动应用">2. 编译器如何处理自动应用</a><a href="#3-高阶类型与协议">3. 高阶类型与协议</a><a href="#4-效果与封装">4. 效果与封装</a><a href="#5-表层语法的解析范围">5. 表层语法的解析范围</a><a href="#6-内核将会保留哪些能力">6. 内核将会保留哪些能力</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

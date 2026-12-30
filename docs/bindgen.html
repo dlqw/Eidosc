@@ -1,0 +1,127 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生成 C 绑定 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 生成 C 绑定">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="canonical" href="https://rdququ.top/Eidosc/docs/bindgen.html">
+<link rel="alternate" hreflang="zh-CN" href="https://rdququ.top/Eidosc/docs/bindgen.html">
+<link rel="alternate" hreflang="en" href="https://rdququ.top/Eidosc/en/docs/bindgen.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/bindgen.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="bindgen.html" aria-current="page">生成 C 绑定</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 生成 C 绑定</div><h1 id="如何从生成的绑定调用-c-函数">如何从生成的绑定调用 C 函数</h1>
+<p>当前仓库中的生成器会读取描述 C 头文件的 JSON 数据，并且生成 Eidos 声明。我们可以自行编写这份 JSON 文件，也可以用支持相同格式的工具提取声明。如果我们直接传入 C 头文件，生成器就会报告错误。</p>
+<p>下面的示例将使用 Eidos 1.11.0 编译器、.NET 10 SDK 和 Clang。生成器会独立于编译器进行构建。我们接下来将先<a href="compiler.html">配置编译器</a>，再从仓库的根目录执行命令。</p>
+<h2 id="我们怎样描述-c-接口">我们怎样描述 C 接口</h2>
+<p>我们将创建 <code>target/points</code> 目录，并且把下面三个文件保存在该目录中。示例中的 C 函数将按值接收一个点并返回修改后的点。</p>
+<p><code>point.h</code></p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>struct point { int x; int y; };
+struct point move_x(struct point p, int dx);
+</code></pre></div><p><code>point.c</code></p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>#include &quot;point.h&quot;
+
+struct point move_x(struct point p, int dx) {
+    p.x += dx;
+    return p;
+}
+</code></pre></div><p><code>point.json</code></p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>{
+  &quot;header&quot;: &quot;point.h&quot;,
+  &quot;structs&quot;: [
+    {
+      &quot;name&quot;: &quot;point&quot;,
+      &quot;size&quot;: 8,
+      &quot;alignment&quot;: 4,
+      &quot;fields&quot;: [
+        {&quot;name&quot;: &quot;x&quot;, &quot;offset&quot;: 0, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}},
+        {&quot;name&quot;: &quot;y&quot;, &quot;offset&quot;: 4, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}}
+      ]
+    }
+  ],
+  &quot;functions&quot;: [
+    {
+      &quot;name&quot;: &quot;move_x&quot;,
+      &quot;return_type&quot;: {&quot;kind&quot;: &quot;struct&quot;, &quot;spelling&quot;: &quot;struct point&quot;},
+      &quot;params&quot;: [
+        {&quot;name&quot;: &quot;p&quot;, &quot;type&quot;: {&quot;kind&quot;: &quot;struct&quot;, &quot;spelling&quot;: &quot;struct point&quot;}},
+        {&quot;name&quot;: &quot;dx&quot;, &quot;type&quot;: {&quot;kind&quot;: &quot;primitive&quot;, &quot;name&quot;: &quot;int&quot;}}
+      ]
+    }
+  ]
+}
+</code></pre></div><h2 id="我们怎样生成声明并检查布局">我们怎样生成声明并检查布局</h2>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>dotnet run --project src/Eidosc.Bindgen -- target/points/point.json --output target/points
+clang -std=c11 -ffreestanding -c target/points/point_shim.c -o target/points/check.o
+clang -std=c11 -ffreestanding -c target/points/point.c -o target/points/point.o
+</code></pre></div><p>生成器会在 <code>point_ffi.eidos</code> 中声明公开的 <code>Point_ffi</code> 模块。随后，Clang 会编译配套的 <code>point_shim.c</code>，并根据头文件检查结构体的大小、对齐要求和字段偏移量。我们需要使用与原库一致的目标平台、头文件搜索路径和编译选项。如果布局不一致，我们将先修正声明，再进行链接。因为布局检查不会提供运行时符号，所以程序只需要链接 <code>point.o</code>。</p>
+<h2 id="我们怎样调用原来的-c-函数">我们怎样调用原来的 C 函数</h2>
+<p>接下来，我们将把下面两个文件也保存在 <code>target/points</code> 中。</p>
+<p><code>Eidos.toml</code></p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;points&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;main.eidos&quot;
+
+[modules]
+Bind = &quot;point_ffi.eidos&quot;
+</code></pre></div><p><code>main.eidos</code></p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>main :: () =&gt; unsafe {
+    p := Bind.Point_ffi.move_x(Bind.Point_ffi.Point(40, 7), 2);
+    (p.x, p.y)
+};
+</code></pre></div><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc run target/points --standalone --offline --link target/points/point.o
+</code></pre></div><p>程序会打印 <code>(42, 7)</code>。项目已经将生成的文件映射到 <code>Bind</code> 模块，而该文件又声明了 <code>Point_ffi</code> 子模块。外部声明会保留 C 符号原有的拼写和大小写。调用者需要在 <code>unsafe</code> 块中调用外部函数，并且这次调用会产生 <code>FFI</code> 效果。</p>
+<h2 id="我们怎样描述其他库">我们怎样描述其他库</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>生成器的处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>库名</td>
+<td>生成器默认会采用去掉扩展名的头文件名。指定 <code>--library my-lib</code> 后，生成器会把 <code>My_lib_ffi</code> 模块写入 <code>my-lib_ffi.eidos</code>。我们仍需用 <code>--link</code> 向 <code>eidosc</code> 提供实际的库或目标文件。</td>
+</tr>
+<tr>
+<td>目标平台</td>
+<td>我们可以用 <code>--target</code> 或 JSON 中的 <code>target</code> 指定 <code>x86_64-pc-windows-msvc</code>、<code>x86_64-unknown-linux-gnu</code> 或 <code>aarch64-unknown-linux-gnu</code>。两处指定的目标必须一致。当宿主平台属于这三个目标之一时，我们可以省略两处设置，生成器会采用宿主平台的数据模型。其他平台上的用户需要明确指定目标。C 的 <code>long</code> 在 Windows x64 上占用四个字节，在这两个 Linux 平台上占用八个字节。如果库更改了 <code>char</code> 的默认符号属性，我们需要用 <code>is_unsigned</code> 记录实际设置。</td>
+</tr>
+<tr>
+<td>整数与别名</td>
+<td>我们可以用 <code>{&quot;kind&quot;:&quot;typedef&quot;,&quot;spelling&quot;:&quot;uint64_t&quot;}</code> 指定固定宽度的整数。对于自定义别名，我们可以在 <code>typedefs</code> 中加入 <code>{&quot;name&quot;:&quot;Byte&quot;,&quot;underlying&quot;:&quot;unsigned char&quot;}</code>。生成器会以字节为单位读取大小、对齐要求和偏移量。</td>
+</tr>
+<tr>
+<td>枚举</td>
+<td>我们需要在 <code>values</code> 中提供每个枚举项的 <code>name</code> 和 <code>value</code>。生成器会为每个枚举项生成一个无参函数。如果我们省略了 <code>size</code> 和 <code>underlying_is_signed</code>，生成器就会采用四字节的有符号整数。如果 C 编译器报告了枚举的符号属性不符，我们需要把 <code>underlying_is_signed</code> 改成与库一致的值。</td>
+</tr>
+<tr>
+<td>指针</td>
+<td>生成器会把数据指针映射为 <code>usize</code>。调用者需要保证指针指向的内存在使用期间始终有效。</td>
+</tr>
+</tbody>
+</table></div>
+<p>至于回调参数，我们可以提供 <code>{&quot;kind&quot;:&quot;functionPtr&quot;,&quot;spelling&quot;:&quot;int (*)(int)&quot;}</code> 这样的原型，也可以同时填写 <code>return_type</code> 和 <code>params</code>。如果我们同时提供了多个描述，原型、别名和这两个字段必须表示同一个函数签名。如果 C 函数名为 <code>applyOne</code>，生成器还会提供 <code>apply_one_with_callback</code>。它的回调参数将接受 <code>Memory.FunctionAddress(i32 -&gt;{FFI} i32)</code>。我们可以用 <code>@callbackAddress</code> 获取本模块内签名匹配的 <code>@export</code> 函数的地址。<a href="callbacks.html">闭包登记句柄</a>不能用作 C 函数指针。</p>
+<p>生成器会在写入文件之前拒绝可变参数函数、数组、联合体、位域和紧凑布局的结构体。如果只需要受支持的声明，我们可以添加 <code>--allow-partial</code>，再查看标准错误流中列出的跳过项。如果输入包含数据模型无法识别的字段，生成器就会拒绝整份输入。<code>--allow-partial</code> 也无法忽略这些字段。名称冲突也可能导致生成失败。因为生成失败后目录中可能保留了上次的文件，所以我们需要使用本次成功执行时列出的文件。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#我们怎样描述-c-接口">我们怎样描述 C 接口</a><a href="#我们怎样生成声明并检查布局">我们怎样生成声明并检查布局</a><a href="#我们怎样调用原来的-c-函数">我们怎样调用原来的 C 函数</a><a href="#我们怎样描述其他库">我们怎样描述其他库</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

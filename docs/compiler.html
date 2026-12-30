@@ -23,11 +23,11 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" aria-current="page">编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 编译器与命令行</div><h1 id="如何使用-eidosc-1100">如何使用 eidosc 1.10.0</h1>
-<p>独立工具包已经包含了自举编译器。如果程序需要生成 Rust 源码，开发者仍然可以使用 <code>--emit rust</code>。</p>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" aria-current="page">编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="bindgen.html" >生成 C 绑定</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 编译器与命令行</div><h1 id="如何使用-eidosc">如何使用 eidosc</h1>
+<p>独立工具包已经包含了自举编译器。我们可以运行 <code>eidosc --version</code> 确认当前使用的版本。如果程序需要生成 Rust 源码，开发者仍然可以使用 <code>--emit rust</code>。</p>
 <h2 id="我们怎样使用独立工具包">我们怎样使用独立工具包</h2>
-<p>我们先从 <a href="https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0">Eidos 1.10.0 发布页</a>下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。</p>
+<p>我们先从 <a href="https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0">Eidos 1.11.0 发布页</a>下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。</p>
 <p>如果我们使用 Windows，就可以在解压目录中打开 PowerShell 并运行 <code>&amp; .\Enable-Eidos.ps1</code>。这个脚本会为当前会话选择工具包，并且会运行 <code>eidosc doctor</code>。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 <code>Get-Command eidosc -All</code> 检查命令的查找顺序。第一项应当指向当前工具包中的 <code>bin\eidosc.exe</code>。</p>
 <p>如果我们使用 Linux，就会在解压目录中运行下面的命令。我们启用了工具包后，就可以在当前终端中切换到项目目录，再运行 <code>eidosc help</code> 或 <code>eidosc learn</code>。即使我们还没有安装 LLVM，解释器也能运行这些练习。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>export EIDOS_SYSROOT=&quot;$PWD&quot; EIDOS_RUNTIME_ROOT=&quot;$PWD&quot;
@@ -80,7 +80,7 @@ eidosc doctor
 <p>我们会用 <code>eidosc check . --offline</code> 离线检查当前项目。至于 <code>run</code>、<code>interpret</code> 和 <code>eval</code>，编译器会把 <code>--</code> 后面的参数原样传给程序。我们拼错了命令或选项时，编译器会在能够确定候选项时给出修改建议，并且会返回退出码 2。</p>
 <p>接下来，我们可以用 <code>eidosc doctor</code> 核对标准库和运行时的路径。只要其中一项检查失败，编译器就会返回退出码 1。该命令不会运行项目中的代码，也不会检查外部的 LLVM 工具。</p>
 <p>我们可以运行 <code>eidosc doctor --check-native</code> 来检查普通的编译和链接环境。工具包通过检查后，编译器会显示 <code>OPT</code>、<code>LLC</code> 和链接器的配置，然后在临时目录中编译并链接一个内置的小程序。编译器会跳过构建缓存，并且会在检查后清理临时文件。这个过程不会加载当前项目，也不会运行生成的程序。</p>
-<p>这项检查不会验证调试信息。我们在 Linux 上使用 <code>--debug</code> 或 <code>-g</code> 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 <code>opt</code> 仍会在 <code>#dbg_value</code> 处报告 <code>expected instruction opcode</code>。如果系统中安装了多个版本，我们可以把 <code>OPT</code> 和 <code>LLC</code> 分别指向同一版本的 <code>opt</code> 和 <code>llc</code>。调试构建不能同时启用 <code>--incremental</code>。</p>
+<p>这项检查不会验证调试信息。我们在 Linux 上使用 <code>--debug</code> 或 <code>-g</code> 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 <code>opt</code> 仍会在 <code>#dbg_value</code> 处报告 <code>expected instruction opcode</code>。如果系统中安装了多个版本，我们可以把 <code>OPT</code> 和 <code>LLC</code> 分别指向同一版本的 <code>opt</code> 和 <code>llc</code>。如果我们正在使用 1.10.0，编译器就会拒绝同时启用 <code>--debug</code> 和 <code>--incremental</code>。</p>
 <p>如果检查报告找不到工具，我们将先核对 <code>PATH</code> 中的工具名称以及上述环境变量。至于链接器，Windows 会读取 <code>LLD_LINK</code>，Linux 会读取 <code>LD_LLD</code>。如果 Windows 上的链接器报告缺少 <code>kernel32.lib</code> 等导入库，我们还需要核对 <code>LIB</code> 是否包含 Windows SDK 的 x64 库目录。</p>
 <p>说到终端的显示方式，编译器会分别检测标准输出和标准错误，并且会根据终端的宽度调整说明文字的布局。我们也可以用 <code>COLUMNS</code> 指定宽度。在自动模式下，如果我们重定向了输出、设置了非空的 <code>NO_COLOR</code>，或者把 <code>TERM</code> 设为了 <code>dumb</code>，编译器就会停用相应输出中的颜色。我们还可以在命令之前指定 <code>--color=always</code> 或 <code>--color=never</code>。这些选项不会改变程序的输出、语言服务器的消息和增量检查的 JSON 响应。</p>
 <p>最后，我们可以用 <code>eidosc completions</code> 为 PowerShell、Bash、Zsh 或 Fish 生成补全脚本。我们会在没有同名文件的目录中运行下面的第一条命令，检查生成的脚本后，再运行第二条命令。PowerShell 将只会在当前会话中加载补全功能。</p>
@@ -129,14 +129,79 @@ twice(21)
 eidosc check . --offline --fix --json
 </code></pre></div><p>第一条命令会保留源码原样。如果编译器可以给出修复建议，诊断中就会包含 <code>fix</code>。其中的 <code>title</code> 会说明修改内容，<code>replacement</code> 会给出替换文本，<code>automatic</code> 会说明编译器是否可以自动修改。编辑器需要用 <code>fix</code> 内的 <code>startByte</code> 和 <code>endByte</code> 确定替换范围。这个范围会包含起点并且排除终点。诊断本身可能指向下一个词，所以两处范围可能不同。</p>
 <p>第二条命令会修改项目的源文件。编译器只会补上缺失的分号，或者在文件末尾补上缺失的右括号。编译器会先确认整个文件已经能够解析，再写入修改并重新检查项目。如果编译器修改了文件，报告就会在 <code>fixedFiles</code> 中列出这些文件。如果程序仍有类型错误，命令仍会返回退出码 1。对于 IO 效应名称的拼写等其他问题，开发者需要先审阅建议，再决定是否采用。我们还可以在 VS Code 的诊断位置选择快速修复，或者对当前文档运行 <strong>Fix All Safe Syntax Errors</strong>。</p>
+<h4 id="我们怎样简化模式和字段操作">我们怎样简化模式和字段操作</h4>
+<p>使用 1.11.0 时，我们可以先用 <code>--check</code> 查看当前项目中哪些文件可以简化，再用 <code>--write</code> 写入修改。我们也可以把 <code>.</code> 换成单个 <code>.eidos</code> 文件的路径。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc simplify . --check
+eidosc simplify . --write
+</code></pre></div><p>第一条命令会列出可以简化的文件，并且会保留源码原样。如果编译器发现了可以简化的写法，命令就会返回退出码 1。如果检查通过并且没有需要修改的文件，命令就会返回退出码 0。</p>
+<p>第二条命令会检查修改前后的程序。如果检查失败或者编译器推断出的函数签名发生了变化，编译器就不会写入修改。检查通过后，编译器只会更新当前项目的源码，并且会保留依赖包的源码原样。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>原来的写法</th>
+<th>编译器简化后的写法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>third :: (_, _, item) =&gt; item;</code></td>
+<td><code>third :: (2.., item) =&gt; item;</code></td>
+</tr>
+<tr>
+<td><code>Track { title = title, plays = 0 }</code></td>
+<td><code>Track { title, plays = 0 }</code></td>
+</tr>
+<tr>
+<td><code>map(t =&gt; t.title, tracks)</code></td>
+<td><code>map(.title, tracks)</code></td>
+</tr>
+<tr>
+<td><code>p with { track = p.track with { plays = p.track.plays + 1 } }</code></td>
+<td><code>p with { track.plays += 1 }</code></td>
+</tr>
+<tr>
+<td><code>(Row(id, name)) =&gt; (id, Row(id, name))</code></td>
+<td><code>(Row(id, name) as whole) =&gt; (id, whole)</code></td>
+</tr>
+<tr>
+<td><code>match (row) { (Row(_, _)) =&gt; true, (_) =&gt; false }</code></td>
+<td><code>row is Row(2..)</code></td>
+</tr>
+<tr>
+<td><code>Array.filterMap(match { (Row(id, _)) =&gt; Some(id), (_) =&gt; None }, rows)</code></td>
+<td><code>@collect{ case Row(id, _) &lt;- rows; id }</code></td>
+</tr>
+<tr>
+<td><code>x =&gt; digits(1, x, 3)</code></td>
+<td><code>digits(1, _, 3)</code></td>
+</tr>
+<tr>
+<td><code>p with { x = 4 } with { y = 5 }</code></td>
+<td><code>p with { x = 4, y = 5 }</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>编译器会跳过宏参数和可能丢失注释的改写。因为两次调用 <code>read()</code> 可能会得到不同的结果，所以编译器会保留 <code>read() with { plays = read().plays + 1 }</code> 中的两次调用。</p>
+<p>编译器会检查原有绑定和求值顺序。对于 <code>as</code>，工具只会改写当前模块中按原参数重建的非泛型构造器。对于连续更新，工具只会合并互不重叠的顶层字段。例如，如果后一次更新需要读取前一次更新的结果，开发者就需要保留两次更新。命令行工具会检查集合函数的来源，因此编辑器只分析单个文档时可能会少显示一些建议。</p>
+<p>如果我们只想修改一处代码，就可以在支持 Eidos 语言服务器的编辑器中选中这段代码，然后查看重构建议。编辑器会根据当前文档提供建议。应用建议后，我们可以运行 <code>eidosc check .</code> 检查整个项目。</p>
 <h2 id="我们怎样用-eidos-重建编译器">我们怎样用 Eidos 重建编译器</h2>
 <p>我们可以在仓库根目录使用 Python 3.11 或更高版本运行原生构建脚本。我们将先选择适用于本机的 Eidos 1.7、1.8、1.9 或 1.10 工具包。在 Windows x64 上，我们将把 <code>$sdk</code> 设为工具包的目录，把 <code>$out</code> 设为尚不存在的输出目录。系统需要能从搜索路径中找到 LLVM 的 <code>opt</code>、<code>llc</code> 和 <code>lld-link</code>，并且要能通过 <code>LIB</code> 找到 Windows SDK 的导入库。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$seed = Join-Path $sdk &quot;bin/eidosc.exe&quot;
 python -B scripts/bootstrap/native_stages.py $seed win64 $out
 &amp; &quot;$out/stage3/eidosc.exe&quot; --version
 </code></pre></div><p>在 Linux 上，我们将使用 <code>bin/eidosc</code>，并且会按照本机架构把 <code>win64</code> 换成 <code>linux-x64</code> 或 <code>linux-arm64</code>。系统还需要提供 <code>ld.lld</code>。如果旧版本需要过渡编译器，脚本就会先在临时目录中生成它。脚本会在每轮构建时重新生成运行时对象，然后核对第二轮和第三轮的产物，再检查编译器项目。Linux 上生成的编译器位于 <code>stage3/eidosc</code>。</p>
-<p>使用新编译器时，我们需要把 <code>EIDOS_SYSROOT</code> 设为仓库根目录，并把 <code>EIDOS_RUNTIME_ROOT</code> 设为构建输出目录下的 <code>runtime</code> 目录。脚本已经在这个目录中保存了本机的运行时对象和清单。我们可以用新编译器运行 <code>doctor</code> 来检查这两个路径。</p>
-<h2 id="从源文件运行程序">从源文件运行程序</h2>
+<p>构建成功后，我们会在仓库根目录把 <code>$out</code> 设为输出目录的绝对路径，然后在当前终端中启用开发版。脚本已经把本机的运行时对象和清单写入了输出目录下的 <code>runtime</code> 目录。接下来，我们将用 <code>eidosc --version</code> 确认版本为 1.11.0，再用 <code>doctor</code> 检查运行时的路径。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$compiler = Join-Path $out &quot;stage3/eidosc.exe&quot;
+$env:EIDOS_SYSROOT = $PWD.Path
+$env:EIDOS_RUNTIME_ROOT = Join-Path $out &quot;runtime&quot;
+$env:PATH = &quot;$out\stage3;$env:PATH&quot;
+eidosc --version
+eidosc doctor
+</code></pre></div><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>export EIDOS_SYSROOT=&quot;$PWD&quot; EIDOS_RUNTIME_ROOT=&quot;$out/runtime&quot;
+export PATH=&quot;$out/stage3:$PATH&quot;
+eidosc --version
+eidosc doctor
+</code></pre></div><h2 id="从源文件运行程序">从源文件运行程序</h2>
 <p><a href="macros.html">宏编写教程</a>已经给出了表达式宏、局部语法和标准库顺序绑定的完整示例。</p>
 <p>在<a href="game-tui.html">终端坦克大战教程</a>中，你会用 Eidos 编译一个完整的游戏，并且可以在终端里接手正在演示的对局。</p>
 <p>我们接下来会在仓库根目录打开 PowerShell，并且会把 <code>$sdk</code> 设为已经解压的 Windows 工具包的绝对路径。我们将先检查<a href="../source/examples/readings.eidos.html">读数校准程序</a>，再分别使用解释器和原生程序运行同一份文件。</p>
@@ -217,7 +282,7 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 <p>我们加上 <code>--json</code> 后，报告程序会返回 <code>ok</code>、<code>entry</code>、<code>expanded</code>、<code>steps</code> 和 <code>diagnostics</code>。每个步骤都会记录所属声明、宏名、调用位置、定义位置和嵌套宏展开前的结果。源码范围会使用 UTF-8 字节偏移量，并且会包含起点、排除终点。如果编译器无法确定具体的模板，它就会在能够找到宏声明时标出该声明。类型检查失败后，编译器会返回退出码 <code>1</code>，并且会保留已经完成的步骤。诊断信息还会指出引入错误的宏模板。</p>
 <p>增量检查时，如果输入、作用域中的名称和宏读取的依赖都没有变化，编译器就可以复用宏展开结果。辅助函数、被反射的类型或文本资源发生变化时，编译器可能需要重新展开相关的宏。使用磁盘缓存时，如果编译器进入了展开阶段，<code>--cache-stats</code> 就可以通过 <code>reusedExpansions</code> 和 <code>executedExpansions</code> 分别报告复用和重新执行的次数。如果编译器直接复用了整个检查结果，就不需要再次展开宏。我们还可以用 <code>--explain-cache</code> 调查没有复用的原因。</p>
 <h2 id="如何检查执行能力和重复检查的开销">如何检查执行能力和重复检查的开销</h2>
-<p>这一节介绍了 1.10.0 的自举编译器。我们可以先用 <code>--help</code> 核对命令接受的参数，再用 <code>--capabilities</code> 查看编译器已经识别的宿主服务及其执行限制。<code>check --no-cache</code> 会执行完整的检查，并且不会读写磁盘缓存。<code>check</code> 默认会在成功时保持静默。构建命令会从同一组选项定义生成帮助文本并检查参数。</p>
+<p>我们可以先用 <code>--help</code> 核对命令接受的参数，再用 <code>--capabilities</code> 查看编译器已经识别的宿主服务及其执行限制。<code>check --no-cache</code> 会执行完整的检查，并且不会读写磁盘缓存。<code>check</code> 默认会在成功时保持静默。构建命令会从同一组选项定义生成帮助文本并检查参数。</p>
 <p>解释器在执行入口函数之前，会沿直接调用和无条件跳转检查裸机操作和外部函数。因此，即使程序先写文件再通过辅助函数执行裸机指令，解释器也会在写入前报告错误。至于条件分支和间接调用，执行器会在程序实际选中操作时检查权限。编译期求值仍然会拒绝带有外部效果的调用。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc --capabilities
 eidosc check examples/readings.eidos --offline --timings
@@ -298,7 +363,17 @@ eidosc check . --offline --cache-stats
 <p>原生后端在启用 <code>--memory-report</code> 后会列出源文件、行列、基本块和寄存器。我们可以先运行下面的命令，再比较两份报告。报告会说明被调用的函数是否只借用参数，以及数组的所有后续路径是否都会在读取前覆盖同一下标。如果数组在执行时仍有其他所有者，程序就可能需要复制元素。报告只描述静态判断，实际分配次数仍需由运行时测量。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
-</code></pre></div><h2 id="编辑器和构建工具怎样共用编译器进程">编辑器和构建工具怎样共用编译器进程</h2>
+</code></pre></div><h2 id="我们怎样测量大型值的复制和主线程的栈用量">我们怎样测量大型值的复制和主线程的栈用量</h2>
+<p>使用 1.11.0 时，我们可以先把<a href="#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E6%9F%A5%E7%9C%8B%E5%A4%A7%E5%9E%8B%E8%AE%B0%E5%BD%95%E7%9A%84%E4%BC%A0%E9%80%92%E5%92%8C%E6%9B%B4%E6%96%B0">大型记录示例</a>保存为 <code>style.eidos</code>，再运行下面的命令。编译器默认会关闭运行时测量。启用 <code>--runtime-metrics</code> 后，程序会在正常退出时向标准错误流写入两行统计，标准输出仍会显示 <code>(10, 15)</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc run style.eidos --offline --runtime-metrics
+</code></pre></div><p>第一行的 <code>kind=dynamic</code> 会汇总所有线程在运行时执行的复制操作。示例中的 <code>recordUpdates=2</code> 表示程序执行了两次记录更新。因为第二次更新可以复用输入的存储空间，所以报告会显示 <code>recordCopies=1</code> 和 <code>recordBytes=32</code>。如果我们把最后的表达式改为 <code>(original.x, first.x, last.x)</code>，程序就需要保留 <code>first</code> 的原值，因此会复制两次，共计 64 字节。</p>
+<p><code>totalCopies</code> 和 <code>totalBytes</code> 只会统计编译器在 LLVM 中间表示中标记的大型值复制操作，包括记录快照、共享堆对象的复制、字段复制、返回值复制和写入数组快照时复制的连续区间。一次数组追加可能会复制多个区间，<code>arraySpanCopies</code> 会分别计数。报告不会统计引用计数操作、数组扩容或处理器实际执行的搬移指令。</p>
+<p>程序还会用 <code>zeroFills</code> 和 <code>zeroBytes</code> 分别报告已标记的清零操作次数和字节数。清零操作不会计入 <code>totalCopies</code> 和 <code>totalBytes</code>。</p>
+<p>第二行的 <code>kind=sampled</code> 会报告主线程的采样次数 <code>samples</code> 和观测到的最大栈用量 <code>sampledPeakBytes</code>。程序会以 <code>eidos_main</code> 中的栈指针为基准，在进入 Eidos 函数的首个基本块时采样。循环可能会多次进入该基本块。因为采样会改变栈布局，并且可能遗漏两次采样之间的峰值，所以该数值不能用作线程栈容量的上限。</p>
+<p><code>build</code> 和 <code>run</code> 只会在整程序构建 LLVM 可执行文件时接受 <code>--runtime-metrics</code>。开发者可以同时使用 <code>--memory-report</code> 查看编译阶段的静态判断。编译器会拒绝同时使用 <code>--incremental</code> 或 <code>--adaptive</code>，并且 <code>run</code> 还会拒绝同时使用 <code>--performance-json</code>。</p>
+<p>开发者可以运行 <code>eidosc run style.eidos --offline --runtime-copy-sites</code> 定位开销。程序会在汇总后分别输出 <code>runtime copy-site</code> 和 <code>runtime zero-site</code> 记录。<code>copies</code> 和 <code>fills</code> 会分别给出复制和清零的执行次数。开发者可以按 <code>bytes</code> 找到累计字节数最大的操作，再根据 <code>function</code>、<code>file</code>、<code>line</code> 和 <code>column</code> 定位源码。因为报告会包含文件路径并且计数会增加运行开销，所以开发者可以在排查问题时单独启用这个选项。</p>
+<p>开发者还可以运行 <code>eidosc build style.eidos --offline --function-report</code> 查看目标文件中的引用。<code>object memory relocations</code> 会分别列出应用的目标文件中引用 <code>memcpy</code>、<code>memmove</code> 和 <code>memset</code> 的重定位项数量。这个统计不会包含已经内联的操作，也无法反映运行时的执行次数。如果报告显示 <code>unavailable</code>，开发者可以将环境变量 <code>LLVM_OBJDUMP</code> 设为可用的 <code>llvm-objdump</code> 路径后重试。</p>
+<h2 id="编辑器和构建工具怎样共用编译器进程">编辑器和构建工具怎样共用编译器进程</h2>
 <p>我们可以在可信的工作目录中启动 <code>eidosc serve</code>。客户端随后就能使用同一份项目检查结果来检查源码、运行测试和构建程序。服务会依次读取标准输入中的请求。每一行都需要包含一条带 <code>id</code> 的 JSON-RPC 2.0 请求。客户端需要使用 UTF-8 编码，每行在结尾的 LF 之前最多可以包含 1 MiB 的数据。服务会将每条响应单独写入标准输出的一行。客户端还需要单独读取标准错误流，以便接收构建工具的消息、耗时和缓存报告。</p>
 <p>我们可以先运行 <code>eidosc new demo --with-tests</code>，再在同一目录启动服务，然后向标准输入发送下面五行内容。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;eidos/check&quot;,&quot;params&quot;:{&quot;path&quot;:&quot;demo&quot;,&quot;args&quot;:[&quot;--offline&quot;]}}
@@ -337,6 +412,7 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 </tbody>
 </table></div>
 <p>客户端可以用 <code>path</code> 指定目录、项目清单或源文件，并且需要把每个选项和参数作为独立字符串放入 <code>args</code>。服务会以启动目录为基准解析相对路径。测试客户端还可以用 <code>cwd</code> 指明所需的工作目录。如果这个目录与启动目录不同，并且选中的测试带有效应，服务就可能在执行测试前将 <code>requiresProcess</code> 设为 <code>true</code>。此时，客户端可以在指定目录单独运行 <code>eidosc test</code>。如果连接意外中断，客户端就无法据此判断测试是否已经执行了。</p>
+<p>如果我们需要在修改后继续调试，就可以把 <code>--debug</code> 加入上例的 <code>eidos/build</code> 请求参数 <code>args</code> 中。即使上次生成的程序仍在磁盘上，本次类型检查也可能失败。因此，客户端只有在 <code>result.status</code> 为零时才应启动 <code>result.output</code> 指向的程序。</p>
 <p>如果请求格式有误，服务会返回 JSON-RPC 的 <code>error</code>。如果程序有误，服务就会在 <code>result</code> 中返回非零的 <code>status</code>。即使客户端请求了测试或构建，<code>cache</code> 和 <code>reusedFunctions</code> 也只会描述项目检查的复用情况。<code>reusedExpansions</code> 和 <code>executedExpansions</code> 会分别统计本次检查复用和重新执行的宏展开次数。如果项目没有变化，这两个数字都可能为零。服务可以计时时，<code>elapsedNanos</code> 会给出请求耗时。</p>
 <p>可信的编辑器可以在初始化语言服务器时把 <code>initializationOptions.compilerService</code> 设为 <code>true</code>，再检查 <code>capabilities.experimental.eidosCompilerService</code> 是否已经启用。编辑器通过语言服务器调用上述四个 <code>eidos/*</code> 方法时，仍需按照 LSP 的方式传输消息。检查和测试发现可以使用尚未保存的缓冲区。构建程序和执行测试前，我们需要先保存已经修改的项目源码。</p>
 <h2 id="怎样加快同一项目的重复构建">怎样加快同一项目的重复构建</h2>
@@ -409,11 +485,20 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 <p>如果我们撤销修改后又编辑了另一个函数，编译器可以接着复用已恢复版本的类型信息和 LLVM 代码。我们可以查看 <code>inferredTypeFunctions</code> 和 <code>generatedLlvmFunctions</code>，了解编译器这次重新推断了多少个函数，并且重新生成了多少个函数实例的代码。</p>
 <p>对于同一个项目的同一种构建配置，编译器最多会保留两份完整的目标文件清单。因此，如果我们连续修改并构建了多个版本，然后再恢复最初的源码，编译器仍然可能需要重新编译部分模块。</p>
 <p>默认情况下，<code>build</code> 会一起优化整个程序。对于启用了磁盘缓存的多文件项目，<code>run</code> 会自动选择构建方式。我们可以给 <code>build</code> 加上 <code>--adaptive</code> 来使用同样的选择方式。编译器会分别记录局部修改和大范围修改后的成功构建耗时，并且会比较近期耗时的中位数。计时会在程序开始运行前结束。因为首次构建还没有可供比较的历史记录，所以编译器会先根据项目大小选择构建方式。如果系统中缺少 <code>llvm-extract</code>，自动选择时就会改用全程序构建。</p>
-<p>如果我们希望固定构建方式，就可以使用 <code>--incremental</code> 强制分模块构建，或者使用 <code>--no-incremental</code> 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。<code>--incremental</code> 和 <code>--adaptive</code> 只适用于原生可执行文件，并且不能与调试信息、检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。</p>
+<p>如果我们希望固定构建方式，就可以使用 <code>--incremental</code> 强制分模块构建，或者使用 <code>--no-incremental</code> 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。<code>--incremental</code> 和 <code>--adaptive</code> 只适用于原生可执行文件，并且不能与检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>eidosc check examples/inventory --offline --explain-cache
 eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
 eidosc run examples/inventory --offline --no-incremental
-</code></pre></div><h2 id="如何检查生成的机器指令">如何检查生成的机器指令</h2>
+</code></pre></div><h3 id="1110-怎样支持增量调试构建和并行编译">1.11.0 怎样支持增量调试构建和并行编译</h3>
+<p>我们可以用 <code>eidosc build . --debug --incremental --cache-stats</code> 查看调试构建复用了哪些构建结果。如果编译器直接复用了全部目标文件，输出中就可能没有函数统计。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 <code>--adaptive</code>。</p>
+<p>编译器复用特化方案时，<code>plannedInstances</code> 会显示方案中的实例总数，<code>reusedInstances</code> 会显示其中复用的实例数。我们可以用 <code>reusedLlvmFunctions</code> 和 <code>generatedLlvmFunctions</code> 查看编译器复用和重新生成了多少个 LLVM 函数。如果我们只移动了源码行，编译器可能会重新处理受影响的实例，但是仍然可以复用它们的 LLVM 函数体。</p>
+<p>如果开发者只在文件末尾追加注释，并且代码的位置和其他构建输入都没有变化，编译器就可以直接复用已经校验过的目标文件。开发者可以加上 <code>--explain-cache</code> 查看原因。如果注释改变了代码的行号，编译器就会更新受影响的调试信息。</p>
+<p>如果我们正在频繁修改界面，就可以用 <code>eidosc build . --opt-level 1 --timings</code> 试用较低的优化级别。<code>--opt-level</code> 会同时设置 LLVM 的优化级别和机器码生成级别。可选值为 <code>0</code>、<code>1</code>、<code>2</code> 和 <code>3</code>，默认值仍然是 <code>3</code>。不同级别会分别保存缓存。因为降低优化级别可能会影响程序的运行速度和体积，所以我们应该用实际应用比较结果。</p>
+<p><code>--opt-level 0</code> 会关闭常规优化，并且不会生成调试信息。如果我们需要设置断点，就应该单独使用 <code>--debug</code> 或 <code>-g</code>。调试构建和 Rust 后端都不接受 <code>--opt-level</code>。并行生成机器码至少需要级别 <code>1</code>，向量化报告至少需要级别 <code>2</code>。</p>
+<p>整程序构建可执行文件时，开发者可以用 <code>--timings</code> 查看编译器省略了哪些工作。<code>LLVM early</code> 会报告跳过的函数体和包装函数数量。<code>LLVM unreachable</code> 会报告生成 LLVM IR 后才移除的定义数量和字节数。因为 <code>--function-report</code> 需要统计全部定义，所以这个选项会关闭提前裁剪。</p>
+<p>我们可以用 <code>eidosc build . --codegen-units auto --timings</code> 并行生成机器码。当优化级别为 <code>3</code>、LLVM IR 至少为 8 MiB，并且没有强制 SIMD 检查时，编译器会先在整个程序上优化全局定义并内联函数，再调用 <code>llvm-split</code> 拆分位码。多个进程随后会分别优化各个部分并生成机器码。计时报告会分别列出 <code>llvmPreOpt</code>、<code>llvmSplit</code> 和 <code>llvmOpt</code>。其他并行构建仍然会先完成全部优化，再拆分位码。我们可以通过 <code>LLVM_SPLIT</code> 指定工具路径。默认值 <code>1</code> 会保留串行构建。<code>auto</code> 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。</p>
+<p>并行构建只支持经过优化的 LLVM 可执行文件，并且不能与 <code>--incremental</code>、<code>--adaptive</code>、<code>--sanitize</code>、<code>--function-report</code> 或 <code>--vector-report</code> 同时使用。</p>
+<h2 id="如何检查生成的机器指令">如何检查生成的机器指令</h2>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/readings.eidos -o target/readings.exe
 .\target\readings.exe
 &amp; $compiler emit examples/simd.eidos --emit rust -o target/simd.rs
@@ -607,6 +692,7 @@ Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
 <p>在这次 Windows x86_64 测试中，LLVM 已经为第二行的映射循环选择了四个通道。至于第五行的浮点求和，LLVM 报告了无法证明改变运算顺序仍然安全。其他目标可能会采用不同的指令。报告只会列出优化器实际发出的提示。它无法替代对最终指令的核查。</p>
 <p><code>build</code>、<code>emit</code> 和 <code>run</code> 都已经支持这个选项。因为缓存中的目标文件没有保存优化器的诊断，所以请求报告时，编译器会跳过目标文件缓存。报告需要启用优化的 LLVM 后端，因此它不能与 <code>--scalar</code>、<code>--debug</code> 或 <code>--backend rust</code> 一起使用。</p>
 <h2 id="如何与-c-程序交换结构体">如何与 C 程序交换结构体</h2>
+<p>如果我们已经有了描述头文件的 JSON 数据，就可以用<a href="bindgen.html">绑定生成器</a>生成函数声明，并且用 C 编译器核对结构体的布局。</p>
 <p>我们接下来会使用 Clang 编译 <a href="../source/examples/ffi/layout.c.html">C 代码</a>，再把目标文件链接到 <a href="../source/examples/ffi/layout.eidos.html">Eidos 程序</a>。C 函数将会调用 Eidos 导出的 <code>ed_transpose</code>，并且把交换字段后的结构体返回给 Eidos。程序将会打印 <code>(7, 42)</code>。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 &amp; $compiler run examples/ffi/layout.eidos --link target/device.obj
@@ -784,8 +870,8 @@ main :: () {
 <p>说到返回函数的模式分支，类型检查器会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 <code>IO</code>，所以调用者只能传入纯回调。数组元素和 <code>orelse</code> 两侧的函数值也会按照这条规则确定共同的函数类型。</p>
 <p>至于嵌套的 <code>forall</code>，如果内外两层使用了同一个类型参数名，内层的参数就会在自己的作用域中遮蔽外层的同名参数。当部分应用的结果被用于不同类型时，原生后端会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#我们怎样使用独立工具包">我们怎样使用独立工具包</a><a href="#我们怎样查看命令帮助">我们怎样查看命令帮助</a><a href="#我们怎样在终端中练习-eidos">我们怎样在终端中练习 Eidos</a><a href="#我们怎样用-eidos-重建编译器">我们怎样用 Eidos 重建编译器</a><a href="#从源文件运行程序">从源文件运行程序</a><a href="#怎样逐步显示宏的展开结果">怎样逐步显示宏的展开结果</a><a href="#如何检查执行能力和重复检查的开销">如何检查执行能力和重复检查的开销</a><a href="#编辑器和构建工具怎样共用编译器进程">编辑器和构建工具怎样共用编译器进程</a><a href="#怎样加快同一项目的重复构建">怎样加快同一项目的重复构建</a><a href="#怎样在局部编辑后复用模块">怎样在局部编辑后复用模块</a><a href="#如何检查生成的机器指令">如何检查生成的机器指令</a><a href="#编译器怎样检查堆分配">编译器怎样检查堆分配</a><a href="#我们怎样定位表达式的运行开销">我们怎样定位表达式的运行开销</a><a href="#我们怎样查看大型记录的传递和更新">我们怎样查看大型记录的传递和更新</a><a href="#如何定位闭包分配和节点复用">如何定位闭包分配和节点复用</a><a href="#如何查询循环没有被向量化的原因">如何查询循环没有被向量化的原因</a><a href="#如何与-c-程序交换结构体">如何与 C 程序交换结构体</a><a href="#应用程序怎样选择链接范围">应用程序怎样选择链接范围</a><a href="#应用程序怎样引用原生回调">应用程序怎样引用原生回调</a><a href="#怎样构建独立程序">怎样构建独立程序</a><a href="#从示例了解语言功能">从示例了解语言功能</a><a href="#如何运行测试">如何运行测试</a><a href="#程序入口如何确定类型">程序入口如何确定类型</a><a href="#泛型函数如何比较值">泛型函数如何比较值</a><a href="#多个回调怎样共享效果行">多个回调怎样共享效果行</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#我们怎样使用独立工具包">我们怎样使用独立工具包</a><a href="#我们怎样查看命令帮助">我们怎样查看命令帮助</a><a href="#我们怎样在终端中练习-eidos">我们怎样在终端中练习 Eidos</a><a href="#我们怎样用-eidos-重建编译器">我们怎样用 Eidos 重建编译器</a><a href="#从源文件运行程序">从源文件运行程序</a><a href="#怎样逐步显示宏的展开结果">怎样逐步显示宏的展开结果</a><a href="#如何检查执行能力和重复检查的开销">如何检查执行能力和重复检查的开销</a><a href="#我们怎样测量大型值的复制和主线程的栈用量">我们怎样测量大型值的复制和主线程的栈用量</a><a href="#编辑器和构建工具怎样共用编译器进程">编辑器和构建工具怎样共用编译器进程</a><a href="#怎样加快同一项目的重复构建">怎样加快同一项目的重复构建</a><a href="#怎样在局部编辑后复用模块">怎样在局部编辑后复用模块</a><a href="#如何检查生成的机器指令">如何检查生成的机器指令</a><a href="#编译器怎样检查堆分配">编译器怎样检查堆分配</a><a href="#我们怎样定位表达式的运行开销">我们怎样定位表达式的运行开销</a><a href="#我们怎样查看大型记录的传递和更新">我们怎样查看大型记录的传递和更新</a><a href="#如何定位闭包分配和节点复用">如何定位闭包分配和节点复用</a><a href="#如何查询循环没有被向量化的原因">如何查询循环没有被向量化的原因</a><a href="#如何与-c-程序交换结构体">如何与 C 程序交换结构体</a><a href="#应用程序怎样选择链接范围">应用程序怎样选择链接范围</a><a href="#应用程序怎样引用原生回调">应用程序怎样引用原生回调</a><a href="#怎样构建独立程序">怎样构建独立程序</a><a href="#从示例了解语言功能">从示例了解语言功能</a><a href="#如何运行测试">如何运行测试</a><a href="#程序入口如何确定类型">程序入口如何确定类型</a><a href="#泛型函数如何比较值">泛型函数如何比较值</a><a href="#多个回调怎样共享效果行">多个回调怎样共享效果行</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

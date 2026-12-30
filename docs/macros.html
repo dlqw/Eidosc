@@ -23,8 +23,8 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" aria-current="page">宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 宏与局部语法</div><h1 id="如何编写表达式宏和局部语法">如何编写表达式宏和局部语法</h1>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" aria-current="page">宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="records.html" >二进制编解码与数据验证</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="bindgen.html" >生成 C 绑定</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 宏与局部语法</div><h1 id="如何编写表达式宏和局部语法">如何编写表达式宏和局部语法</h1>
 <p>编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先按照<a href="compiler.html#%E4%BB%8E%E6%BA%90%E6%96%87%E4%BB%B6%E8%BF%90%E8%A1%8C%E7%A8%8B%E5%BA%8F">编译器指南</a>设置独立工具包的路径，再运行<a href="../source/examples/syntax.eidos.html">示例程序</a>，检查其中的绑定和求值顺序。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler expand examples/syntax.eidos
 &amp; $compiler interpret examples/syntax.eidos
@@ -58,6 +58,42 @@
 }
 </code></pre></div><p>编译期求值器会把尚未求值的表达式交给宏。因为 <code>trace(saved)</code> 是一次函数调用，所以宏会选择第二个分支。运行时，程序会先求出这次调用的结果，再把结果放到元组的两个位置。至于字面量，宏会直接生成两个副本。</p>
 <p>宏展开器会为模板引入的每个局部绑定分配独立的标识，并且会在定义模块中解析自由名称。插入的 <code>$x</code> 会保留调用方的作用域。因此，示例中的两个 <code>saved</code> 会分别指向模板的局部绑定和调用方的局部绑定。</p>
+<h2 id="视图怎样判断上次的结果能否复用">视图怎样判断上次的结果能否复用</h2>
+<p><a href="compiler.html#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E4%BD%BF%E7%94%A8%E7%8B%AC%E7%AB%8B%E5%B7%A5%E5%85%B7%E5%8C%85">1.11.0 编译器</a>已经提供了 <code>@tracked</code> 和 <code>@trackedExplain</code>。<code>@tracked(view)</code> 会根据视图读取的字段生成一个检查函数。我们先用原模型计算视图，再把新模型传给检查函数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
+
+view :: Player -&gt; Text {
+    (m) =&gt; match (m.lyrics) {
+        (true) =&gt; m.line,
+        (false) =&gt; m.title,
+    },
+}
+
+main :: () {
+    render := @tracked(view);
+    first := Player(false, &quot;Song&quot;, &quot;Line&quot;, 3);
+    (title, valid) := render(first);
+    next := first with { line = &quot;Next&quot;, seconds = 4 };
+    (title, valid(next), valid(next with { lyrics = true }))
+}
+</code></pre></div><p>这段程序会返回 <code>(&quot;Song&quot;, true, false)</code>。因为第一次调用只读取了 <code>lyrics</code> 和 <code>title</code>，所以更新歌词和进度后，标题仍然可以复用。程序切换到歌词时，检查函数会返回 <code>false</code>。应用需要重新调用 <code>render</code>，并且同时保存新的结果和检查函数。下一次检查就会使用歌词分支读取的字段。</p>
+<p>开发者可以传入单参数的纯函数或匿名函数。如果我们把上例中的 <code>m.title</code> 改成 <code>caption(m)</code>，并且定义了 <code>caption :: Player -&gt; Text { (m) =&gt; m.title }</code>，那么检查函数仍然会在播放进度变化后返回 <code>true</code>。</p>
+<p>编译器会跟踪部分参数齐全、定义可见并且没有副作用的辅助函数。如果递归调用、动态调用或无法比较的字段让编译器无法确定依赖，检查函数就会返回 <code>false</code>。应用仍然可以重新计算视图。</p>
+<h3 id="怎样定位视图重新计算的原因">怎样定位视图重新计算的原因</h3>
+<p>开发者可以将上例中的 <code>main</code> 换成下面的函数，查看哪些字段使上次的结果失效。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>main :: () {
+    first := Player(false, &quot;Song&quot;, &quot;Line&quot;, 3);
+    (_, explain) := @trackedExplain(view)(first);
+    (explain(first with { seconds = 4 }), explain(first with { title = &quot;New&quot; }))
+}
+</code></pre></div><p>第一次检查会返回空数组，表示视图可以复用上次的结果。第二次检查会报告 <code>title</code> 的变化。每条记录会依次给出字段路径、原因、文件路径、行号和列号。行号和列号都从 1 开始。如果编译器无法确定依赖，检查函数就会说明需要重新计算的原因，此时字段路径可能为空。因为解释信息会包含源码路径，所以只需要布尔结果的程序可以继续使用 <code>@tracked</code>。</p>
+<h2 id="怎样跳过不匹配的元素">怎样跳过不匹配的元素</h2>
+<p>使用<a href="compiler.html#%E6%88%91%E4%BB%AC%E6%80%8E%E6%A0%B7%E4%BD%BF%E7%94%A8%E7%8B%AC%E7%AB%8B%E5%B7%A5%E5%85%B7%E5%8C%85">1.11.0 编译器</a>时，我们可以在 <code>@collect</code> 的生成器中用 <code>case</code> 筛选匹配的元素。如果我们正在使用 1.10.0，就可以改用 <code>Array.filterMap</code> 和 <code>match</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
+    tracks <b class="op">:=</b> [<b class="type">Some</b>(<b class="value">1</b>), <b class="type">None</b>, <b class="type">Some</b>(<b class="value">3</b>)];
+    <b class="key">@collect</b>{ case <b class="type">Some</b>(track) <b class="op">&lt;-</b> tracks; <b class="key">if</b> track &gt; <b class="value">1</b>; track }
+}
+</code></pre></div><p>这段程序会返回 <code>[3]</code>。因为 <code>None</code> 没有匹配到 <code>Some(track)</code>，所以程序会跳过这个元素的后续子句。普通生成器仍然要求模式能匹配每个元素。省略 <code>case</code> 后，编译器会报告 <code>E102</code>。</p>
 <h2 id="如何扩展局部语法">如何扩展局部语法</h2>
 <p>解析器会检查 <code>@name{...}</code> 中的分隔符是否配对，并且会保留词法单元的源码位置。宏会通过 <code>Syntax(Tokens)</code> 接收这段输入，并且必须返回 <code>Syntax(Expr)</code>。下表列出了<a href="../source/examples/syntax.eidos.html">示例</a>和<a href="../source/stdlib/syntax.eidos.html">标准库</a>可以使用的操作。</p>
 <div class="table"><table>
@@ -104,17 +140,21 @@
 <td><code>Syntax.bindPattern(pattern, body)</code></td>
 <td>1.6.0 的求值器会构造一个接收单个参数的匿名函数。模式中的名字会在函数体中生效。</td>
 </tr>
+<tr>
+<td><code>Syntax.matchPattern((pattern, body), fallback)</code></td>
+<td>1.11.0 的求值器会构造单参数函数。匹配成功时，函数会用绑定的名字计算 <code>body</code>。匹配失败时，函数会计算 <code>fallback</code>。</td>
+</tr>
 </tbody>
 </table></div>
 <p>因为 <code>@pair</code> 只会在最外层分割输入，所以 <code>@do</code> 内部的分号会被保留。随后，<a href="../source/stdlib/syntax.eidos.html">标准库中的顺序绑定宏</a>会收集绑定行，再从最后一行开始构造 <code>bind</code> 调用。运行时，具体的协议实现会决定是否执行后续计算。</p>
-<p>在 1.6.0 中，<a href="../source/stdlib/syntax.eidos.html">标准库</a>已经用这两个接口处理了 <code>&lt;-</code> 和 <code>:=</code> 左侧的模式。<code>@do</code> 会用 <code>&lt;-</code> 取出成功的值，<code>@collect</code> 会用 <code>&lt;-</code> 逐个访问集合元素。两个宏都会用 <code>:=</code> 保存普通表达式的结果。程序每次执行到这个绑定时只会计算一次右侧表达式，绑定的名字会在后续子句中生效。</p>
+<p>在 1.6.0 中，<a href="../source/stdlib/syntax.eidos.html">标准库</a>已经用 <code>Syntax.parsePattern</code> 和 <code>Syntax.bindPattern</code> 处理了 <code>&lt;-</code> 和 <code>:=</code> 左侧的模式。<code>@do</code> 会用 <code>&lt;-</code> 取出成功的值，<code>@collect</code> 会用 <code>&lt;-</code> 逐个访问集合元素。两个宏都会用 <code>:=</code> 保存普通表达式的结果。程序每次执行到这个绑定时只会计算一次右侧表达式，绑定的名字会在后续子句中生效。</p>
 <div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">main</b> <b class="op">::</b> () {
     points <b class="op">:=</b> <b class="type">Queue</b>.fromArray([(<b class="value">2</b>, <b class="value">3</b>), (<b class="value">4</b>, <b class="value">5</b>)]);
     sums <b class="op">:=</b> <b class="key">@collect</b>{ (x, y) <b class="op">&lt;-</b> points; total <b class="op">:=</b> x + y; <b class="key">if</b> total &gt; <b class="value">5</b>; total };
     bonus <b class="op">:=</b> <b class="key">@do</b>{ pair <b class="op">&lt;-</b> <b class="type">Some</b>((<b class="value">2</b>, <b class="value">3</b>)); (a, b) <b class="op">:=</b> pair; <b class="type">Some</b>(a + b) };
     (sums, bonus)
 }
-</code></pre></div><p>这段程序会返回 <code>([9], Some(5))</code>。因为绑定协议会保留回调的效应，所以我们可以在 <code>@do</code> 的成功分支中执行输出操作。如果前一步返回了 <code>None</code> 或 <code>Err</code>，程序就会跳过后面的绑定。可能失败的模式仍然需要程序员用 <code>match</code> 指明处理方式。</p>
+</code></pre></div><p>这段程序会返回 <code>([9], Some(5))</code>。因为绑定协议会保留回调的效应，所以我们可以在 <code>@do</code> 的成功分支中执行输出操作。如果前一步返回了 <code>None</code> 或 <code>Err</code>，程序就会跳过后面的绑定。在 <code>@do</code> 中，开发者仍然需要用 <code>match</code> 处理可能失败的模式。</p>
 <p>说到错误定位，如果我们在<a href="../source/examples/pattern_bindings.eidos.html">玩家示例</a>中把 <code>p.name</code> 写成了 <code>p.nmae</code>，编译器就会标出 <code>nmae</code>。如果我们把整数 <code>p.score</code> 直接用作筛选条件，编译器就会标出 <code>p.score</code>，并且会说明这里需要布尔值。两种诊断都会保留宏展开的位置。</p>
 <p>因为普通绑定没有指定匹配失败后的处理方式，所以编译器会拒绝 <code>Some(x) &lt;- xs</code> 并报告 <code>E102</code>。开发者可以使用 <code>match</code> 处理不同的构造器。宏模板里的绑定只会影响相应的函数体，调用者传入的表达式仍然会引用原来的变量。</p>
 <h2 id="如何用管道和数组推导式处理数据">如何用管道和数组推导式处理数据</h2>
@@ -420,8 +460,8 @@ eidosc type examples/record_modifiers.eidos --entry Item.modifyStock --offline
 <b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="key">@twice</b>(trace(<b class="value">21</b>));
 </code></pre></div><p>如果实参的类型必须等到宏展开之后才能确定，编译器就会报告 <code>E502</code>。至于声明宏，调用方已经可以在 <code>@derive</code> 中使用模块限定名。编译器会在定义宏的模块中解析引用代码里的协议方法。</p>
 </article>
-      <aside class="outline"><strong>本页目录</strong><a href="#宏怎样调用普通函数">宏怎样调用普通函数</a><a href="#编译器怎样执行宏和协议方法">编译器怎样执行宏和协议方法</a><a href="#用户类型和反射接口同名时会发生什么">用户类型和反射接口同名时会发生什么</a><a href="#如何避免重复求值">如何避免重复求值</a><a href="#如何扩展局部语法">如何扩展局部语法</a><a href="#如何用管道和数组推导式处理数据">如何用管道和数组推导式处理数据</a><a href="#如何为联合类型生成协议实例">如何为联合类型生成协议实例</a><a href="#如何更新记录的字段">如何更新记录的字段</a><a href="#如何派生记录访问器和-json-序列化实例">如何派生记录访问器和 JSON 序列化实例</a><a href="#程序怎样查找文本和解析词法单元">程序怎样查找文本和解析词法单元</a><a href="#宏怎样根据联合类型生成代码">宏怎样根据联合类型生成代码</a><a href="#我们怎样检查宏展开的复用情况">我们怎样检查宏展开的复用情况</a><a href="#带类型的宏如何接收实参">带类型的宏如何接收实参</a><a href="#编译器会检查哪些限制">编译器会检查哪些限制</a><a href="#如何检查按值传递的次数">如何检查按值传递的次数</a></aside>
+      <aside class="outline"><strong>本页目录</strong><a href="#宏怎样调用普通函数">宏怎样调用普通函数</a><a href="#编译器怎样执行宏和协议方法">编译器怎样执行宏和协议方法</a><a href="#用户类型和反射接口同名时会发生什么">用户类型和反射接口同名时会发生什么</a><a href="#如何避免重复求值">如何避免重复求值</a><a href="#视图怎样判断上次的结果能否复用">视图怎样判断上次的结果能否复用</a><a href="#怎样跳过不匹配的元素">怎样跳过不匹配的元素</a><a href="#如何扩展局部语法">如何扩展局部语法</a><a href="#如何用管道和数组推导式处理数据">如何用管道和数组推导式处理数据</a><a href="#如何为联合类型生成协议实例">如何为联合类型生成协议实例</a><a href="#如何更新记录的字段">如何更新记录的字段</a><a href="#如何派生记录访问器和-json-序列化实例">如何派生记录访问器和 JSON 序列化实例</a><a href="#程序怎样查找文本和解析词法单元">程序怎样查找文本和解析词法单元</a><a href="#宏怎样根据联合类型生成代码">宏怎样根据联合类型生成代码</a><a href="#我们怎样检查宏展开的复用情况">我们怎样检查宏展开的复用情况</a><a href="#带类型的宏如何接收实参">带类型的宏如何接收实参</a><a href="#编译器会检查哪些限制">编译器会检查哪些限制</a><a href="#如何检查按值传递的次数">如何检查按值传递的次数</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

@@ -23,8 +23,8 @@
 </div></header>
 <main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
-      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" aria-current="page">Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
-      <article><div class="crumb">Eidos 1.10.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Functions, types and modules</div><h1 id="functions-types-and-modules">Functions, types and modules</h1>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a><a href="bindgen.html" >Generate C bindings</a><a href="cross-linux.html" >Cross-compile for Linux</a></div><div><strong>Language</strong><a href="language.html" aria-current="page">Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a><a href="records.html" >Binary codecs and validation</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.11.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Functions, types and modules</div><h1 id="functions-types-and-modules">Functions, types and modules</h1>
 <h2 id="concise-code-and-runtime-costs">Concise code and runtime costs</h2>
 <p>In the <a href="../source/examples/inventory/movement/parse.eidos.html">inventory parser</a>, <code>[id, item, quantity]</code> matches exactly three fields. You decide which quantities are valid and what to return for a malformed row. The compiler handles length checks and extraction. The <a href="../source/examples/inventory/src/report.eidos.html">report</a> uses <code>Dict.mapEntries(Balance, stock)</code> to construct balances in key order.</p>
 <p>Eidos aims for zero-cost abstractions. Unused features should add no runtime work. A feature you use should cost as little as a direct implementation with the same guarantees. For example, reading a field through a locally inferred type needs no runtime search for a matching record type.</p>
@@ -125,6 +125,19 @@ firstOr :: match {
     (_, Cons(x, _)) =&gt; x,
 }
 </code></pre></div><p><code>::</code> binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, <code>match</code> lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.</p>
+<p>With the <a href="compiler.html#use-the-standalone-sdk">1.11.0 SDK</a>, use <code>2..</code> in a positional pattern to discard exactly two slots, just like <code>_, _</code>. The count is mandatory because a curried function can return a function.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>keep :: (2.., value, 3..) =&gt; value;
+
+later :: i32 -&gt; bool -&gt; Text -&gt; Text {
+    (2..) =&gt; fn(text) { text },
+}
+
+main :: () {
+    read := later(1, true);
+    (keep(1, 2, &quot;song&quot;, 3, 4, 5), read(&quot;title&quot;))
+}
+</code></pre></div><p>This returns <code>(&quot;song&quot;, &quot;title&quot;)</code>. The first function takes six arguments and returns the third. The second takes two and returns a function. Callers still supply and evaluate each argument in order.</p>
+<p>Use a positive decimal count in parameter lists, match arms, constructors, tuples or array patterns. To bound expansion, a counted discard cannot extend past position 1,024 of its list. A single <code>_</code> still ignores one position. Array tails such as <code>[first, ..tail]</code> and named patterns such as <code>Line { text, .. }</code> keep their existing meaning.</p>
 <p>Once all arguments are available, the program tries branches in source order and patterns from left to right. An optional guard runs only after all patterns in its row match. It must return <code>bool</code> and have no effects. The first successful row wins. Bind each name once per row. Use a guard such as <code>if (x == y)</code> for equality.</p>
 <p>A function that only binds arguments can place the parameter names directly after <code>::</code>. These three forms share the same core rule.</p>
 <div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>first :: (x, y) =&gt; x;
@@ -337,6 +350,66 @@ stage :: i32 -&gt;{IO} i32 -&gt; i32 {
 </table></div>
 <p>Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.</p>
 <p>Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the <a href="compiler.html#closures-and-node-reuse">memory report</a>.</p>
+<h3 id="use-fields-as-callbacks">Use fields as callbacks</h3>
+<p>The examples from here through <a href="#update-fields-relative-to-their-original-values">relative field updates</a> use the <a href="compiler.html#use-the-standalone-sdk">1.11.0 SDK</a>. With 1.10.0, use explicit parameters, <code>match</code> and ordinary field assignments.</p>
+<p>Write <code>.artist.name</code> for <code>t =&gt; t.artist.name</code>. All leading dots in a single expression refer to the same input.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Artist</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Artist</b>(name: <b class="type">Text</b>) }
+<b class="type">Track</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Track</b>(artist: <b class="type">Artist</b>, available: bool, duration: <b class="type">i32</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    tracks <b class="op">:=</b> [<b class="type">Track</b>(<b class="type">Artist</b>(<b class="value">&quot;Ada&quot;</b>), true, <b class="value">30</b>), <b class="type">Track</b>(<b class="type">Artist</b>(<b class="value">&quot;Lin&quot;</b>), false, <b class="value">60</b>)];
+    tracks.filter((.available &amp;&amp; .duration &gt; <b class="value">0</b>)).<b class="fn">map</b>(.artist.name)
+}
+</code></pre></div><p>The result is <code>[&quot;Ada&quot;]</code>. Both fields in the filter refer to one track. The callback passed to <code>map</code> has its own input. Arithmetic grouping keeps the same receiver, so <code>(.x * (.x + .y))</code> takes just one argument. If the receiver type is ambiguous, annotate the callback, for example <code>name: Track -&gt; Text = .artist.name;</code>.</p>
+<p>Two uses of <code>.artist.name</code> on the same track type can share one compiled function. With <code>--debug</code>, each callback keeps its own function so you can set separate breakpoints.</p>
+<h3 id="leave-arguments-open-in-a-call">Leave arguments open in a call</h3>
+<p>Each standalone <code>_</code> in the argument list introduces one parameter, in left-to-right order.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">divide</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> { (x, y) <b class="op">=&gt;</b> x / y }
+<b class="fn">digits</b> <b class="op">::</b> (a, b, c) <b class="op">=&gt;</b> a * <b class="value">100</b> + b * <b class="value">10</b> + c;
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    half <b class="op">:=</b> <b class="fn">divide</b>(_, <b class="value">2</b>);
+    middle <b class="op">:=</b> <b class="fn">digits</b>(_, <b class="value">5</b>, _);
+    (half(<b class="value">18</b>), middle(<b class="value">2</b>)(<b class="value">7</b>))
+}
+</code></pre></div><p>The result is <code>(9, 257)</code>. The expression <code>digits(_, 5, _)</code> means <code>fn(a, c) { digits(a, 5, c) }</code>. Nested calls bind their own placeholders. If a function named <code>_</code> is already in scope, the reference keeps its original meaning.</p>
+<p>The callee, method receiver and fixed arguments are evaluated once per invocation, after all placeholders have been filled. For example, <code>divide(_, trace(2))</code> prints <code>2</code> each time you call the resulting function. To compute the value once, bind <code>n := trace(2);</code> first and use <code>divide(_, n)</code>.</p>
+<h3 id="test-a-pattern">Test a pattern</h3>
+<p>The <code>is</code> operator evaluates its left operand once and returns a Boolean. Its right operand can include constructors, alternatives and counted discards.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">State</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Ready</b>, <b class="type">Loading</b>(<b class="type">i32</b>, <b class="type">Text</b>), <b class="type">Retry</b> }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    state <b class="op">:=</b> <b class="type">Loading</b>(<b class="value">1</b>, <b class="value">&quot;cover&quot;</b>);
+    (state is (<b class="type">Loading</b>(<b class="value">2</b>..) | <b class="type">Retry</b>), state is <b class="type">Ready</b>)
+}
+</code></pre></div><p>The result is <code>(true, false)</code>. The precedence of <code>is</code> is the same as <code>==</code>. Patterns in a test cannot introduce bindings. To use the value inside <code>Some(x)</code>, use <code>match</code>.</p>
+<h3 id="keep-the-matched-value">Keep the matched value</h3>
+<p>Add <code>as name</code> after a pattern. For example, <code>Receiving(key, pipe, 2..) as flow</code> binds the first two fields to <code>key</code> and <code>pipe</code> and the entire value to <code>flow</code>. The alias does not add another function parameter.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Flow</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Empty</b>, <b class="type">Receiving</b>(key: <b class="type">i32</b>, pipe: <b class="type">Text</b>, declared: <b class="type">i64</b>, written: <b class="type">i64</b>) }
+
+<b class="fn">advance</b> <b class="op">::</b> <b class="type">Flow</b> <b class="op">-&gt;</b> <b class="type">i64</b> <b class="op">-&gt;</b> <b class="type">Flow</b> {
+    (<b class="type">Receiving</b>(<b class="value">4</b>..) as flow, bytes) <b class="op">=&gt;</b> flow with { written += bytes },
+    (flow, _) <b class="op">=&gt;</b> flow
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    old <b class="op">:=</b> <b class="type">Receiving</b>(<b class="value">7</b>, <b class="value">&quot;audio&quot;</b>, <b class="value">100</b>, <b class="value">20</b>);
+    (<b class="fn">advance</b>(old, <b class="value">5</b>), old, <b class="fn">advance</b>(<b class="type">Empty</b>, <b class="value">5</b>))
+}
+</code></pre></div><p>The result is <code>(Receiving(7, &quot;audio&quot;, 100, 25), Receiving(7, &quot;audio&quot;, 100, 20), Empty)</code>. The first branch has established the constructor, so it can read <code>flow.written</code> or use <code>with</code> to update it. The original value remains available.</p>
+<p>A guard such as <code>(f) if (f is Receiving(4..) &amp;&amp; f.written &lt; f.declared)</code> makes the fields available on the right of <code>&amp;&amp;</code> and in the branch body. This applies to a local variable. Calling the same function twice could yield different values.</p>
+<p>Alternatives separated by <code>|</code> must bind the same names at the same types. To access fields through an alias, each alternative must establish the same constructor for that alias.</p>
+<h3 id="update-fields-relative-to-their-original-values">Update fields relative to their original values</h3>
+<p>Use <code>+=</code>, <code>-=</code>, <code>*=</code> or <code>/=</code> inside <code>with</code> to compute a new record from the original one.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="type">Player</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Player</b>(position: <b class="type">i32</b>, volume: <b class="type">i32</b>) }
+<b class="type">Model</b> <b class="op">::</b> <b class="key">union</b> { <b class="type">Model</b>(player: <b class="type">Player</b>) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    m <b class="op">:=</b> <b class="type">Model</b>(<b class="type">Player</b>(<b class="value">20</b>, <b class="value">80</b>));
+    next <b class="op">:=</b> m with { player.position += <b class="value">5</b>, player.volume /= <b class="value">2</b> };
+    (m.player.position, next.player.position, next.player.volume)
+}
+</code></pre></div><p>The result is <code>(20, 25, 40)</code>. The base is evaluated once. Right-hand sides run in source order, and each operation reads the original field. Repeated and overlapping paths such as <code>player</code> and <code>player.position</code> are errors.</p>
 <h3 id="argument-order-in-map">Argument order in <code>map</code></h3>
 <p>The <code>Functor.map</code> signature is <code>(a -&gt; b) -&gt; f(a) -&gt; f(b)</code>. Partial application fixes the leftmost argument first. That makes <code>map(f)</code> a reusable transformation. In a chain, the receiver appears first in the source and still supplies the last parameter.</p>
 <div class="table"><table>
@@ -703,6 +776,6 @@ e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
 </article>
       <aside class="outline"><strong>On this page</strong><a href="#concise-code-and-runtime-costs">Concise code and runtime costs</a><a href="#function-signatures-and-bodies">Function signatures and bodies</a><a href="#function-application">Function application</a><a href="#higher-kinds-and-protocols">Higher kinds and protocols</a><a href="#effects-and-encapsulation">Effects and encapsulation</a><a href="#surface-syntax">Surface syntax</a><a href="#typed-core">Typed core</a></aside>
     </main>
-<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>

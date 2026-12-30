@@ -23,318 +23,325 @@
 </div></header>
 <main class="wrap source" id="main"><h1>runtime/native/heap.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Each 64 KiB mapping starts with a 48-byte page header. A live</span>
 <span id="L2">// allocation carries a 16-byte prefix [owner page, requested length].</span>
-<span id="L3">// A free block uses its first word as a link. Only non-full pages are</span>
-<span id="L4">// indexed. The shared lock protects the index and all page metadata.</span>
-<span id="L5">// One lock word followed by 39 page heads. Sizes include the prefix.</span>
-<span id="L6">// Classes 0..14 step by 16 bytes from 32 to 256. Each doubling above</span>
-<span id="L7">// 256 adds four equal steps, ending at 16384. Pages store both the</span>
-<span id="L8">// class and the stride as u32 at offsets 32 and 36 respectively.</span>
-<span id="L9">@storage(320, 16)</span>
-<span id="L10">index :: () -&gt;{IO} usize;</span>
-<span id="L11"></span>
-<span id="L12">head :: usize -&gt;{IO} usize {</span>
-<span id="L13">    (class) =&gt; unsafe { index() } + 8 + class * 8,</span>
-<span id="L14">}</span>
-<span id="L15"></span>
-<span id="L16">classOf :: usize -&gt; usize {</span>
-<span id="L17">    (total) if (total &lt;= 32) =&gt; 0,</span>
-<span id="L18">    (total) if (total &lt;= 256) =&gt; (total - 17) / 16,</span>
-<span id="L19">    (total) if (total &lt;= 512) =&gt; 15 + (total - 257) / 64,</span>
-<span id="L20">    (total) if (total &lt;= 1024) =&gt; 19 + (total - 513) / 128,</span>
-<span id="L21">    (total) if (total &lt;= 2048) =&gt; 23 + (total - 1025) / 256,</span>
-<span id="L22">    (total) if (total &lt;= 4096) =&gt; 27 + (total - 2049) / 512,</span>
-<span id="L23">    (total) if (total &lt;= 8192) =&gt; 31 + (total - 4097) / 1024,</span>
-<span id="L24">    (total) =&gt; 35 + (total - 8193) / 2048,</span>
-<span id="L25">}</span>
-<span id="L26"></span>
-<span id="L27">stride :: usize -&gt; usize {</span>
-<span id="L28">    (level) if (level &lt; 15) =&gt; (level + 2) * 16,</span>
-<span id="L29">    (level) =&gt; Int.shiftLeft(5 + (level - 15) % 4, Int.wrapCast(6 + (level - 15) / 4)),</span>
+<span id="L3">// A free block uses its first word as a link. Each size class has a</span>
+<span id="L4">// lock and a list of non-full pages in its own 64-byte slot. The first</span>
+<span id="L5">// slot is reserved for the large block cache, followed by 39 small ones.</span>
+<span id="L6">// Sizes include the prefix.</span>
+<span id="L7">// Classes 0..14 step by 16 bytes from 32 to 256. Each doubling above</span>
+<span id="L8">// 256 adds four equal steps, ending at 16384. Pages store both the</span>
+<span id="L9">// class and the stride as u32 at offsets 32 and 36 respectively.</span>
+<span id="L10">@storage(2560, 64)</span>
+<span id="L11">index :: () -&gt;{IO} usize;</span>
+<span id="L12"></span>
+<span id="L13">classLock :: usize -&gt;{IO} usize {</span>
+<span id="L14">    (class) =&gt; unsafe { index() } + (class + 1) * 64,</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">head :: usize -&gt;{IO} usize {</span>
+<span id="L18">    (class) =&gt; classLock(class) + 8,</span>
+<span id="L19">}</span>
+<span id="L20"></span>
+<span id="L21">classOf :: usize -&gt; usize {</span>
+<span id="L22">    (total) if (total &lt;= 32) =&gt; 0,</span>
+<span id="L23">    (total) if (total &lt;= 256) =&gt; (total - 17) / 16,</span>
+<span id="L24">    (total) if (total &lt;= 512) =&gt; 15 + (total - 257) / 64,</span>
+<span id="L25">    (total) if (total &lt;= 1024) =&gt; 19 + (total - 513) / 128,</span>
+<span id="L26">    (total) if (total &lt;= 2048) =&gt; 23 + (total - 1025) / 256,</span>
+<span id="L27">    (total) if (total &lt;= 4096) =&gt; 27 + (total - 2049) / 512,</span>
+<span id="L28">    (total) if (total &lt;= 8192) =&gt; 31 + (total - 4097) / 1024,</span>
+<span id="L29">    (total) =&gt; 35 + (total - 8193) / 2048,</span>
 <span id="L30">}</span>
 <span id="L31"></span>
-<span id="L32">insert :: usize -&gt;{IO} () {</span>
-<span id="L33">    (page) =&gt; {</span>
-<span id="L34">        slot := head(Int.wrapCast(Ram.int(page + 32)));</span>
-<span id="L35">        old := Ram.word(slot);</span>
-<span id="L36">        Ram.putWord(page, old);</span>
-<span id="L37">        Ram.putWord(page + 8, 0);</span>
-<span id="L38">        match {</span>
-<span id="L39">            (0) =&gt; (),</span>
-<span id="L40">            (_) =&gt; Ram.putWord(old + 8, page),</span>
-<span id="L41">        }(old);</span>
-<span id="L42">        Ram.putWord(slot, page)</span>
-<span id="L43">    },</span>
-<span id="L44">}</span>
-<span id="L45"></span>
-<span id="L46">// Scoped heap memory is always zeroed, including reused blocks. Pages</span>
-<span id="L47">// returned directly by the operating system are already zero-filled.</span>
-<span id="L48">@export</span>
-<span id="L49">pub eidos_reserve :: usize -&gt; u32 -&gt;{FFI, IO} usize {</span>
-<span id="L50">    (0, _) =&gt; 0,</span>
-<span id="L51">    (n, _) if (n &gt; 9223372036854775807) =&gt; 0,</span>
-<span id="L52">    (n, 0) =&gt; match {</span>
-<span id="L53">        (0) =&gt; 0,</span>
-<span id="L54">        (p) =&gt; Bytes.memset(p, 0, n),</span>
-<span id="L55">    }(allocate(n)),</span>
-<span id="L56">    (n, _) =&gt; Os.mapPages(n),</span>
-<span id="L57">}</span>
-<span id="L58"></span>
-<span id="L59">@export</span>
-<span id="L60">pub eidos_release :: usize -&gt; usize -&gt; u32 -&gt;{FFI, IO} () {</span>
-<span id="L61">    (0, _, _) =&gt; (),</span>
-<span id="L62">    (p, _, 0) =&gt; release(p),</span>
-<span id="L63">    (p, n, _) =&gt; Os.unmap(p, n),</span>
-<span id="L64">}</span>
-<span id="L65"></span>
-<span id="L66">unlink :: usize -&gt;{IO} () {</span>
-<span id="L67">    (page) =&gt; {</span>
-<span id="L68">        next := Ram.word(page);</span>
-<span id="L69">        prev := Ram.word(page + 8);</span>
-<span id="L70">        match {</span>
-<span id="L71">            (0) =&gt; Ram.putWord(head(Int.wrapCast(Ram.int(page + 32))), next),</span>
-<span id="L72">            (_) =&gt; Ram.putWord(prev, next),</span>
-<span id="L73">        }(prev);</span>
-<span id="L74">        match {</span>
-<span id="L75">            (0) =&gt; (),</span>
-<span id="L76">            (_) =&gt; Ram.putWord(next + 8, prev),</span>
-<span id="L77">        }(next)</span>
-<span id="L78">    },</span>
-<span id="L79">}</span>
-<span id="L80"></span>
-<span id="L81">// Keep a cursor into untouched storage at offset 40. The free list</span>
-<span id="L82">// contains only returned slots. Creating a size class touches one OS</span>
-<span id="L83">// page, even if the first allocation is its only live object.</span>
-<span id="L84">create :: usize -&gt;{FFI, IO} usize {</span>
-<span id="L85">    (class) =&gt; match {</span>
-<span id="L86">        (0) =&gt; 0,</span>
-<span id="L87">        (page) =&gt; {</span>
-<span id="L88">            Ram.putWord(page + 16, 0);</span>
-<span id="L89">            Ram.putWord(page + 40, page + 48);</span>
-<span id="L90">            Ram.putWord(page + 24, 0);</span>
-<span id="L91">            Ram.putInt(page + 32, Int.wrapCast(class));</span>
-<span id="L92">            Ram.putInt(page + 36, Int.wrapCast(stride(class)));</span>
-<span id="L93">            insert(page);</span>
-<span id="L94">            page</span>
-<span id="L95">        },</span>
-<span id="L96">    }(Os.mapPages(65536)),</span>
-<span id="L97">}</span>
-<span id="L98"></span>
-<span id="L99">prepare :: usize -&gt; usize -&gt; usize -&gt;{IO} usize {</span>
-<span id="L100">    (0, _, _) =&gt; 0,</span>
-<span id="L101">    (p, page, n) =&gt; {</span>
-<span id="L102">        Ram.putWord(p, page);</span>
-<span id="L103">        Ram.putWord(p + 8, n);</span>
-<span id="L104">        p + 16</span>
-<span id="L105">    },</span>
-<span id="L106">}</span>
-<span id="L107"></span>
-<span id="L108">small :: usize -&gt; usize -&gt;{FFI, IO} usize {</span>
-<span id="L109">    (class, n) =&gt; {</span>
-<span id="L110">        p := match {</span>
-<span id="L111">            (0) =&gt; create(class),</span>
-<span id="L112">            (page) =&gt; page,</span>
-<span id="L113">        }(Ram.word(head(class)));</span>
-<span id="L114">        match {</span>
-<span id="L115">            (0) =&gt; 0,</span>
-<span id="L116">            (_) =&gt; {</span>
-<span id="L117">                fresh := Ram.word(p + 40);</span>
-<span id="L118">                b := match (Ram.word(p + 16)) {</span>
-<span id="L119">                    (0) =&gt; {</span>
-<span id="L120">                        step: usize = Int.wrapCast(Ram.int(p + 36));</span>
-<span id="L121">                        next := fresh + step;</span>
-<span id="L122">                        match (next + step &lt;= p + 65536) {</span>
-<span id="L123">                            (true) =&gt; Ram.putWord(p + 40, next),</span>
-<span id="L124">                            (false) =&gt; {</span>
-<span id="L125">                                Ram.putWord(p + 40, 0);</span>
-<span id="L126">                                unlink(p)</span>
-<span id="L127">                            },</span>
-<span id="L128">                        };</span>
-<span id="L129">                        fresh</span>
-<span id="L130">                    },</span>
-<span id="L131">                    (free) =&gt; {</span>
-<span id="L132">                        next := Ram.word(free);</span>
-<span id="L133">                        Ram.putWord(p + 16, next);</span>
-<span id="L134">                        match (next == 0 &amp;&amp; fresh == 0) {</span>
-<span id="L135">                            (true) =&gt; unlink(p),</span>
-<span id="L136">                            (false) =&gt; (),</span>
-<span id="L137">                        };</span>
-<span id="L138">                        free</span>
-<span id="L139">                    },</span>
-<span id="L140">                };</span>
-<span id="L141">                Ram.putWord(p + 24, Ram.word(p + 24) + 1);</span>
-<span id="L142">                prepare(b, p, n)</span>
-<span id="L143">            },</span>
-<span id="L144">        }(p)</span>
-<span id="L145">    },</span>
-<span id="L146">}</span>
-<span id="L147"></span>
-<span id="L148">// Hold up to three of the more common small mappings, and one</span>
-<span id="L149">// mapping each above 128 KiB. All lists are private to the allocator.</span>
-<span id="L150">// A detached block is either reused at the same size or unmapped.</span>
-<span id="L151">// No cached span includes live data or needs a new header word: the</span>
-<span id="L152">// inactive page pointer is the next link while the block is cached.</span>
-<span id="L153">@storage(64, 16)</span>
-<span id="L154">largeSlots :: () -&gt;{IO} usize;</span>
-<span id="L155"></span>
-<span id="L156">bucket :: usize -&gt;{IO} usize {</span>
-<span id="L157">    (n) if (n &lt;= 16448) =&gt; unsafe { largeSlots() } + 40,</span>
-<span id="L158">    (n) if (n &lt;= 32832) =&gt; unsafe { largeSlots() },</span>
-<span id="L159">    (n) if (n &lt;= 65600) =&gt; unsafe { largeSlots() } + 8,</span>
-<span id="L160">    (n) if (n &lt;= 131136) =&gt; unsafe { largeSlots() } + 16,</span>
-<span id="L161">    (n) if (n &lt;= 262208) =&gt; unsafe { largeSlots() } + 24,</span>
-<span id="L162">    (n) if (n &lt;= 524352) =&gt; unsafe { largeSlots() } + 32,</span>
-<span id="L163">    (_) =&gt; unsafe { largeSlots() } + 48,</span>
-<span id="L164">}</span>
-<span id="L165"></span>
-<span id="L166">pop :: usize -&gt;{FFI, IO} usize {</span>
-<span id="L167">    (n) =&gt; {</span>
-<span id="L168">        slot := bucket(n);</span>
-<span id="L169">        lock := unsafe { index() };</span>
-<span id="L170">        Lock.eidos_lock(lock);</span>
-<span id="L171">        base := Ram.word(slot);</span>
-<span id="L172">        match (base) {</span>
-<span id="L173">            (0) =&gt; (),</span>
-<span id="L174">            (_) =&gt; Ram.putWord(slot, Ram.word(base)),</span>
-<span id="L175">        };</span>
-<span id="L176">        Lock.eidos_unlock(lock);</span>
-<span id="L177">        base</span>
-<span id="L178">    },</span>
-<span id="L179">}</span>
-<span id="L180"></span>
-<span id="L181">keep :: usize -&gt; usize -&gt;{FFI, IO} bool {</span>
-<span id="L182">    (n, base) =&gt; {</span>
-<span id="L183">        slot := bucket(n);</span>
-<span id="L184">        lock := unsafe { index() };</span>
-<span id="L185">        Lock.eidos_lock(lock);</span>
-<span id="L186">        old := Ram.word(slot);</span>
-<span id="L187">        room := old == 0 || (n &lt;= 131136 &amp;&amp; (Ram.word(old) == 0 || Ram.word(Ram.word(old)) == 0));</span>
-<span id="L188">        match (room) {</span>
-<span id="L189">            (true) =&gt; {</span>
-<span id="L190">                Ram.putWord(base, old);</span>
-<span id="L191">                Ram.putWord(slot, base)</span>
-<span id="L192">            },</span>
-<span id="L193">            (false) =&gt; (),</span>
-<span id="L194">        };</span>
-<span id="L195">        Lock.eidos_unlock(lock);</span>
-<span id="L196">        room</span>
-<span id="L197">    },</span>
-<span id="L198">}</span>
-<span id="L199"></span>
-<span id="L200">large :: usize -&gt;{FFI, IO} usize {</span>
-<span id="L201">    (n) if (n &gt; 1048640) =&gt; Os.mapPages(n),</span>
-<span id="L202">    (n) =&gt; match {</span>
-<span id="L203">        (0) =&gt; Os.mapPages(n),</span>
-<span id="L204">        (base) =&gt; match (Ram.word(base + 8) + 16) {</span>
-<span id="L205">            (old) if (old == n) =&gt; base,</span>
-<span id="L206">            (old) =&gt; {</span>
-<span id="L207">                Os.unmap(base, old);</span>
-<span id="L208">                Os.mapPages(n)</span>
-<span id="L209">            },</span>
-<span id="L210">        },</span>
-<span id="L211">    }(pop(n)),</span>
-<span id="L212">}</span>
-<span id="L213"></span>
-<span id="L214">releaseLarge :: usize -&gt; usize -&gt;{FFI, IO} () {</span>
-<span id="L215">    (base, n) if (n &gt; 1048640) =&gt; Os.unmap(base, n),</span>
-<span id="L216">    (base, n) =&gt; match {</span>
-<span id="L217">        (true) =&gt; (),</span>
-<span id="L218">        (false) =&gt; Os.unmap(base, n),</span>
-<span id="L219">    }(keep(n, base)),</span>
-<span id="L220">}</span>
-<span id="L221"></span>
-<span id="L222">pub allocate :: usize -&gt;{FFI, IO} usize {</span>
-<span id="L223">    (n) if (n &gt; 9223372036854775791) =&gt; 0,</span>
-<span id="L224">    // A 32 KiB slot is alone on its 64 KiB page after the header.</span>
-<span id="L225">    // Treat it as a mapping so several live buffers can be reused.</span>
-<span id="L226">    (n) if (n &gt; 16368) =&gt; prepare(large(n + 16), 0, n),</span>
-<span id="L227">    (n) =&gt; {</span>
-<span id="L228">        class := classOf(n + 16);</span>
-<span id="L229">        lock := unsafe { index() };</span>
-<span id="L230">        Lock.eidos_lock(lock);</span>
-<span id="L231">        result := small(class, n);</span>
-<span id="L232">        Lock.eidos_unlock(lock);</span>
-<span id="L233">        result</span>
-<span id="L234">    },</span>
-<span id="L235">}</span>
-<span id="L236"></span>
-<span id="L237">recycle :: usize -&gt; usize -&gt;{FFI, IO} () {</span>
-<span id="L238">    (block, page) =&gt; {</span>
-<span id="L239">        lock := unsafe { index() };</span>
-<span id="L240">        Lock.eidos_lock(lock);</span>
-<span id="L241">        free := Ram.word(page + 16);</span>
-<span id="L242">        match (free == 0 &amp;&amp; Ram.word(page + 40) == 0) {</span>
-<span id="L243">            (true) =&gt; insert(page),</span>
-<span id="L244">            (false) =&gt; (),</span>
-<span id="L245">        };</span>
-<span id="L246">        Ram.putWord(block, free);</span>
-<span id="L247">        Ram.putWord(page + 16, block);</span>
-<span id="L248">        live := Ram.word(page + 24) - 1;</span>
-<span id="L249">        Ram.putWord(page + 24, live);</span>
-<span id="L250">        // Keep the last available page of each size class. A short-lived</span>
-<span id="L251">        // closure can otherwise map, populate and unmap 64 KiB per call.</span>
-<span id="L252">        // A second empty page always has a neighbour and is returned.</span>
-<span id="L253">        // Decide and detach under the lock. A kept page can be reused as</span>
-<span id="L254">        // soon as the lock is released, so do not inspect it afterwards.</span>
-<span id="L255">        discard := live == 0 &amp;&amp; (Ram.word(page) != 0 || Ram.word(page + 8) != 0);</span>
-<span id="L256">        match {</span>
-<span id="L257">            (true) =&gt; unlink(page),</span>
-<span id="L258">            (false) =&gt; (),</span>
-<span id="L259">        }(discard);</span>
-<span id="L260">        Lock.eidos_unlock(lock);</span>
-<span id="L261">        match {</span>
-<span id="L262">            (true) =&gt; Os.unmap(page, 65536),</span>
-<span id="L263">            (false) =&gt; (),</span>
-<span id="L264">        }(discard)</span>
-<span id="L265">    },</span>
-<span id="L266">}</span>
-<span id="L267"></span>
-<span id="L268">pub release :: usize -&gt;{FFI, IO} () {</span>
-<span id="L269">    (0) =&gt; (),</span>
-<span id="L270">    (p) =&gt; match {</span>
-<span id="L271">        (0) =&gt; releaseLarge(p - 16, Ram.word(p - 8) + 16),</span>
-<span id="L272">        (page) =&gt; recycle(p - 16, page),</span>
-<span id="L273">    }(Ram.word(p - 16)),</span>
-<span id="L274">}</span>
-<span id="L275"></span>
-<span id="L276">@tailrec</span>
-<span id="L277">copy :: usize -&gt; usize -&gt; usize -&gt;{IO} () {</span>
-<span id="L278">    (_, _, 0) =&gt; (),</span>
-<span id="L279">    (dst, src, n) if (n &gt;= 8) =&gt; {</span>
-<span id="L280">        Ram.putWord(dst, Ram.word(src));</span>
-<span id="L281">        copy(dst + 8, src + 8, n - 8)</span>
-<span id="L282">    },</span>
-<span id="L283">    (dst, src, n) =&gt; {</span>
-<span id="L284">        Ram.putByte(dst, Ram.byte(src));</span>
-<span id="L285">        copy(dst + 1, src + 1, n - 1)</span>
-<span id="L286">    },</span>
-<span id="L287">}</span>
-<span id="L288"></span>
-<span id="L289">pub resize :: usize -&gt; usize -&gt;{FFI, IO} usize {</span>
-<span id="L290">    (0, n) =&gt; allocate(n),</span>
-<span id="L291">    (p, n) =&gt; {</span>
-<span id="L292">        page := Ram.word(p - 16);</span>
-<span id="L293">        old := Ram.word(p - 8);</span>
-<span id="L294">        match {</span>
-<span id="L295">            (true) =&gt; {</span>
-<span id="L296">                Ram.putWord(p - 8, n);</span>
-<span id="L297">                p</span>
-<span id="L298">            },</span>
-<span id="L299">            (false) =&gt; match {</span>
-<span id="L300">                (0) =&gt; 0,</span>
-<span id="L301">                (next) =&gt; {</span>
-<span id="L302">                    amount := match {</span>
-<span id="L303">                        (true) =&gt; old,</span>
-<span id="L304">                        (false) =&gt; n,</span>
-<span id="L305">                    }(old &lt; n);</span>
-<span id="L306">                    copy(next, p, amount);</span>
-<span id="L307">                    release(p);</span>
-<span id="L308">                    next</span>
-<span id="L309">                },</span>
-<span id="L310">            }(allocate(n)),</span>
-<span id="L311">        }(old == n || (page != 0 &amp;&amp; n &lt;= Int.wrapCast(Ram.int(page + 36)) - 16))</span>
-<span id="L312">    },</span>
-<span id="L313">}</span>
-<span id="L314"></span></code></pre></div></main>
-<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.10.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<span id="L32">stride :: usize -&gt; usize {</span>
+<span id="L33">    (level) if (level &lt; 15) =&gt; (level + 2) * 16,</span>
+<span id="L34">    (level) =&gt; Int.shiftLeft(5 + (level - 15) % 4, Int.wrapCast(6 + (level - 15) / 4)),</span>
+<span id="L35">}</span>
+<span id="L36"></span>
+<span id="L37">insert :: usize -&gt;{IO} () {</span>
+<span id="L38">    (page) =&gt; {</span>
+<span id="L39">        slot := head(Int.wrapCast(Ram.int(page + 32)));</span>
+<span id="L40">        old := Ram.word(slot);</span>
+<span id="L41">        Ram.putWord(page, old);</span>
+<span id="L42">        Ram.putWord(page + 8, 0);</span>
+<span id="L43">        match {</span>
+<span id="L44">            (0) =&gt; (),</span>
+<span id="L45">            (_) =&gt; Ram.putWord(old + 8, page),</span>
+<span id="L46">        }(old);</span>
+<span id="L47">        Ram.putWord(slot, page)</span>
+<span id="L48">    },</span>
+<span id="L49">}</span>
+<span id="L50"></span>
+<span id="L51">// Scoped heap memory is always zeroed, including reused blocks. Pages</span>
+<span id="L52">// returned directly by the operating system are already zero-filled.</span>
+<span id="L53">@export</span>
+<span id="L54">pub eidos_reserve :: usize -&gt; u32 -&gt;{FFI, IO} usize {</span>
+<span id="L55">    (0, _) =&gt; 0,</span>
+<span id="L56">    (n, _) if (n &gt; 9223372036854775807) =&gt; 0,</span>
+<span id="L57">    (n, 0) =&gt; match {</span>
+<span id="L58">        (0) =&gt; 0,</span>
+<span id="L59">        (p) =&gt; Bytes.memset(p, 0, n),</span>
+<span id="L60">    }(allocate(n)),</span>
+<span id="L61">    (n, _) =&gt; Os.mapPages(n),</span>
+<span id="L62">}</span>
+<span id="L63"></span>
+<span id="L64">@export</span>
+<span id="L65">pub eidos_release :: usize -&gt; usize -&gt; u32 -&gt;{FFI, IO} () {</span>
+<span id="L66">    (0, _, _) =&gt; (),</span>
+<span id="L67">    (p, _, 0) =&gt; release(p),</span>
+<span id="L68">    (p, n, _) =&gt; Os.unmap(p, n),</span>
+<span id="L69">}</span>
+<span id="L70"></span>
+<span id="L71">unlink :: usize -&gt;{IO} () {</span>
+<span id="L72">    (page) =&gt; {</span>
+<span id="L73">        next := Ram.word(page);</span>
+<span id="L74">        prev := Ram.word(page + 8);</span>
+<span id="L75">        match {</span>
+<span id="L76">            (0) =&gt; Ram.putWord(head(Int.wrapCast(Ram.int(page + 32))), next),</span>
+<span id="L77">            (_) =&gt; Ram.putWord(prev, next),</span>
+<span id="L78">        }(prev);</span>
+<span id="L79">        match {</span>
+<span id="L80">            (0) =&gt; (),</span>
+<span id="L81">            (_) =&gt; Ram.putWord(next + 8, prev),</span>
+<span id="L82">        }(next)</span>
+<span id="L83">    },</span>
+<span id="L84">}</span>
+<span id="L85"></span>
+<span id="L86">// Keep a cursor into untouched storage at offset 40. The free list</span>
+<span id="L87">// contains only returned slots. Creating a size class touches one OS</span>
+<span id="L88">// page, even if the first allocation is its only live object.</span>
+<span id="L89">create :: usize -&gt;{FFI, IO} usize {</span>
+<span id="L90">    (class) =&gt; match {</span>
+<span id="L91">        (0) =&gt; 0,</span>
+<span id="L92">        (page) =&gt; {</span>
+<span id="L93">            Ram.putWord(page + 16, 0);</span>
+<span id="L94">            Ram.putWord(page + 40, page + 48);</span>
+<span id="L95">            Ram.putWord(page + 24, 0);</span>
+<span id="L96">            Ram.putInt(page + 32, Int.wrapCast(class));</span>
+<span id="L97">            Ram.putInt(page + 36, Int.wrapCast(stride(class)));</span>
+<span id="L98">            insert(page);</span>
+<span id="L99">            page</span>
+<span id="L100">        },</span>
+<span id="L101">    }(Os.mapPages(65536)),</span>
+<span id="L102">}</span>
+<span id="L103"></span>
+<span id="L104">prepare :: usize -&gt; usize -&gt; usize -&gt;{IO} usize {</span>
+<span id="L105">    (0, _, _) =&gt; 0,</span>
+<span id="L106">    (p, page, n) =&gt; {</span>
+<span id="L107">        Ram.putWord(p, page);</span>
+<span id="L108">        Ram.putWord(p + 8, n);</span>
+<span id="L109">        p + 16</span>
+<span id="L110">    },</span>
+<span id="L111">}</span>
+<span id="L112"></span>
+<span id="L113">small :: usize -&gt; usize -&gt;{FFI, IO} usize {</span>
+<span id="L114">    (class, n) =&gt; {</span>
+<span id="L115">        p := match {</span>
+<span id="L116">            (0) =&gt; create(class),</span>
+<span id="L117">            (page) =&gt; page,</span>
+<span id="L118">        }(Ram.word(head(class)));</span>
+<span id="L119">        match {</span>
+<span id="L120">            (0) =&gt; 0,</span>
+<span id="L121">            (_) =&gt; {</span>
+<span id="L122">                fresh := Ram.word(p + 40);</span>
+<span id="L123">                b := match (Ram.word(p + 16)) {</span>
+<span id="L124">                    (0) =&gt; {</span>
+<span id="L125">                        step: usize = Int.wrapCast(Ram.int(p + 36));</span>
+<span id="L126">                        next := fresh + step;</span>
+<span id="L127">                        match (next + step &lt;= p + 65536) {</span>
+<span id="L128">                            (true) =&gt; Ram.putWord(p + 40, next),</span>
+<span id="L129">                            (false) =&gt; {</span>
+<span id="L130">                                Ram.putWord(p + 40, 0);</span>
+<span id="L131">                                unlink(p)</span>
+<span id="L132">                            },</span>
+<span id="L133">                        };</span>
+<span id="L134">                        fresh</span>
+<span id="L135">                    },</span>
+<span id="L136">                    (free) =&gt; {</span>
+<span id="L137">                        next := Ram.word(free);</span>
+<span id="L138">                        Ram.putWord(p + 16, next);</span>
+<span id="L139">                        match (next == 0 &amp;&amp; fresh == 0) {</span>
+<span id="L140">                            (true) =&gt; unlink(p),</span>
+<span id="L141">                            (false) =&gt; (),</span>
+<span id="L142">                        };</span>
+<span id="L143">                        free</span>
+<span id="L144">                    },</span>
+<span id="L145">                };</span>
+<span id="L146">                Ram.putWord(p + 24, Ram.word(p + 24) + 1);</span>
+<span id="L147">                prepare(b, p, n)</span>
+<span id="L148">            },</span>
+<span id="L149">        }(p)</span>
+<span id="L150">    },</span>
+<span id="L151">}</span>
+<span id="L152"></span>
+<span id="L153">// Hold up to three of the more common small mappings, and one</span>
+<span id="L154">// mapping each above 128 KiB. All lists are private to the allocator.</span>
+<span id="L155">// A detached block is either reused at the same size or unmapped.</span>
+<span id="L156">// No cached span includes live data or needs a new header word: the</span>
+<span id="L157">// inactive page pointer is the next link while the block is cached.</span>
+<span id="L158">@storage(64, 16)</span>
+<span id="L159">largeSlots :: () -&gt;{IO} usize;</span>
+<span id="L160"></span>
+<span id="L161">bucket :: usize -&gt;{IO} usize {</span>
+<span id="L162">    (n) if (n &lt;= 16448) =&gt; unsafe { largeSlots() } + 40,</span>
+<span id="L163">    (n) if (n &lt;= 32832) =&gt; unsafe { largeSlots() },</span>
+<span id="L164">    (n) if (n &lt;= 65600) =&gt; unsafe { largeSlots() } + 8,</span>
+<span id="L165">    (n) if (n &lt;= 131136) =&gt; unsafe { largeSlots() } + 16,</span>
+<span id="L166">    (n) if (n &lt;= 262208) =&gt; unsafe { largeSlots() } + 24,</span>
+<span id="L167">    (n) if (n &lt;= 524352) =&gt; unsafe { largeSlots() } + 32,</span>
+<span id="L168">    (_) =&gt; unsafe { largeSlots() } + 48,</span>
+<span id="L169">}</span>
+<span id="L170"></span>
+<span id="L171">pop :: usize -&gt;{FFI, IO} usize {</span>
+<span id="L172">    (n) =&gt; {</span>
+<span id="L173">        slot := bucket(n);</span>
+<span id="L174">        lock := unsafe { index() };</span>
+<span id="L175">        Lock.eidos_lock(lock);</span>
+<span id="L176">        base := Ram.word(slot);</span>
+<span id="L177">        match (base) {</span>
+<span id="L178">            (0) =&gt; (),</span>
+<span id="L179">            (_) =&gt; Ram.putWord(slot, Ram.word(base)),</span>
+<span id="L180">        };</span>
+<span id="L181">        Lock.eidos_unlock(lock);</span>
+<span id="L182">        base</span>
+<span id="L183">    },</span>
+<span id="L184">}</span>
+<span id="L185"></span>
+<span id="L186">keep :: usize -&gt; usize -&gt;{FFI, IO} bool {</span>
+<span id="L187">    (n, base) =&gt; {</span>
+<span id="L188">        slot := bucket(n);</span>
+<span id="L189">        lock := unsafe { index() };</span>
+<span id="L190">        Lock.eidos_lock(lock);</span>
+<span id="L191">        old := Ram.word(slot);</span>
+<span id="L192">        room := old == 0 || (n &lt;= 131136 &amp;&amp; (Ram.word(old) == 0 || Ram.word(Ram.word(old)) == 0));</span>
+<span id="L193">        match (room) {</span>
+<span id="L194">            (true) =&gt; {</span>
+<span id="L195">                Ram.putWord(base, old);</span>
+<span id="L196">                Ram.putWord(slot, base)</span>
+<span id="L197">            },</span>
+<span id="L198">            (false) =&gt; (),</span>
+<span id="L199">        };</span>
+<span id="L200">        Lock.eidos_unlock(lock);</span>
+<span id="L201">        room</span>
+<span id="L202">    },</span>
+<span id="L203">}</span>
+<span id="L204"></span>
+<span id="L205">large :: usize -&gt;{FFI, IO} usize {</span>
+<span id="L206">    (n) if (n &gt; 1048640) =&gt; Os.mapPages(n),</span>
+<span id="L207">    (n) =&gt; match {</span>
+<span id="L208">        (0) =&gt; Os.mapPages(n),</span>
+<span id="L209">        (base) =&gt; match (Ram.word(base + 8) + 16) {</span>
+<span id="L210">            (old) if (old == n) =&gt; base,</span>
+<span id="L211">            (old) =&gt; {</span>
+<span id="L212">                Os.unmap(base, old);</span>
+<span id="L213">                Os.mapPages(n)</span>
+<span id="L214">            },</span>
+<span id="L215">        },</span>
+<span id="L216">    }(pop(n)),</span>
+<span id="L217">}</span>
+<span id="L218"></span>
+<span id="L219">releaseLarge :: usize -&gt; usize -&gt;{FFI, IO} () {</span>
+<span id="L220">    (base, n) if (n &gt; 1048640) =&gt; Os.unmap(base, n),</span>
+<span id="L221">    (base, n) =&gt; match {</span>
+<span id="L222">        (true) =&gt; (),</span>
+<span id="L223">        (false) =&gt; Os.unmap(base, n),</span>
+<span id="L224">    }(keep(n, base)),</span>
+<span id="L225">}</span>
+<span id="L226"></span>
+<span id="L227">pub allocate :: usize -&gt;{FFI, IO} usize {</span>
+<span id="L228">    (n) if (n &gt; 9223372036854775791) =&gt; 0,</span>
+<span id="L229">    // A 32 KiB slot is alone on its 64 KiB page after the header.</span>
+<span id="L230">    // Treat it as a mapping so several live buffers can be reused.</span>
+<span id="L231">    (n) if (n &gt; 16368) =&gt; prepare(large(n + 16), 0, n),</span>
+<span id="L232">    (n) =&gt; {</span>
+<span id="L233">        class := classOf(n + 16);</span>
+<span id="L234">        lock := classLock(class);</span>
+<span id="L235">        Lock.eidos_lock(lock);</span>
+<span id="L236">        result := small(class, n);</span>
+<span id="L237">        Lock.eidos_unlock(lock);</span>
+<span id="L238">        result</span>
+<span id="L239">    },</span>
+<span id="L240">}</span>
+<span id="L241"></span>
+<span id="L242">recycle :: usize -&gt; usize -&gt;{FFI, IO} () {</span>
+<span id="L243">    (block, page) =&gt; {</span>
+<span id="L244">        // A live block keeps its page mapped. Its class is immutable</span>
+<span id="L245">        // from page creation until the final release detaches the page.</span>
+<span id="L246">        lock := classLock(Int.wrapCast(Ram.int(page + 32)));</span>
+<span id="L247">        Lock.eidos_lock(lock);</span>
+<span id="L248">        free := Ram.word(page + 16);</span>
+<span id="L249">        match (free == 0 &amp;&amp; Ram.word(page + 40) == 0) {</span>
+<span id="L250">            (true) =&gt; insert(page),</span>
+<span id="L251">            (false) =&gt; (),</span>
+<span id="L252">        };</span>
+<span id="L253">        Ram.putWord(block, free);</span>
+<span id="L254">        Ram.putWord(page + 16, block);</span>
+<span id="L255">        live := Ram.word(page + 24) - 1;</span>
+<span id="L256">        Ram.putWord(page + 24, live);</span>
+<span id="L257">        // Keep the last available page of each size class. A short-lived</span>
+<span id="L258">        // closure can otherwise map, populate and unmap 64 KiB per call.</span>
+<span id="L259">        // A second empty page always has a neighbour and is returned.</span>
+<span id="L260">        // Decide and detach under the lock. A kept page can be reused as</span>
+<span id="L261">        // soon as the lock is released, so do not inspect it afterwards.</span>
+<span id="L262">        discard := live == 0 &amp;&amp; (Ram.word(page) != 0 || Ram.word(page + 8) != 0);</span>
+<span id="L263">        match {</span>
+<span id="L264">            (true) =&gt; unlink(page),</span>
+<span id="L265">            (false) =&gt; (),</span>
+<span id="L266">        }(discard);</span>
+<span id="L267">        Lock.eidos_unlock(lock);</span>
+<span id="L268">        match {</span>
+<span id="L269">            (true) =&gt; Os.unmap(page, 65536),</span>
+<span id="L270">            (false) =&gt; (),</span>
+<span id="L271">        }(discard)</span>
+<span id="L272">    },</span>
+<span id="L273">}</span>
+<span id="L274"></span>
+<span id="L275">pub release :: usize -&gt;{FFI, IO} () {</span>
+<span id="L276">    (0) =&gt; (),</span>
+<span id="L277">    (p) =&gt; match {</span>
+<span id="L278">        (0) =&gt; releaseLarge(p - 16, Ram.word(p - 8) + 16),</span>
+<span id="L279">        (page) =&gt; recycle(p - 16, page),</span>
+<span id="L280">    }(Ram.word(p - 16)),</span>
+<span id="L281">}</span>
+<span id="L282"></span>
+<span id="L283">@tailrec</span>
+<span id="L284">copy :: usize -&gt; usize -&gt; usize -&gt;{IO} () {</span>
+<span id="L285">    (_, _, 0) =&gt; (),</span>
+<span id="L286">    (dst, src, n) if (n &gt;= 8) =&gt; {</span>
+<span id="L287">        Ram.putWord(dst, Ram.word(src));</span>
+<span id="L288">        copy(dst + 8, src + 8, n - 8)</span>
+<span id="L289">    },</span>
+<span id="L290">    (dst, src, n) =&gt; {</span>
+<span id="L291">        Ram.putByte(dst, Ram.byte(src));</span>
+<span id="L292">        copy(dst + 1, src + 1, n - 1)</span>
+<span id="L293">    },</span>
+<span id="L294">}</span>
+<span id="L295"></span>
+<span id="L296">pub resize :: usize -&gt; usize -&gt;{FFI, IO} usize {</span>
+<span id="L297">    (0, n) =&gt; allocate(n),</span>
+<span id="L298">    (p, n) =&gt; {</span>
+<span id="L299">        page := Ram.word(p - 16);</span>
+<span id="L300">        old := Ram.word(p - 8);</span>
+<span id="L301">        match {</span>
+<span id="L302">            (true) =&gt; {</span>
+<span id="L303">                Ram.putWord(p - 8, n);</span>
+<span id="L304">                p</span>
+<span id="L305">            },</span>
+<span id="L306">            (false) =&gt; match {</span>
+<span id="L307">                (0) =&gt; 0,</span>
+<span id="L308">                (next) =&gt; {</span>
+<span id="L309">                    amount := match {</span>
+<span id="L310">                        (true) =&gt; old,</span>
+<span id="L311">                        (false) =&gt; n,</span>
+<span id="L312">                    }(old &lt; n);</span>
+<span id="L313">                    copy(next, p, amount);</span>
+<span id="L314">                    release(p);</span>
+<span id="L315">                    next</span>
+<span id="L316">                },</span>
+<span id="L317">            }(allocate(n)),</span>
+<span id="L318">        }(old == n || (page != 0 &amp;&amp; n &lt;= Int.wrapCast(Ram.int(page + 36)) - 16))</span>
+<span id="L319">    },</span>
+<span id="L320">}</span>
+<span id="L321"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.11.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>
