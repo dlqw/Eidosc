@@ -140,7 +140,7 @@ pub direct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Ir.Callee -> Array(Ir
             (_) => ready,
         };
         (next, symbol) := require(
-            traced,
+            Llvm.refer(traced, callback, true),
             Llvm.Reducer(
                 callback,
                 name,

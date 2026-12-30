@@ -63,7 +63,7 @@ open :: Option(Text) -> Array(Text) -> Project.Loaded -> Array(Text) -> Array((T
         // One slot per project and option set. A different SDK revision,
         // source layout or resource set invalidates both kinds of record.
         mode := [
-            "eidos-check-v7", Guide.version(), inputs.at(0) orelse "",
+            "eidos-check-v10", Guide.version(), inputs.at(0) orelse "",
             show(contains("--locked", flags)), show(contains("--offline", flags)), show(contains("--json", flags))
         ];
         id := Digest.hex(Digest.hash(fold(Digest.addText, [], mode)));
@@ -104,20 +104,30 @@ pub signed :: Text -> Text -> u64 ->{IO} Option((Text, Text)) {
     },
 }
 
-pub save :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, ()) {
-    (root, inputs, path, key, text) => Result.map(_ => (), saveSigned(root, inputs, path, key, text)),
+// Encoding a cache entry is pure. The receipt belongs to these exact bytes,
+// including when a concurrent writer replaces the file after publication.
+pub Packet :: opaque union { Packet(Text, Text) }
+
+pub packet :: Text -> Text -> Packet {
+    (key, text) => {
+        checksum := digest(Text.concat([key, text]));
+        Packet(checksum, Text.concat([checksum, text]))
+    },
 }
 
-// Return the identifier of the bytes we committed. Re-reading the file
-// here could accidentally certify a different writer's replacement.
-pub saveSigned :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, Text) {
-    (root, inputs, path, key, text) => {
+pub receipt :: Packet -> Text { (Packet(sum, _)) => sum }
+
+pub commit :: Location.Root -> Array(Text) -> Text -> Packet ->{IO} Result(Text, Text) {
+    (root, inputs, path, Packet(checksum, data)) => {
         AtomicFile.mkdir(root)?;
         AtomicFile.protect(inputs, path, "cache destination aliases an input")?;
-        checksum := digest(Text.concat([key, text]));
-        AtomicFile.write(path, Text.bytes(Text.concat([checksum, text])))?;
+        AtomicFile.write(path, Text.bytes(data))?;
         Ok(checksum)
     },
+}
+
+pub save :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text, ()) {
+    (root, inputs, path, key, text) => Result.map(_ => (), commit(root, inputs, path, packet(key, text))),
 }
 
 summary :: Text -> Result(Json.Error, Summary) {
@@ -169,12 +179,32 @@ pub context :: Text -> Array(Library.Decl) -> Text {
 pub Certificate :: union { Certificate(Text, Text, Array(Text), Text) }
 pub Plan :: union { Disabled, Plan(Text, Array(Text), Evidence.Shapes) }
 
-pub plan :: Store -> Array(Library.Decl) -> Array(Library.Decl) -> Plan {
-    (Slot(_, _, key, _), local, decls) if (Array.all(independent, local)) => {
+// Only the last successful in-memory check can supply these rows.
+// Never install certificates read from a partial disk check here.
+pub History :: opaque union {
+    History(Text, Evidence.Shapes, Array(Text), Array((Text, Certificate)))
+}
+
+pub plan :: Store -> Array(Library.Decl) -> Array(Library.Decl) -> Option(History) ->
+    Dict.Map(Text, Tree.Node) -> Plan {
+    (Slot(_, _, key, _), local, decls, history, original) if (Array.all(independent, local)) => {
         functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, local);
-        Plan(Text.concat(["check-declarations-v6", key]), map(body, functions), Evidence.prepare(decls))
+        scope := Text.concat(["check-declarations-v6", key]);
+        hashes := match (history) {
+            (Some(History(id, _, paths, rows))) if (id == scope && size(rows) == size(functions)) =>
+                Array.mapIndexed(fn(i, d) {
+                    match (rows.at(i)) {
+                        (Some((name, Certificate(hash, _, _, _)))) if (name == Library.key(d) &&
+                            paths.at(i) == Some(Evidence.declared(d)) && Dict.get(original, name) == Some(Library.node(d))) =>
+                            hash,
+                        (_) => body(d),
+                    }
+                }, functions),
+            (_) => map(body, functions),
+        };
+        Plan(scope, hashes, Evidence.prepare(decls))
     },
-    (_, _, _) => Disabled,
+    (_, _, _, _, _) => Disabled,
 }
 
 // A caller may rely on the generalized type, its bounds, the calling
@@ -266,16 +296,30 @@ certify :: Groups.Checked -> Evidence.Shapes -> Dict.Map(Text, Certificate) ->
 }
 
 pub publish :: Store -> Text -> Array(Text) -> Plan -> usize -> Groups.Checked -> Array(Library.Decl) ->
-    Option(Dict.Map(Text, Certificate)) ->{IO} () {
-    (Slot(root, base, key, inputs), fingerprint, messages, plan, count, checked, local, previous) => {
+    Option(Dict.Map(Text, Certificate)) -> Option(History) -> Option(Set.Set(Text)) -> bool ->{IO} Option(History) {
+    (Slot(root, base, key, inputs), fingerprint, messages, plan, count, checked, local, previous, history, dirty, retain) => {
         result := serialize(Summary(count, messages));
         _ := save(root, inputs, Text.concat([base, ".check"]), Text.concat([key, fingerprint]), result);
         match (plan) {
             (Plan(scope, hashes, shapes)) if (isEmpty(messages) && !isEmpty(hashes)) => {
                 functions := filter(d => Tree.form(Library.node(d)) == Tree.Function, local);
-                proofs := Array.filterMap(
-                    certify(checked, shapes, previous orelse Dict.empty()), Array.zip(functions, hashes)
-                );
+                generate := certify(checked, shapes, previous orelse Dict.empty());
+                cases := Array.zip(functions, hashes);
+                // Recheck includes all affected callers and recursive groups
+                // in dirty. Reuse only their complement under identical
+                // layouts, declaration identities and expanded bodies.
+                proofs := match (history, dirty) {
+                    (Some(History(id, layouts, _, rows)), Some(changes)) if (id == scope &&
+                        layouts == shapes && size(rows) == size(cases)) => Array.filterMap(match {
+                            ((i, (d, stamp))) => match (rows.at(i)) {
+                                (Some((name, Certificate(hash, proof, types, layout)))) if (name == Library.key(d) &&
+                                    hash == stamp && !Set.contains(changes, Recheck.owner(name))) =>
+                                    Some((name, Certificate(hash, proof, types, layout))),
+                                (_) => generate((d, stamp)),
+                            },
+                        }, Items.indexed(cases)),
+                    (_, _) => Array.filterMap(generate, cases),
+                };
                 match (size(hashes) == size(proofs)) {
                     (true) => {
                         header := match (shapes) {
@@ -283,13 +327,16 @@ pub publish :: Store -> Text -> Array(Text) -> Plan -> usize -> Groups.Checked -
                         };
                         data := Text.fromBytes(IrCodec.array(encode, header, proofs)) orelse "";
                         _ := save(root, inputs, Text.concat([base, ".inputs"]), scope, data);
-                        ()
+                        match (retain) {
+                            (true) => Some(History(scope, shapes, map(Evidence.declared, functions), proofs)),
+                            (false) => None,
+                        }
                     },
-                    (false) => (),
+                    (false) => None,
                 }
             },
-            (_) => (),
+            (_) => None,
         }
     },
-    (_, _, _, _, _, _, _, _) => (),
+    (_, _, _, _, _, _, _, _, _, _, _) => None,
 }

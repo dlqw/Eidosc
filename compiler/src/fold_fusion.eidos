@@ -1300,45 +1300,49 @@ producers :: (bool, bool, bool) -> Ir.Instruction -> (bool, bool, bool) {
     (seen, _) => seen,
 }
 
+pub candidates :: Ir.Body -> Array(usize) {
+    (b) => Array.flatMap(
+        fn(block) {
+            ops := code(block);
+            (enabled, joins, queues) := fold(producers, (false, false, false), ops);
+            Array.filterMap(
+                match {
+                    (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(
+                        "Array.foldBy" | "Array.reduceBy" | "Array.foldByRange" | "Array.reduceByRange" |
+                        "Text.foldLines" | "Text.foldSplit" | "Unicode.foldGraphemes",
+                        _, Ir.Ordinary
+                    )), _, _)) => Some(d),
+                    (Ir.Instruction(_, d, Ir.Direct(c), _, _)) if (
+                        (enabled && (Pipelines.folding(c) || Pipelines.stage(c) || Pipelines.sizeCall(c))) ||
+                        (Pipelines.folding(c) && Ty.root(ty(b, d)) == "Array")
+                    ) => Some(d),
+                    (
+                        Ir.Instruction(
+                            _,
+                            d,
+                            Ir.Direct(Ir.Callee("Text.byteLength", _, Ir.Ordinary)),
+                            _,
+                            _
+                        )
+                    ) if (joins) => Some(d),
+                    (Ir.Instruction(_, d, Ir.Direct(_), [q, _], _)) if (
+                        queues && Ty.root(ty(b, reg(q))) == "Queue.Queue"
+                    ) => Some(d),
+                    (_) => None,
+                },
+                ops
+            )
+        },
+        blocks(b)
+    ),
+}
+
 owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Result(
     Driver.Failure,
     Ir.Module
 ) {
     (defs, m, (key, b)) => {
-        sites := Array.flatMap(
-            fn(block) {
-                ops := code(block);
-                (enabled, joins, queues) := fold(producers, (false, false, false), ops);
-                Array.filterMap(
-                    match {
-                        (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(
-                            "Array.foldBy" | "Array.reduceBy" | "Array.foldByRange" | "Array.reduceByRange" |
-                            "Text.foldLines" | "Text.foldSplit" | "Unicode.foldGraphemes",
-                            _, Ir.Ordinary
-                        )), _, _)) => Some(d),
-                        (Ir.Instruction(_, d, Ir.Direct(c), _, _)) if (
-                            (enabled && (Pipelines.folding(c) || Pipelines.stage(c) || Pipelines.sizeCall(c))) ||
-                            (Pipelines.folding(c) && Ty.root(ty(b, d)) == "Array")
-                        ) => Some(d),
-                        (
-                            Ir.Instruction(
-                                _,
-                                d,
-                                Ir.Direct(Ir.Callee("Text.byteLength", _, Ir.Ordinary)),
-                                _,
-                                _
-                            )
-                        ) if (joins) => Some(d),
-                        (Ir.Instruction(_, d, Ir.Direct(_), [q, _], _)) if (
-                            queues && Ty.root(ty(b, reg(q))) == "Queue.Queue"
-                        ) => Some(d),
-                        (_) => None,
-                    },
-                    ops
-                )
-            },
-            blocks(b)
-        );
+        sites := candidates(b);
         Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),

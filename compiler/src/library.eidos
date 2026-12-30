@@ -71,12 +71,17 @@ collect :: Origin -> Project.Unit -> Text -> Array(Decl) -> Tree.Node -> Array(D
     },
 }
 
+pub parseFile :: Source.Buffer -> Result(Driver.Failure, Tree.Node) {
+    (src) => {
+        tokens := Lexer.scan(src)?;
+        mapError(syntax(src), DeclSyntax.file(Tree.cursor(src, tokens)))
+    },
+}
+
 pub parse :: Origin -> Array(Decl) -> Project.Unit -> Result(Driver.Failure, Array(Decl)) {
     (kind, items, Project.Unit(name, owner, base, src, assets)) => {
         unit := Project.Unit(name, owner, base, src, assets);
-        tokens := Lexer.scan(src)?;
-        file := mapError(syntax(src), DeclSyntax.file(Tree.cursor(src, tokens)))?;
-        Ok(fromTree(kind, items, unit, file))
+        Ok(fromTree(kind, items, unit, parseFile(src)?))
     },
 }
 

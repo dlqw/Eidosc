@@ -2,7 +2,19 @@
 // symbol and declaration tables. Keep references to interned strings too.
 // A caller may use a literal first introduced by a different function.
 pub Step :: union { Step(usize, Text, Text, Array(usize), Array((Text, Text))) }
-pub Log :: union { Off, Modular, Record(List((Text, Text)), List(Step)) }
+// Whole programs discover native bodies from the actual calling convention.
+// A worker can have callers long before a later adapter requests its normal
+// entry. Retain just the ABI of each candidate, never a full function frame.
+pub Wrapper :: union {
+    Value(Text, Text, Array((usize, Text, Text)), bool),
+    Shared(Text, Text, Text, Text)
+}
+
+pub Demand :: union {
+    Demand(Set.Set(Text), Set.Set(Text), List(Text), List((Text, Wrapper)))
+}
+
+pub Log :: union { Off, Modular, Record(List((Text, Text)), List(Step)), Live(Demand) }
 
 pub start :: Log -> Log {
     (_) => Record(Nil, Nil),
@@ -16,12 +28,12 @@ pub pause :: Log -> Log {
 // The symbol for a modular literal identifies both its byte length and
 // its contents. Inserting one string cannot rename later constants.
 pub text :: Log -> Text -> usize -> Text {
-    (Off, _, count) => Text.concat(["@text.", show(count)]),
+    (Off | Live(_), _, count) => Text.concat(["@text.", show(count)]),
     (_, key, _) => Text.concat(["@text.s", RegistryFiles.digest(key)]),
 }
 
 pub helper :: Log -> Text -> usize -> Text {
-    (Off, _, n) => show(n),
+    (Off | Live(_), _, n) => show(n),
     (_, key, _) => RegistryFiles.digest(key),
 }
 
@@ -40,6 +52,14 @@ pub definition :: Log -> Text -> Text -> Log {
 // definition and dictionary, including any reference to an earlier worker.
 pub worker :: Log -> Text -> Log {
     (log, symbol) => event(log, "w", "", symbol),
+}
+
+// Record only the local IDs referenced by this function's instructions.
+// Source positions and shared type nodes come from the current compilation.
+pub scope :: Log -> Text -> DebugMeta.State -> usize -> Log {
+    (Record(pending, steps), symbol, state, id) =>
+        event(Record(pending, steps), "g", symbol, DebugMeta.references(state, id)),
+    (log, _, _, _) => log,
 }
 
 pub bind :: Log -> Text -> Text -> Log {
@@ -77,6 +97,11 @@ pub observed :: Log -> Text -> Log {
 @tailrec
 compact :: List((Text, Text)) -> Set.Set(Text) -> Array((Text, Text)) -> Array((Text, Text)) {
     (Nil, _, out) => out,
+    (Cons((tag, value), rest), seen, out) if (Text.startsWith("d%layout.", tag)) =>
+        match (Set.contains(seen, tag)) {
+            (true) => compact(rest, seen, out),
+            (false) => compact(rest, Set.insert(seen, tag), out.append((tag, value))),
+        },
     (Cons(("h", name), rest), seen, out) if (Set.contains(seen, name)) => compact(rest, seen, out),
     (Cons((tag, name), rest), seen, out) if (
         tag == "h" || (Text.startsWith("n", tag) && Text.startsWith("gen.", name))

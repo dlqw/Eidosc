@@ -33,6 +33,15 @@ function checkServer(binary, root) {
         throw Error('SDK lacks the library search index. Rebuild the SDK from this checkout.')
     if (!init.result.capabilities.experimental.eidosExpansionTrace)
         throw Error('SDK lacks macro steps. Rebuild the SDK from this checkout.')
+    if (
+        !init.result.capabilities.documentFormattingProvider ||
+        !init.result.capabilities.documentRangeFormattingProvider
+    )
+        throw Error('SDK lacks document or selection formatting. Rebuild the SDK from this checkout.')
+    const triggers = init.result.capabilities.documentOnTypeFormattingProvider
+    const chars = [triggers?.firstTriggerCharacter, ...(triggers?.moreTriggerCharacter ?? [])]
+    if (!chars.includes(';') || !chars.includes('}'))
+        throw Error('SDK lacks on-type formatting. Rebuild the SDK from this checkout.')
 }
 
 function build() {
@@ -76,6 +85,7 @@ function build() {
     fs.writeFileSync('dist/ThirdPartyNotices.txt', licenses.join('\n\n'))
     return createVSIX({
         packagePath: name + '-' + target + '-' + version + '.vsix',
+        baseContentUrl: 'https://github.com/dlqw/Eidosc/blob/eidosc-v' + version + '/editors/vscode/',
         target,
         dependencies: false,
         allowMissingRepository: true,

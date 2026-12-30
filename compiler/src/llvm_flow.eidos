@@ -254,7 +254,11 @@ instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
             (_) => false,
         }(end);
         value := emit(args, Ir.Instruction(at, dst, op, xs, unused), tail)?;
-        output := ValueAbi.store(f, value, dst);
+        output := match (op) {
+            (Ir.Construct(_, None) | Ir.Tuple) if (Llvm.values(f).stores.contains(dst)) => value,
+            (Ir.Project(_, _)) if (Llvm.values(f).stores.contains(dst) && repr(f, Llvm.arg(xs, 0)) == "ptr") => value,
+            (_) => ValueAbi.store(f, value, dst),
+        };
         next := match {
             (Ir.Project(tag, i)) => NativeMoves.after(
                 f,
@@ -414,13 +418,14 @@ finish :: Text -> Llvm.Code -> Option((Array(Text), Array(Text))) -> Llvm.Code {
     },
 }
 
-block :: Option((Array(Text), Array(Text))) -> DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(
+block :: Set.Set(usize) -> Option((Array(Text), Array(Text))) -> DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(
     usize,
     Array(Text)
 ) -> Dict.Map(usize, Ir.Instruction) -> (
     Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)
 ) -> Llvm.Code -> (Text, Ir.Block) -> Result(Ir.Error, Llvm.Code) {
     (
+        pinned,
         pieces,
         plan,
         f,
@@ -449,15 +454,37 @@ block :: Option((Array(Text), Array(Text))) -> DebugFlow.Plan -> Llvm.Frame -> N
             ("0") => fold(LlvmArrays.hint(Llvm.body(f)), reserved, params),
             (_) => reserved,
         };
-        declared := DebugFlow.start(plan, DebugFlow.blockKey(id), sized);
+        sampled := match (id) {
+            ("0") => RuntimeMetrics.probe(sized),
+            (_) => sized,
+        };
+        declared := DebugFlow.start(plan, DebugFlow.blockKey(id), sampled);
         marked := fold(DebugFlow.end(plan), declared, discard);
         live := tryFold(NativeRefs.release(f, Ir.start(Llvm.body(f))), marked, discard)?;
         before := DebugFlow.merge(plan, None, previous, live);
-        lower := step(plan, instruction(f, moves, end, emit));
+        heap := RecordPatch.heap(f, pinned, ops);
+        render := match {
+            (out, Ir.Instruction(at, d, Ir.Construct(key, reuse), xs, unused), tail) =>
+                match (Dict.get(heap.edits, d)) {
+                    (Some(edit)) => RecordPatch.rebuild(f, out, at, d, key, xs, edit),
+                    (None) => emit(out, Ir.Instruction(at, d, Ir.Construct(key, reuse), xs, unused), tail),
+                },
+            (out, op, tail) => emit(out, op, tail),
+        };
+        normal := instruction(f, moves, end, render);
+        lower := step(plan, match {
+            (out, Ir.Instruction(_, d, _, _, _)) if (heap.skip.contains(d)) => Ok(out),
+            (out, op) => normal(out, op),
+        });
         ready := match {
             (MemoryTrace.Off) => tryFold(lower, before, ops),
             (_) => tryFold(
-                fn(out, i) { lower(MemoryReport.instruction(f, moves, reducers, out, i), i) },
+                fn(out, i) {
+                    match (i) {
+                        (Ir.Instruction(_, d, _, _, _)) if (heap.skip.contains(d)) => Ok(out),
+                        (_) => lower(MemoryReport.instruction(f, moves, reducers, out, i), i),
+                    }
+                },
                 before,
                 ops
             ),
@@ -490,7 +517,10 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> bool -> bool -> Dic
         b := Llvm.body(f);
         indexed := Array.mapIndexed(fn(i, v) { (show(i), v) }, Ir.blocks(b));
         joins := fold(gather(Llvm.values(f), b), Dict.empty(), indexed);
-        params := join(", ", map(param(f), Ir.params(Ir.block(b, 0))));
+        params := match (ValueAbi.worker(Llvm.values(f))) {
+            (true) => "",
+            (false) => join(", ", map(param(f), Ir.params(Ir.block(b, 0)))),
+        };
         linkage := match {
             (true) => "define fastcc ",
             (false) => "define internal fastcc ",
@@ -512,6 +542,7 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> bool -> bool -> Dic
         pieces := returns(plan, f, indexed);
         done := tryFold(
             block(
+                RecordPatch.bindings(b),
                 pieces,
                 plan,
                 f,

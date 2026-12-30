@@ -49,7 +49,7 @@ main :: () {
 
 至于已有目录，我们可以用 `eidosc init --interactive` 启动向导。预览中的 `+` 会标出新文件，`=` 会标出原样保留的源码。如果我们只想查看预览，就可以为 `new` 或 `init` 指定 `--dry-run`。当脚本已经重定向了输入或输出时，编译器只会在我们明确指定了 `--interactive` 时启动向导。
 
-接下来，我们会用[配套的 VS Code 扩展](../editors/vscode/README.md)打开新项目的 `src/main.eidos`。我们把光标放在 `Console` 上并按下 F12 后，编辑器会打开[标准库中的模块声明](../stdlib/system.eidos)。如果我们把光标移到 `writeText` 上再按下 F12，编辑器就会打开同一文件中的函数定义。我们还可以把 `eidosc doctor` 显示的标准库路径与 VS Code 状态栏中的工具提示进行核对。
+接下来，我们会用[配套的 VS Code 扩展](../editors/vscode/README.zh-CN.md)打开新项目的 `src/main.eidos`。我们把光标放在 `Console` 上并按下 F12 后，编辑器会打开[标准库中的模块声明](../stdlib/system.eidos)。如果我们把光标移到 `writeText` 上再按下 F12，编辑器就会打开同一文件中的函数定义。我们还可以把 `eidosc doctor` 显示的标准库路径与 VS Code 状态栏中的工具提示进行核对。
 
 ### 我们怎样创建并运行项目测试
 
@@ -270,6 +270,71 @@ Units = { package = "units", version = "^1.0" }
 ```
 
 [格式化工具](../compiler/src/format.eidos)会先解析源码，再调整缩进、空格和换行。工具会逐个核对词法单元和注释，并且会重新解析输出。`--stdout` 会输出指定文件或项目入口的格式化结果。`--check` 会列出需要改动的路径，并且会在存在差异时返回非零退出码。项目格式化会处理入口文件和清单列出的本地模块，依赖包的文件会保持原样。
+
+### 怎样对齐相邻的代码
+
+[1.11.0 编译器](compiler.md#我们怎样使用独立工具包)已经支持列对齐、`eidosfmt.toml` 配置文件、标准输入和选区格式化。默认情况下，`eidosc fmt` 会把同一缩进层级的相邻绑定排到同一列。下面的例子使用了默认设置。因为 `lastSuccessfulRefresh` 的名称比相邻的名称长了十多个字符，所以格式化工具会分别对齐它前后的两组绑定。
+
+```eidos
+main :: () {
+    playing := true;
+    queued  := false;
+    lastSuccessfulRefresh := 0;
+    id    := 1;
+    count := 2;
+    (playing, queued, lastSuccessfulRefresh, id, count)
+}
+```
+
+空行、独占一行的注释和缩进变化都会结束当前分组。开发者还可以在左括号或逗号后换行，让参数、字段或列表元素分行显示。
+
+| 代码位置 | 格式化工具会对齐的内容 |
+| --- | --- |
+| 局部绑定和声明 | `:=` 和 `::` 会分别对齐。 |
+| 带类型的字段和绑定 | 字段名后的冒号会紧跟名称，类型名和初始值的等号会分别对齐。 |
+| 记录构造和 `with` 更新 | `=`、`+=`、`-=`、`*=` 和 `/=` 中的等号会对齐。 |
+| 模式分支和生成器 | `=>` 和 `<-` 会分别对齐。 |
+| 行尾注释 | 相邻行的 `//` 会对齐。 |
+
+我们可以在项目的 `Eidos.toml` 旁边创建 `eidosfmt.toml`。下面的配置列出了默认值。
+
+```toml
+align = true
+max_padding = 12
+line_width = 100
+indent_width = 4
+```
+
+| 设置 | 命令行选项 | 作用 |
+| --- | --- | --- |
+| `align` | `--align` 或 `--no-align` | 关闭对齐后，工具仍会调整缩进、空格和换行。 |
+| `max_padding` | `--max-padding N` | 每行各处对齐所增加的空格总数最多为 `N`。取值范围为 0 到 40，设为 0 会关闭对齐。 |
+| `line_width` | `--line-width N` | 工具会按 40 到 240 列的目标宽度安排换行。长字符串和注释仍可能超过该宽度。 |
+| `indent_width` | `--indent-width N` | 每增加一级缩进，工具会添加 1 到 8 个空格。 |
+
+如果对齐会超过指定的行宽或空格上限，工具就会从当前行重新分组。工具会按两列估算常见汉字和部分表情符号的宽度，实际显示效果会受字体影响。
+
+工具会从每个源文件所在的目录向上查找，直到包含 `Eidos.toml` 的目录或文件系统的根目录。工具只会读取最近的一个 `eidosfmt.toml`，缺少的设置会采用默认值。开发者可以用 `--config FILE` 指定另一份配置，命令行选项会覆盖对应的配置项。工具遇到未知、重复或超出范围的设置时会报告错误，并且会保留原文件。
+
+```powershell
+& $compiler fmt examples/weather --check --max-padding 6
+& $compiler fmt examples/weather/src/station.eidos --stdout --no-align
+& $compiler fmt . --config ./eidosfmt.toml
+```
+
+如果我们希望脚本处理尚未写入文件的代码，就可以运行 `eidosc fmt -`。工具会从当前目录开始查找配置，读取标准输入中的 UTF-8 源码，并且将结果写入标准输出。`eidosc fmt - --check` 会在输入需要调整时输出 `<stdin>` 并返回退出码 1。
+
+### 怎样在编辑器里格式化选区
+
+[VS Code 扩展](../editors/vscode/README.zh-CN.md)提供了 `Eidos: Format Document` 和 `Eidos: Format Selection`。Neovim 的 `eidos.nvim` 和 `eidosc.nvim` 插件都可以用 `:EidosFormat` 格式化整个缓冲区，也可以用 `:3,8EidosFormat` 只处理第 3 行到第 8 行。开发者可以在 VS Code 中设置 `editor.formatOnSave`，也可以在 Neovim 中设置 `format_on_save`，让插件在保存时格式化代码。
+
+这两个编辑器都会使用尚未保存的内容和项目的格式化配置。插件里显式指定的选项会覆盖对应的项目设置。选区结束在某一行的第 0 列时，工具会保留该行。如果编辑器仍在使用 1.10.0，我们可以把编译器的路径改为1.11.0 工具包中的 `bin/eidosc` 或 `bin/eidosc.exe`，再对选区进行格式化。
+
+如果另一个函数还没有写完，开发者仍然可以选中已经写好的函数进行格式化。语言服务器无法单独解析选区所在的声明时，会保留选区原文。格式化整个文件时，服务器仍然会检查整个文件的语法。
+
+开发者在 VS Code 中启用 `editor.formatOnType` 后，扩展会在输入 `;` 或 `}` 时尝试格式化当前行。注释和字符串里的这两个字符不会触发修改。
+
+### 怎样连接语言服务器
 
 编辑器可以通过标准输入和输出启动 `eidosc lsp`。我们会把文件扩展名设置为 `.eidos`，并且把语言标识符设置为 `eidos`。[语言服务器](../compiler/src/lsp.eidos)已经实现了[语言服务器协议](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/specification.md)中的下列功能。
 

@@ -88,6 +88,16 @@ partial :: LspFile.File -> Text -> LspFile.File {
     }(LspFile.unit(file)),
 }
 
+pub checked :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Json.Value -> Result(Text, Text) {
+    (docs, symbols, file, params) => {
+        at := LspText.offset(LspFile.doc(file), Rpc.field(params, "position")?)?;
+        match (LspCalls.at(file, at)) {
+            (None) => Ok("null"),
+            (Some((call, _))) => Ok(help(docs, symbols, file, call) orelse "null"),
+        }
+    },
+}
+
 pub request :: Editor.Documents -> Editor.Snapshot -> Array(LspFile.File) -> LspFile.File -> Json.Value ->{IO} Result(
     Text,
     Text

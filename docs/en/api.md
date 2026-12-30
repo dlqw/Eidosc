@@ -1,6 +1,6 @@
 # Eidos standard library
 
-This reference includes the Eidos 1.10.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a declaration in your SDK.
+Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. To check a runtime function in your SDK, run [`eidosc type`](compiler.md#run-a-source-file) with `--entry` from a project. The compiler defines [`Syntax` operations](../../compiler/src/stage.eidos) separately for macros.
 
 The [prelude](../../src/prelude.eidos) defines `Option(a)` as `None` or `Some(a)`, `Result(e, a)` as `Err(e)` or `Ok(a)`, and `List(a)` as `Nil` or `Cons(a, List(a))`. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces `E401`.
 
@@ -585,7 +585,7 @@ Float.fromBits64 :: u64 -> f64
 
 [FloatFormat](../../stdlib/float_format.eidos) converts signed decimal or hexadecimal input directly to little-endian bytes. For example, `FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` returns `Ok` with a one followed by nine zero bytes. Use `encodeRatio` for a quotient of two signed `BigInt.BigInt` values. A zero denominator produces `Err(DivisionByZero)`. The encoder rounds once, after selecting the destination precision.
 
-```eidos
+```text
 FloatFormat.DivisionByZero :: FloatFormat.Error
 FloatFormat.Format :: i32 -> i32 -> i32 -> bool -> FloatFormat.Format
 FloatFormat.InvalidFormat :: FloatFormat.Error
@@ -919,6 +919,15 @@ Path.separator :: Path.Style -> Text
 
 ## Files, parallel computation and foreign callbacks
 
+You can pass `File.Reader` or `File.Writer` to a named helper, including one in another module. The compiler checks each direct call and requires all arguments at once. This program reads up to eight bytes and closes the file when `readHeader` returns.
+
+```eidos
+readHeader :: (file) => File.tryReadBytes(file, 8);
+main :: () => File.tryWithRead("packet.bin", readHeader);
+```
+
+Returning a handle, storing it in a container, capturing it in an ordinary closure or a task, or passing it through an indirect call produces `E402`. If you need a transferable read operation, use `File.withByteReader`.
+
 Scoped file handles close when the callback returns. Simple reads and writes report failure as `None` and `false` respectively. The `try` variants return structured errors. `Parallel.join` returns the results of two pure callbacks in argument order. Foreign callbacks use registered handles. `withRegistered` unregisters the handle when the user callback returns.
 
 [File metadata](../../stdlib/file.eidos) comes from one open handle. `metadata` and `modifiedTime` follow symbolic links. `symlinkMetadata` inspects the final link itself, even when its target has disappeared. `File.Metadata` exposes `size` in bytes as `u64`, `modified` as `File.Timestamp` and the Boolean fields `isFile`, `isDirectory` and `isSymlink`. For other file kinds all three can be false. `seconds` is a signed `i64` count since the Unix epoch, rounded down. `nanoseconds` is a `u32` from 0 through 999999999. File system resolution can be coarser. An empty path or embedded NUL returns `System.InvalidPath`. A missing file returns `System.NotFound`.
@@ -1047,13 +1056,33 @@ Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 ```
 
+Named helpers may borrow `Net.Stream`, `Net.Listener` and `Net.Socket` during a synchronous call. Pass all arguments directly. If a different task needs to perform the operation, use the corresponding `Net.Service` interface.
+
 The [datagram example](../../examples/async_datagram.eidos) shares a port over a channel and sends gzip-compressed, Base64-encoded bytes over UDP. The [TCP example](../../examples/network.eidos) exchanges binary data locally. Socket handles live only for the duration of their callbacks. You can nest callbacks but cannot store sockets in ordinary closures. A callback error takes precedence over `CloseFailed`. These interfaces provide neither DNS resolution nor encryption. MSVC objects request the Winsock import library. Add `-lws2_32` when linking the static library externally with MinGW.
 
 ## Tasks and channels
 
 The [synchronization example](../../examples/standalone.eidos) uses an atomic counter. Exchange, compare-exchange and fetch-add return the previous value. `Async.modify` runs a pure function under a mutex. Call `Async.observe` before checking a shared condition. If the condition is still false, use `Async.waitForChange` to wait for a new notification and check the shared state again.
 
+Use `Async.withSlot` when a callback should only be able to update shared state during one operation. Returning from the body clears and closes the slot, including when the body returns `Err`. Call `Async.closeSlot` to close it early. The call returns `true` only if the slot was open.
+
+```eidos
+main :: () {
+    (first, later) := Async.withSlot(40, slot => {
+        increment := fn() { Async.modifySlot(slot, n => (n + 1, n + 1)) };
+        (increment(), increment)
+    });
+    (first, later())
+}
+```
+
+The example returns `(Ok(41), Err(Closed))`. The saved callback can still run, but `Async.modifySlot` skips the update function once the slot closes. An update already holding the lock finishes before the slot closes. Closing releases the slot's reference to its value. It cannot break cycles between other objects. Use `Async.mutex` for state that must remain writable after the body returns.
+
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
+
+With the [1.11.0 SDK](compiler.md#use-the-standalone-sdk), use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
+
+For an unclaimed result, `release` runs once on the calling thread after the worker exits and before the scope returns. This includes an error returned by `body` and a result that arrives after `Async.cancelResource(task)` requests cancellation. Cancellation is cooperative. If starting the task fails, you receive `SpawnFailed` and none of the three callbacks runs.
 
 `Async.withChannel` creates a bounded FIFO channel. Zero capacity returns `InvalidCapacity`. `Async.close` rejects new sends and lets receivers drain pending values. Leaving the scope releases remaining values. The last argument to `Async.await`, `Async.send` and `Async.receive` selects the wait policy. See [tasks and channels](../../examples/async_tasks.eidos).
 
@@ -1065,6 +1094,9 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e1} b) ->{IO.Shared, ..e1} b
+Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
+Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition
 Async.observe :: Async.Condition ->{IO.Shared} u64
 Async.notifyAll :: Async.Condition ->{IO.Shared} ()
@@ -1090,6 +1122,9 @@ Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())
 Async.withChannel :: usize -> (Async.Channel(a) ->{IO} b) ->{IO} Result(Async.Error, b)
 Async.withTask :: (Async.Token ->{IO} a) -> (Async.Task(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.withResourceTask :: (Async.Token ->{IO} a) -> (a ->{IO} ()) -> (Async.ResourceTask(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.takeResource :: Async.ResourceTask(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.cancelResource :: Async.ResourceTask(a) ->{IO.Shared} bool
 ```
 
 ## Locales and plural rules
@@ -1277,6 +1312,8 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 Inside a macro, `literalText` and `literalInteger` extract a text or `i32` literal when present. `letIn` introduces a local binding. A type-directed macro can examine constructors with `variantsOf`. A deriver can inspect validation annotations with `fieldRules`. See [macros](macros.md) for examples.
 
+The 1.11.0 compiler adds `Syntax.matchPattern`. It constructs a function that evaluates the supplied fallback if the pattern fails. See [filtering with `case`](macros.md#skip-elements-that-do-not-match).
+
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
@@ -1301,6 +1338,7 @@ Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.literalInteger :: Syntax(Expr) -> Option(i32)
 Syntax.literalText :: Syntax(Expr) -> Option(Text)
+Syntax.matchPattern :: (Syntax(Pattern), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
 Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))

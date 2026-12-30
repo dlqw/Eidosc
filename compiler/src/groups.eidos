@@ -14,43 +14,55 @@ pub bound :: Array(Text) -> Tree.Node -> Array(Text) {
     (items, node) => fold(bound, items, Tree.parts(node)),
 }
 
-statement :: (Array(Text), Array(Text)) -> Tree.Node -> (Array(Text), Array(Text)) {
+// Dependency collection needs membership only. Keep the ordered list
+// returned by bound for callers that also inspect the binding order.
+extend :: Resolve.Locals -> Tree.Node -> Resolve.Locals {
+    (locals, Tree.Node(Tree.Bind, _, _, name, _)) => Resolve.addLocal(locals, name),
+    (locals, node) => fold(extend, locals, Tree.parts(node)),
+}
+
+pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
+    (locals, edges, node) => collectReferences(Resolve.localNames(locals), edges, node),
+}
+
+statement :: (Resolve.Locals, Array(Text)) -> Tree.Node -> (Resolve.Locals, Array(Text)) {
     ((locals, edges), node) => {
-        found := references(locals, edges, node);
+        found := collectReferences(locals, edges, node);
         match {
-            (Tree.Let) => (bound(locals, Kind.child(node, 0)), found),
+            (Tree.Let) => (extend(locals, Kind.child(node, 0)), found),
             (_) => (locals, found),
         }(Tree.form(node))
     },
 }
 
-pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
+collectReferences :: Resolve.Locals -> Array(Text) -> Tree.Node -> Array(Text) {
     (locals, edges, node) => {
         name := value(node);
         match {
             // The template is inert, but its splices read values in this
             // lexical scope, including those captured by a nested arm.
-            (Tree.Quote) => Items.concat(edges, filter(x => !contains(x, locals), Quotes.names(node))),
+            (Tree.Quote) => Items.concat(edges, filter(x => !Resolve.bound(locals, x), Quotes.names(node))),
             (kind) if (
                 (kind == Tree.Variable || kind == Tree.MethodCall) && Associated.pending(name)
             ) => fold(
-                references(locals),
+                collectReferences(locals),
                 Items.concat(edges, Associated.targets(name)),
                 parts(node)
             ),
+            (Tree.FieldRead) if (size(parts(node)) == 4) => collectReferences(locals, edges, Kind.child(node, 3)),
             (Tree.Block) => {
                 (_, found) := fold(statement, (locals, edges), parts(node));
                 found
             },
             (Tree.Branch) => fold(
-                references(bound(locals, Kind.child(node, 0))),
+                collectReferences(extend(locals, Kind.child(node, 0))),
                 patternDependencies(edges, Kind.child(node, 0)),
                 drop(1, parts(node))
             ),
             (kind) if (
-                (kind == Tree.Variable || kind == Tree.MethodCall) && contains(name, locals) == false
-            ) => fold(references(locals), edges.append(name), parts(node)),
-            (_) => fold(references(locals), edges, parts(node)),
+                (kind == Tree.Variable || kind == Tree.MethodCall) && !Resolve.bound(locals, name)
+            ) => fold(collectReferences(locals), edges.append(name), parts(node)),
+            (_) => fold(collectReferences(locals), edges, parts(node)),
         }(form(node))
     },
 }
@@ -69,31 +81,34 @@ patternDependencies :: Array(Text) -> Tree.Node -> Array(Text) {
     },
 }
 
-pub order :: Array(Library.Decl) -> Array(Array(Text)) {
+pub edges :: Array(Library.Decl) -> Dict.Map(Text, Array(Text)) {
     (decls) => {
         table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), decls);
-        edges := Dict.mapValues(
+        Dict.mapValues(
             fn(_, d) {
                 Items.sortedUnique(
                     filter(Dict.contains(table), references([], [], Library.node(d)))
                 )
             },
             table
-        );
-        ordered(edges, map(Library.key, filter(contextual, decls)))
+        )
     },
+}
+
+pub order :: Array(Library.Decl) -> Array(Array(Text)) {
+    (decls) => ordered(edges(decls), map(Library.key, filter(contextual, decls))),
 }
 
 pub ordered :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Array(Array(Text)) {
     (edges, seeds) => {
-        groups := Components.order(edges);
+        (groups, inverse) := Components.schedule(edges);
         // Infer independent dependencies before a projection asks its
         // callers for evidence. This is a stable topological partition:
         // no unmarked component can refer to a marked component.
         match (isEmpty(seeds)) {
             (true) => groups,
             (false) => {
-                affected := Components.dependents(edges, seeds);
+                affected := Components.dependencies(inverse, seeds);
                 (after, before) := Array.partition(any(Dict.contains(affected)), groups);
                 Items.concat(before, after)
             },
@@ -569,6 +584,16 @@ pub local :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Tex
     Array(Array(Text)) -> Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
     (world, functions, pass, previous, groups) => solved(
         world, functions, pass, previous, groups, Execution.active(Execution.All, false), fn(_, _) { true }, false, false
+    ),
+}
+
+// BuildTypes has already selected all executable functions, including
+// library code, and ruled out every unquoted macro call (including eval).
+pub reuseBuild :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> Dict.Map(Text, Saved) ->
+    Array(Array(Text)) -> (Catalog.World -> Text -> bool) ->
+    Result(Driver.Failure, (Expand.Pass, Checked, Set.Set(Text))) {
+    (world, functions, pass, previous, groups, valid) => solved(
+        world, functions, pass, previous, groups, Execution.active(Execution.All, true), valid, false, true
     ),
 }
 

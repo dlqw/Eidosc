@@ -104,6 +104,25 @@ firstOr :: match {
 
 `::` binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, `match` lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.
 
+With the [1.11.0 SDK](compiler.md#use-the-standalone-sdk), use `2..` in a positional pattern to discard exactly two slots, just like `_, _`. The count is mandatory because a curried function can return a function.
+
+```text
+keep :: (2.., value, 3..) => value;
+
+later :: i32 -> bool -> Text -> Text {
+    (2..) => fn(text) { text },
+}
+
+main :: () {
+    read := later(1, true);
+    (keep(1, 2, "song", 3, 4, 5), read("title"))
+}
+```
+
+This returns `("song", "title")`. The first function takes six arguments and returns the third. The second takes two and returns a function. Callers still supply and evaluate each argument in order.
+
+Use a positive decimal count in parameter lists, match arms, constructors, tuples or array patterns. To bound expansion, a counted discard cannot extend past position 1,024 of its list. A single `_` still ignores one position. Array tails such as `[first, ..tail]` and named patterns such as `Line { text, .. }` keep their existing meaning.
+
 Once all arguments are available, the program tries branches in source order and patterns from left to right. An optional guard runs only after all patterns in its row match. It must return `bool` and have no effects. The first successful row wins. Bind each name once per row. Use a guard such as `if (x == y)` for equality.
 
 A function that only binds arguments can place the parameter names directly after `::`. These three forms share the same core rule.
@@ -254,6 +273,101 @@ stage :: i32 ->{IO} i32 -> i32 {
 Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.
 
 Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the [memory report](compiler.md#closures-and-node-reuse).
+
+### Use fields as callbacks
+
+The examples from here through [relative field updates](#update-fields-relative-to-their-original-values) use the [1.11.0 SDK](compiler.md#use-the-standalone-sdk). With 1.10.0, use explicit parameters, `match` and ordinary field assignments.
+
+Write `.artist.name` for `t => t.artist.name`. All leading dots in a single expression refer to the same input.
+
+```eidos
+Artist :: union { Artist(name: Text) }
+Track :: union { Track(artist: Artist, available: bool, duration: i32) }
+
+main :: () {
+    tracks := [Track(Artist("Ada"), true, 30), Track(Artist("Lin"), false, 60)];
+    tracks.filter((.available && .duration > 0)).map(.artist.name)
+}
+```
+
+The result is `["Ada"]`. Both fields in the filter refer to one track. The callback passed to `map` has its own input. Arithmetic grouping keeps the same receiver, so `(.x * (.x + .y))` takes just one argument. If the receiver type is ambiguous, annotate the callback, for example `name: Track -> Text = .artist.name;`.
+
+Two uses of `.artist.name` on the same track type can share one compiled function. With `--debug`, each callback keeps its own function so you can set separate breakpoints.
+
+### Leave arguments open in a call
+
+Each standalone `_` in the argument list introduces one parameter, in left-to-right order.
+
+```eidos
+divide :: i32 -> i32 -> i32 { (x, y) => x / y }
+digits :: (a, b, c) => a * 100 + b * 10 + c;
+
+main :: () {
+    half := divide(_, 2);
+    middle := digits(_, 5, _);
+    (half(18), middle(2)(7))
+}
+```
+
+The result is `(9, 257)`. The expression `digits(_, 5, _)` means `fn(a, c) { digits(a, 5, c) }`. Nested calls bind their own placeholders. If a function named `_` is already in scope, the reference keeps its original meaning.
+
+The callee, method receiver and fixed arguments are evaluated once per invocation, after all placeholders have been filled. For example, `divide(_, trace(2))` prints `2` each time you call the resulting function. To compute the value once, bind `n := trace(2);` first and use `divide(_, n)`.
+
+### Test a pattern
+
+The `is` operator evaluates its left operand once and returns a Boolean. Its right operand can include constructors, alternatives and counted discards.
+
+```eidos
+State :: union { Ready, Loading(i32, Text), Retry }
+
+main :: () {
+    state := Loading(1, "cover");
+    (state is (Loading(2..) | Retry), state is Ready)
+}
+```
+
+The result is `(true, false)`. The precedence of `is` is the same as `==`. Patterns in a test cannot introduce bindings. To use the value inside `Some(x)`, use `match`.
+
+### Keep the matched value
+
+Add `as name` after a pattern. For example, `Receiving(key, pipe, 2..) as flow` binds the first two fields to `key` and `pipe` and the entire value to `flow`. The alias does not add another function parameter.
+
+```eidos
+Flow :: union { Empty, Receiving(key: i32, pipe: Text, declared: i64, written: i64) }
+
+advance :: Flow -> i64 -> Flow {
+    (Receiving(4..) as flow, bytes) => flow with { written += bytes },
+    (flow, _) => flow
+}
+
+main :: () {
+    old := Receiving(7, "audio", 100, 20);
+    (advance(old, 5), old, advance(Empty, 5))
+}
+```
+
+The result is `(Receiving(7, "audio", 100, 25), Receiving(7, "audio", 100, 20), Empty)`. The first branch has established the constructor, so it can read `flow.written` or use `with` to update it. The original value remains available.
+
+A guard such as `(f) if (f is Receiving(4..) && f.written < f.declared)` makes the fields available on the right of `&&` and in the branch body. This applies to a local variable. Calling the same function twice could yield different values.
+
+Alternatives separated by `|` must bind the same names at the same types. To access fields through an alias, each alternative must establish the same constructor for that alias.
+
+### Update fields relative to their original values
+
+Use `+=`, `-=`, `*=` or `/=` inside `with` to compute a new record from the original one.
+
+```eidos
+Player :: union { Player(position: i32, volume: i32) }
+Model :: union { Model(player: Player) }
+
+main :: () {
+    m := Model(Player(20, 80));
+    next := m with { player.position += 5, player.volume /= 2 };
+    (m.player.position, next.player.position, next.player.volume)
+}
+```
+
+The result is `(20, 25, 40)`. The base is evaluated once. Right-hand sides run in source order, and each operation reads the original field. Repeated and overlapping paths such as `player` and `player.position` are errors.
 
 ### Argument order in `map`
 

@@ -19,19 +19,16 @@ jobs:
         include:
           - os: windows-2025
             target: win64
-            triple: x86_64-pc-windows-msvc
             archive: eidosc-1.7.0-windows-x64.zip
             hash: 56836ce46e83ccac6e3e38dc27785e4241952bbee3d4eb988942f4d936e281df
             binary: eidosc.exe
           - os: ubuntu-24.04
             target: linux-x64
-            triple: x86_64-unknown-linux-gnu
             archive: eidosc-1.7.0-linux-x64.tar.gz
             hash: 8991b104e4b2f0c805abd96500dc753d98c0f27aeb37ceda6f93d12841a42910
             binary: eidosc
           - os: ubuntu-24.04-arm
             target: linux-arm64
-            triple: aarch64-unknown-linux-gnu
             archive: eidosc-1.7.0-linux-arm64.tar.gz
             hash: a2182805eff0d6297a1a8b2801c5920f10c37fd4ad36dfd35c272c695dea28ae
             binary: eidosc
@@ -48,7 +45,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm lld
+          # LLVM 18 cannot read the #dbg_value records in debug builds.
+          sudo apt-get install -y llvm-19 lld-19 clang-19
+          for tool in opt llc ld.lld llvm-extract llvm-readobj llvm-dwarfdump clang; do
+            test -x "/usr/lib/llvm-19/bin/$tool" || { echo "Missing LLVM tool $tool"; exit 1; }
+          done
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
       - name: Install LLVM and LLD
         if: runner.os == 'Windows'
         shell: pwsh
@@ -62,7 +64,7 @@ jobs:
           tar -xf $archive -C llvm --strip-components=1 '*/bin/*'
           if ($LASTEXITCODE) { throw 'LLVM extraction failed' }
           $bin = (Resolve-Path llvm/bin).Path
-          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-readobj', 'llvm-objcopy', 'clang') {
+          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-extract', 'llvm-readobj', 'llvm-objcopy', 'llvm-pdbutil', 'clang') {
             if (!(Test-Path "$bin/$tool.exe")) { throw "Missing LLVM tool $tool" }
           }
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append
@@ -86,7 +88,32 @@ jobs:
         shell: bash
         run: |
           python scripts/bootstrap/native_stages.py "$RUNNER_TEMP/sdk/bin/${{ matrix.binary }}" "${{ matrix.target }}" "$RUNNER_TEMP/rebuilt"
-      - name: Run the inventory project
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Compile and run generated C bindings
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_bindgen.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v
+      - name: Check command-line and editor formatting
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_formatter_alignment.py "$compiler" -v
+          python -B scripts/bootstrap/test_lsp_format.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v
+      - name: Verify incremental debug builds and recovery from damaged caches
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_debug_incremental.py "$compiler" "$RUNNER_TEMP/rebuilt/runtime" -v \
+            DebugIncrementalTest.test_native \
+            DebugIncrementalTest.test_sparse_debug_scope_proof \
+            DebugIncrementalTest.test_resident_sparse_replay_after_checks_and_errors \
+            DebugIncrementalTest.test_derived_positions_use_caller \
+            DebugIncrementalTest.test_corrupt_object \
+            DebugIncrementalTest.test_debug_archive_replay_and_corrupt_unit
+      - name: Check inventory results, resource ownership and concurrent allocation
         shell: bash
         env:
           EIDOS_SYSROOT: ${{ github.workspace }}
@@ -94,8 +121,35 @@ jobs:
         run: |
           compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
           "$compiler" doctor
-          "$compiler" interpret examples/inventory --locked --offline
-          "$compiler" run examples/inventory --locked --offline --standalone --target "${{ matrix.triple }}"
+          python -B scripts/bootstrap/test_cli.py "$compiler" -v Cli.test_captured_output_is_ordered_and_private
+          python -B scripts/bootstrap/test_scoped_handles.py "$compiler" -v
+          python -B scripts/bootstrap/test_effects_14.py "$compiler" -v Effects.test_scoped_slots Effects.test_local_effect_annotation
+          python -B scripts/bootstrap/test_native.py "$compiler" "$EIDOS_RUNTIME_ROOT" -v \
+            NativeTest.test_run_host_target \
+            NativeTest.test_targets \
+            NativeTest.test_inventory_report \
+            NativeTest.test_scoped_slots \
+            NativeTest.test_resource_task_ownership \
+            NativeTest.test_single_consumer_resource_race
+          python -B scripts/bootstrap/test_grafo_14.py "$compiler" -v \
+            Grafo.test_concurrent_heap_and_output Grafo.test_heap_across_tasks
+      - name: Check worker, allocation and slot lifetimes
+        if: matrix.target == 'win64'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP rebuilt/stage3/eidosc.exe
+          $runtime = Join-Path $env:RUNNER_TEMP rebuilt/stage3/runtime.o
+          $libraries = python -B -c "import sys; sys.path.insert(0, 'scripts/bootstrap'); import rebuild; print(rebuild.sdk())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:LIB = "$libraries;$env:LIB"
+          python -B scripts/bootstrap/test_lifetimes.py $compiler $runtime "$env:RUNNER_TEMP/lifetimes" win64
+      - name: Check Rust transfers across short-circuit branches
+        if: matrix.target == 'win64'
+        shell: bash
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          python -B scripts/bootstrap/test_rust.py "$compiler" --oracle "$compiler" -v \
+            RustTest.test_scoped_slot_transfers RustTest.test_short_circuit_transfers
       - uses: actions/setup-node@v4
         if: matrix.target == 'win64'
         with:
@@ -115,6 +169,17 @@ jobs:
           npm run playground
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
+
+      - name: Save verified native binaries for release packaging
+        if: startsWith(github.head_ref, 'feat/eidos-') && endsWith(github.head_ref, '-release')
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/rebuilt/stage3/${{ matrix.binary }}
+            ${{ runner.temp }}/rebuilt/stage3/runtime.o
+          if-no-files-found: error
+          retention-days: 7
 
   tools:
     runs-on: ubuntu-24.04

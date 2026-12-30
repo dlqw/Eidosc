@@ -10,6 +10,22 @@ names :: Set.Set(Text) -> NativePlan.Definition -> Set.Set(Text) {
     (seen, NativePlan.Definition(_, _, b)) => fold(name, name(seen, Ir.result(b)), Ir.types(b)),
 }
 
+// A named recursive type lowers to a pointer at every use. Cache its
+// case layouts too, or each field read expands the entire payload again.
+// A failed speculative case must not reject an unused constructor.
+payloads :: Storage.Context -> Ty.Type -> Array((Ty.Type, Text)) {
+    (ctx, t) if (Layout.recursive(Storage.of(ctx), t)) => match (Catalog.data(Storage.world(ctx), Ty.root(t))) {
+        (None) => [],
+        (Some(d)) => Result.unwrapOr([], Array.tryMap(match {
+            ((index, _)) => {
+                payload := Storage.heapPayload(ctx, 0, t, index)?;
+                Ok((payload, NativeLayout.ty(ctx, 0, payload)?))
+            },
+        }, Items.indexed(Layout.variants(d)))),
+    },
+    (_, _) => [],
+}
+
 entry :: Storage.Context -> Text -> Option(Storage.Named) {
     (ctx, key) => {
         t := Ty.Name(key);
@@ -20,7 +36,7 @@ entry :: Storage.Context -> Text -> Option(Storage.Named) {
             (true) => "",
             (false) => show(paths),
         };
-        Some(Storage.Named(kind, abi, paths, id))
+        Some(Storage.Named(kind, abi, paths, id, payloads(ctx, t)))
     },
 }
 

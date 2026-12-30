@@ -1,6 +1,6 @@
 # Eidos 的标准库接口
 
-本页已经收录了 1.10.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
+每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在项目中运行[类型查询命令](compiler.md#从源文件运行程序)，并用 `--entry` 指定要核对的运行时函数。至于宏使用的 [`Syntax` 接口](../compiler/src/stage.eidos)，编译器已经单独定义了这些操作。
 
 [基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
 
@@ -583,7 +583,7 @@ Float.fromBits64 :: u64 -> f64
 
 [FloatFormat 模块](../stdlib/float_format.eidos)会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，`FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` 会返回 `Ok`，其中第一个字节是 `1`，其余九个字节都是 `0`。调用者已经持有两个有符号大整数时，可以将它们传给 `encodeRatio`。如果分母为零，函数就会返回 `Err(DivisionByZero)`。编码器会在确定目标精度后只舍入一次。
 
-```eidos
+```text
 FloatFormat.DivisionByZero :: FloatFormat.Error
 FloatFormat.Format :: i32 -> i32 -> i32 -> bool -> FloatFormat.Format
 FloatFormat.InvalidFormat :: FloatFormat.Error
@@ -917,6 +917,15 @@ Path.separator :: Path.Style -> Text
 
 ## 文件、并行计算与外部回调
 
+程序可以把 `File.Reader` 和 `File.Writer` 传给[同步辅助函数](files.md#如何把文件操作提取到辅助函数中)。编译器会检查具名函数对句柄的使用。调用方必须一次传入全部参数，并且不能让句柄离开文件作用域。
+
+下面的程序将从 `packet.bin` 中读取最多八个字节，然后在 `readHeader` 返回时关闭文件。
+
+```eidos
+readHeader :: (file) => File.tryReadBytes(file, 8);
+main :: () => File.tryWithRead("packet.bin", readHeader);
+```
+
 [文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
 
 [文件模块](../stdlib/file.eidos)会通过同一个句柄读取一份元数据。`metadata` 和 `modifiedTime` 会跟随符号链接。`symlinkMetadata` 会读取路径末尾的链接本身，即使目标已经被删除，程序仍能查询这个链接。`File.Metadata` 的 `size` 会用 `u64` 表示字节数，`modified` 会保存 `File.Timestamp`，`isFile`、`isDirectory` 和 `isSymlink` 会分别标明普通文件、目录和符号链接。其他类型的文件可能会让这三个字段都为假。
@@ -1047,13 +1056,33 @@ Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 ```
 
+程序可以将 `Net.Stream`、`Net.Listener` 和 `Net.Socket` 直接传给同步调用的具名函数。编译器会检查这些函数是否只在回调期间使用句柄。如果另一个任务需要执行网络操作，程序可以改用相应的 `Net.Service` 接口。
+
 [异步数据报示例](../examples/async_datagram.eidos)会通过通道传递端口号，再用 UDP 传输经过 gzip 压缩和 Base64 编码的字节。[网络示例](../examples/network.eidos)会在本机先创建监听套接字，再建立连接并交换二进制数据。套接字的生命周期会在对应的回调返回时结束。开发者可以嵌套使用这些回调，但是不能把套接字保存到普通闭包中。关闭失败时，如果回调已经返回了错误，程序就会保留原来的错误。否则程序会报告 `CloseFailed`。当前接口不解析域名，也不提供加密传输。Windows 的 MSVC 目标文件已经包含了 Winsock 导入库的链接指令。使用 MinGW 在外部链接静态库时，调用者需要为链接器添加 `-lws2_32`。
 
 ## 异步任务和通道
 
 [同步示例](parallel.md)会用 `Async.atomic` 保存计数器。交换、比较交换和加法操作都会返回修改前的值。`Async.modify` 会在互斥锁保护下运行纯函数。调用方会先通过 `Async.observe` 读取通知次数，再检查共享状态。如果条件还没有满足，调用方可以通过 `Async.waitForChange` 等待通知次数发生变化，并且在唤醒后重新检查共享状态。
 
+如果回调只应在任务期间更新共享状态，调用方可以使用[共享槽](parallel.md#共享槽何时会关闭)。`Async.withSlot` 会在回调返回时清空并关闭槽，即使返回值是 `Err`。关闭之后，`Async.modifySlot` 会直接返回 `Err(Async.Closed)`，并且不会执行更新函数。只有首次关闭槽的 `Async.closeSlot` 调用才会返回 `true`。
+
+```eidos
+main :: () {
+    (first, later) := Async.withSlot(40, slot => {
+        increment := fn() { Async.modifySlot(slot, n => (n + 1, n + 1)) };
+        (increment(), increment)
+    });
+    (first, later())
+}
+```
+
+这个示例将返回 `(Ok(41), Err(Closed))`。因为第二次调用 `increment` 时共享槽已经关闭了，所以 `Async.modifySlot` 将跳过更新函数。
+
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
+
+[1.11.0](compiler.md#我们怎样使用独立工具包)已经提供了 `Async.withResourceTask(work, release, body)`，用于管理工作线程返回的、需要显式释放的资源。程序会把任务交给 `body`。只有一次 `Async.takeResource(task, wait)` 可以成功接管结果。接管成功后，调用方将负责释放资源。在作用域内再次接管同一个已完成的结果时，调用方会收到 `Closed`。等待超时后，调用方仍然可以重试。
+
+如果调用方没有接管资源，程序就会在工作线程退出后、作用域返回前，在调用线程上执行一次 `release`。即使 `body` 返回了错误，或者工作线程在 `Async.cancelResource(task)` 请求取消后才返回资源，这条规则仍然适用。取消需要工作线程配合。任务创建失败时，程序会返回 `SpawnFailed`，并且不会调用这三个回调。
 
 `Async.withChannel` 会创建指定容量的先进先出通道。容量为零时，程序会返回 `InvalidCapacity`。`Async.close` 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。`Async.await`、`Async.send` 和 `Async.receive` 的最后一个参数会决定等待方式。[并发示例](../examples/async_tasks.eidos)演示了任务与通道的组合。
 
@@ -1065,6 +1094,9 @@ Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
 Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
 Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
 Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.withSlot :: a -> (Async.Slot(a) ->{e1} b) ->{IO.Shared, ..e1} b
+Async.modifySlot :: Async.Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Async.Error, b)
+Async.closeSlot :: Async.Slot(a) ->{IO.Shared} bool
 Async.condition :: () ->{IO.Shared} Async.Condition
 Async.observe :: Async.Condition ->{IO.Shared} u64
 Async.notifyAll :: Async.Condition ->{IO.Shared} ()
@@ -1090,6 +1122,9 @@ Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())
 Async.withChannel :: usize -> (Async.Channel(a) ->{IO} b) ->{IO} Result(Async.Error, b)
 Async.withTask :: (Async.Token ->{IO} a) -> (Async.Task(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.withResourceTask :: (Async.Token ->{IO} a) -> (a ->{IO} ()) -> (Async.ResourceTask(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.takeResource :: Async.ResourceTask(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.cancelResource :: Async.ResourceTask(a) ->{IO.Shared} bool
 ```
 
 ## 地区格式和复数规则
@@ -1279,6 +1314,8 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 宏可以用 `literalText` 和 `literalInteger` 提取文本或 `i32` 字面量。`letIn` 会引入局部绑定。依赖类型的宏可以通过 `variantsOf` 获取构造器。派生宏可以通过 `fieldRules` 读取验证规则。[宏指南](macros.md)提供了使用示例。
 
+1.11.0 已经提供了 `Syntax.matchPattern`。它生成的函数会在模式匹配失败时计算备用表达式。[`case` 的筛选示例](macros.md#怎样跳过不匹配的元素)展示了这种用法。
+
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
@@ -1303,6 +1340,7 @@ Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.letIn :: (Syntax(Expr), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.literalInteger :: Syntax(Expr) -> Option(i32)
 Syntax.literalText :: Syntax(Expr) -> Option(Text)
+Syntax.matchPattern :: (Syntax(Pattern), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
 Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))

@@ -26,6 +26,9 @@ parse :: Array(Text) -> usize -> Text -> Text -> bool -> bool ->{IO} Result(Driv
         (Some("--memory-report")) => Err(
             Driver.Failure(2, "--memory-report requires LLVM compilation")
         ),
+        (Some("--runtime-metrics" | "--runtime-copy-sites")) => Err(
+            Driver.Failure(2, "--runtime-metrics or --runtime-copy-sites requires an LLVM executable")
+        ),
         (Some(s)) if (path == "" && startsWith("-", s) == false) => parse(
             xs,
             i + 1,

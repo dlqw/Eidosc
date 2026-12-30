@@ -237,7 +237,8 @@ protocolBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result
 
 @tailrec
 untyped :: Tree.Cursor -> bool {
-    (p) if (Tree.kind(p) == Lexer.Id || peek(p) == ",") => untyped(advance(p)),
+    (p) if (Tree.kind(p) == Lexer.Number && look(p) == "..") => untyped(Tree.skip(p, 2)),
+    (p) if (Tree.kind(p) == Lexer.Id || peek(p) == "," || peek(p) == "..") => untyped(advance(p)),
     (p) => peek(p) == ")" && (look(p) == "{" || look(p) == "=>"),
 }
 

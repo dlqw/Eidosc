@@ -3,7 +3,7 @@
 pub Syntax :: union { Syntax(Array(Tree.Word), Tree.Node, Array(Tree.Fault)) }
 
 raw :: Tree.Cursor -> Array(Tree.Word) {
-    (Tree.Cursor(words, _, _, _)) => filter(
+    (Tree.Cursor(words, _, _, _, _)) => filter(
         match {
             (Tree.Word(kind, _, _, _)) => kind != Lexer.End,
         },

@@ -229,10 +229,26 @@ definitions :: Array(Text) -> Text {
     },
 }
 
+// Only a recognized stub can relinquish the scope of its original
+// definition. Match the actual metadata operand, including on a value
+// worker paired with a wrapper. Unknown attachment forms keep all nodes.
+stubScope :: Dict.Map(Text, bool) -> Text -> bool -> Dict.Map(Text, bool) {
+    (scopes, stub, retained) if (Text.contains(" !dbg !", stub)) => match (Text.split(" !dbg !", stub)) {
+        ([_, tail]) => match (Text.split(" ", tail).at(0)) {
+            (Some(id)) if (Text.startsWith(concat([id, " {\n  unreachable\n}"]), tail)) =>
+                Dict.insert(scopes, id, retained),
+            (_) => scopes,
+        },
+        (_) => scopes,
+    },
+    (scopes, _, _) => scopes,
+}
+
 // Read references only from complete bodies, globals and retained
 // declarations. Counts in comments or strings may keep an extra stub.
-// Quoted identifiers need escaping rules, so keep the complete input.
-pruned :: Text -> Text -> Set.Set(usize) -> Array(Text) -> bool -> Text {
+// Generated debug metadata refers only to numbered nodes. Quoted LLVM
+// identifiers need escaping rules, so keep the complete input for those.
+pruned :: Text -> DebugMeta.Metadata -> Set.Set(usize) -> Array(Text) -> bool -> Text {
     (prefix, suffix, keep, parts, savedStrings) if (size(parts) >= 256 && Set.size(keep) * 4 < size(parts)) => {
         choices := Array.mapIndexed(fn(i, item) {
             match (Set.contains(keep, i)) {
@@ -253,38 +269,40 @@ pruned :: Text -> Text -> Set.Set(usize) -> Array(Text) -> bool -> Text {
             ((line, None)) => Some(line),
             (_) => None,
         }, lines);
-        source := concat([Text.join("\n", active), suffix, body]);
+        source := concat([Text.join("\n", active), body]);
         match (Text.contains("@\"", source) || Text.contains(" asm ", body) ||
-            Text.contains(" asm ", suffix) || (Text.contains(" asm ", prefix) &&
+            (Text.contains(" asm ", prefix) &&
                 Text.foldLines(assembly, false, prefix))) {
-            (true) => concat([prefix, definitions(parts), suffix]),
+            (true) => concat([prefix, definitions(parts), DebugMeta.render(suffix, Dict.empty())]),
             (false) => {
                 names := Text.foldSplit(reference, Set.empty(), "@", source);
                 header := Text.join("\n", Array.filterMap(match {
                     ((_, Some(k))) if (!Set.contains(names, k)) => None,
                     ((line, _)) => Some(line),
                 }, lines));
-                kept := Array.filterMap(match {
-                    ((_, Some(k))) if (!Set.contains(names, k) &&
-                        !Set.contains(names, concat(["value.", k])) &&
-                        !Set.contains(names, concat(["worker.", k])) &&
-                        !Set.contains(names, concat(["dict.", k]))) => None,
-                    ((item, _)) => Some(item),
-                }, Array.zip(parts, choices));
-                concat([header, definitions(kept), suffix])
+                (kept, scopes) := fold(match {
+                    ((out, stubs), (item, Some(k))) => {
+                        needed := Set.contains(names, k) || Set.contains(names, concat(["value.", k])) ||
+                            Set.contains(names, concat(["worker.", k])) || Set.contains(names, concat(["dict.", k]));
+                        next := match (needed) { (true) => out.append(item), (false) => out };
+                        (next, stubScope(stubs, item, needed))
+                    },
+                    ((out, stubs), (item, None)) => (out.append(item), stubs),
+                }, ([], Dict.empty()), Array.zip(parts, choices));
+                concat([header, definitions(kept), DebugMeta.render(suffix, scopes)])
             },
         }
     },
-    (prefix, suffix, _, parts, _) => concat([prefix, definitions(parts), suffix]),
+    (prefix, suffix, _, parts, _) => concat([prefix, definitions(parts), DebugMeta.render(suffix, Dict.empty())]),
 }
 
 // A source extraction never needs the body of an unselected function.
 // Keep linkage, calling conventions, type definitions and globals intact.
 // Only shorten a complete definition with a recognized backend header.
 // The caller has already restored and checked the objects omitted here.
-pub reduce :: Text -> Text -> Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(bool) -> bool -> Text {
-    (prefix, suffix, [], chunks, _, _, _) => concat([prefix, concat(chunks), suffix]),
-    (prefix, suffix, _, chunks, _, [], _) => concat([prefix, definitions(chunks), suffix]),
+pub reduce :: Text -> DebugMeta.Metadata -> Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(bool) -> bool -> Text {
+    (prefix, suffix, [], chunks, _, _, _) => concat([prefix, concat(chunks), DebugMeta.render(suffix, Dict.empty())]),
+    (prefix, suffix, _, chunks, _, [], _) => concat([prefix, definitions(chunks), DebugMeta.render(suffix, Dict.empty())]),
     (prefix, suffix, groups, chunks, saved, required, savedStrings) => {
         selected := Array.flatMap(match {
             ((g, true)) => indices(g),
@@ -330,13 +348,37 @@ certificates :: Text -> Array(Group) -> Array((Text, Text)) -> Array(Text) -> Ar
     },
 }
 
-pub keys :: Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(Text) -> Array(Text) {
-    (groups, chunks, saved, data) => {
+// LLVM keeps DISubprogram, local variables and locations with the
+// defining function. Unknown symbols, shared types, files and module
+// flags remain part of every certificate. Include serialized node numbers
+// so a change of numbering never silently changes a reference.
+debugKeys :: Array(Group) -> Array((Text, Text)) -> Array(Text) -> Array((Text, Text)) -> Array(Text) {
+    (groups, rows, data, []) => certificates(context(groups, rows, data), groups, rows, data),
+    (groups, rows, data, scopes) => {
+        symbols := Items.set(Array.flatMap(names, groups));
+        (owned, shared) := Array.partition(match {
+            ((name, _)) => name != "" && Set.contains(symbols, name),
+        }, scopes);
+        table := fold(match {
+            (m, (name, stamp)) => Dict.insert(m, name, concat([Dict.get(m, name) orelse "", stamp])),
+        }, Dict.empty(), owned);
+        common := hash([context(groups, rows, data), hash(map(match { ((_, d)) => d }, shared))]);
+        base := certificates(common, groups, rows, data);
+        offset := size(base) - size(groups);
+        local := map(match {
+            ((key, g)) => hash([key, hash(map(name => Dict.get(table, name) orelse "", names(g)))]),
+        }, Array.zip(Array.drop(offset, base), groups));
+        Items.concat(Array.take(offset, base), local)
+    },
+}
+
+pub keys :: Array(Group) -> Array(Text) -> Array((Text, Text)) -> Array(Text) -> Array((Text, Text)) -> Array(Text) {
+    (groups, chunks, saved, data, scopes) => {
         rows := match (size(saved) == size(chunks)) {
             (true) => saved,
             (false) => map(index, chunks),
         };
-        certificates(context(groups, rows, data), groups, rows, data)
+        debugKeys(groups, rows, data, scopes)
     },
 }
 
@@ -360,4 +402,116 @@ pub related :: Array(Group) -> Array((Text, Text)) -> Array(Group) -> Array((Tex
     (before, prior, groups, rows, data) if (commonChunks(before, prior) == commonChunks(groups, rows)) =>
         certificates(context(before, prior, data), groups, rows, data),
     (_, _, _, _, _) => [],
+}
+
+// Only whole executables have a closed set of entry points. Work on
+// complete definitions emitted by this backend, not arbitrary LLVM IR.
+// The startup code, exports, constants and unrecognized fragments are
+// roots. A pointer in a global, a destructor or an adapter is just as
+// much a dependency as a direct call. Keep the original emission order.
+generated :: Text -> bool {
+    (s) => Text.startsWith("native.", s) || Text.startsWith("gen.", s) ||
+        Text.startsWith("value.", s) || Text.startsWith("worker.", s),
+}
+
+symbol :: Text -> Option(Text) {
+    (s) if (generated(s)) => Text.slice(s, 0, endName(Text.bytes(s), 0)),
+    (_) => None,
+}
+
+ambiguous :: Text -> bool {
+    (s) => Text.contains("@\"", s) || Text.contains("module asm", s) ||
+        (Text.contains(" asm ", s) && Text.foldLines(assembly, false, s)),
+}
+
+// Shared workers can be followed by a one-line dictionary and a
+// separate function. Keep the dictionary as a root even when nobody
+// needs the wrapper, including its references to indirect callees.
+section :: Text -> Array(Text) {
+    (s) if (Text.startsWith("@dict.", s)) => match (Text.split("\ndefine internal ", s)) {
+        ([table, body]) if (!Text.contains("\n", table)) =>
+            [concat([table, "\n"]), concat(["define internal ", body, "\n}\n"])],
+        (_) => [concat([s, "\n}\n"])],
+    },
+    (s) => [concat([s, "\n}\n"])],
+}
+
+// A chunk may contain both an ABI wrapper and a private worker.
+sections :: Text -> Array(Text) {
+    (s) if ((Text.startsWith("define internal ", s) || Text.startsWith("@dict.", s)) &&
+        Text.endsWith("\n}\n", s)) => {
+        parts := Text.split("\n}\n", s);
+        match (size(parts) > 2 && parts.at(size(parts) - 1) == Some("")) {
+            (true) => Array.flatMap(section, Array.take(size(parts) - 1, parts)),
+            (false) if (Text.startsWith("@dict.", s) && size(parts) == 2 && parts.at(1) == Some("")) =>
+                section(parts.at(0) orelse ""),
+            (false) => [s],
+        }
+    },
+    (s) => [s],
+}
+
+privateName :: Text -> Array(Text) -> Option(Text) {
+    (text, tokens) if (Text.startsWith("define internal ", text) && Text.endsWith("\n}\n", text)) => {
+        head := tokens.at(0)?;
+        tail := tokens.at(1)?;
+        name := symbol(tail)?;
+        match (!Text.contains("\n", head) && Text.startsWith(concat([name, "("]), tail) &&
+            !Text.contains(" comdat", text) && !Text.contains(" section ", text)) {
+            (true) => Some(name),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+Edges :: alias Dict.Map(Text, Array(Text));
+
+@tailrec
+reachable :: Edges -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
+    (_, seen, Nil) => seen,
+    (graph, seen, Cons(name, rest)) if (Set.contains(seen, name)) => reachable(graph, seen, rest),
+    (graph, seen, Cons(name, rest)) => {
+        children := Dict.get(graph, name) orelse [];
+        reachable(graph, Set.insert(seen, name), fold(fn(work, ref) { Cons(ref, work) }, rest, children))
+    },
+}
+
+pub whole :: Text -> Array(Text) -> Text -> (Text, usize, usize) {
+    (prefix, chunks, suffix) if (ambiguous(prefix) || ambiguous(suffix) || Array.any(ambiguous, chunks)) =>
+        (concat([prefix, concat(chunks), suffix]), 0, 0),
+    (prefix, chunks, suffix) => {
+        parts := Array.flatMap(sections, chunks);
+        // Split once at symbol boundaries. Include every occurrence,
+        // including functions used only as data or in a constant expression.
+        nodes := map(fn(text) {
+            tokens := Text.split("@", text);
+            match (privateName(text, tokens)) {
+                (Some(key)) => (key, Array.filterMap(symbol, Array.drop(2, tokens))),
+                (None) => ("", []),
+            }
+        }, parts);
+        graph := fold(match {
+            (xs, ("", _)) => xs,
+            (xs, (name, refs)) => Dict.insert(xs, name, refs),
+        }, Dict.empty(), nodes);
+        fixed := Array.filterMap(match {
+            ((s, ("", _))) => Some(s),
+            (_) => None,
+        }, Array.zip(parts, nodes));
+        roots := concat([prefix, concat(fixed), suffix]);
+        work := Text.foldSplit(match {
+            (todo, tail) => match (symbol(tail)) {
+                (Some(name)) => Cons(name, todo),
+                (None) => todo,
+            },
+        }, Nil, "@", roots);
+        seen := reachable(graph, Set.empty(), work);
+        (kept, removed, bytes) := fold(match {
+            ((xs, n, count), (s, (key, _))) if (key != "" && !Set.contains(seen, key)) =>
+                (xs, n + 1, count + Text.byteLength(s)),
+            ((xs, n, count), (s, _)) => (xs.append(s), n, count),
+        }, ([], 0, 0), Array.zip(parts, nodes));
+        (concat([prefix, concat(kept), suffix]), removed, bytes)
+    },
 }

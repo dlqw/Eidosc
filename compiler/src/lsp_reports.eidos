@@ -41,7 +41,7 @@ end :: Array(u8) -> usize -> usize {
 
 related :: Editor.Documents -> Array(Project.Unit) -> Driver.Related -> Option(Text) {
     (docs, files, Driver.Related(path, at, last, msg, _)) => {
-        unit := Array.find(u => Editor.file(u) == path, files)?;
+        unit := Array.find(u => Project.unitPath(u) == path, files)?;
         location := Rpc.object(
             [
                 ("uri", Text.jsonString(Editor.url(docs, path))),
@@ -103,7 +103,7 @@ issue :: Editor.Documents -> bool -> Text -> Array(Project.Unit) -> Reports -> D
             add(items, path, diagnostic(notes, Editor.doc(unit), at, last, code, msg))
         },
         (None) => problem(items, path, msg),
-    }(Array.find(u => Editor.file(u) == path, files)),
+    }(Array.find(u => Project.unitPath(u) == path, files)),
     (_, _, root, _, items, error) => problem(items, root, Driver.describe(error)),
 }
 
@@ -176,7 +176,7 @@ clear :: Published -> Array(Text) -> Text -> Array(Text) {
 pub refresh :: Editor.Documents -> Editor.Sessions -> Published ->{IO} (Published, Array(Text)) {
     (Editor.Documents(edits, labels, links, items), Editor.Sessions(projects), Published(old)) => {
         docs := Editor.Documents(edits, labels, links, items);
-        files := Dict.keys(items);
+        files := Editor.localFiles(docs);
         initial := Reports(fold(fn(m, k) { Dict.insert(m, k, []) }, Dict.empty(), files));
         match {
             (Reports(reports)) => {

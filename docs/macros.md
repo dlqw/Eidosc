@@ -70,6 +70,62 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 
 [宏展开器](../compiler/src/expand.eidos)会为模板引入的每个局部绑定分配独立的标识，并且会在定义模块中解析自由名称。插入的 `$x` 会保留调用方的作用域。因此，示例中的两个 `saved` 会分别指向模板的局部绑定和调用方的局部绑定。
 
+## 视图怎样判断上次的结果能否复用
+
+[1.11.0 编译器](compiler.md#我们怎样使用独立工具包)已经提供了 `@tracked` 和 `@trackedExplain`。`@tracked(view)` 会根据视图读取的字段生成一个检查函数。我们先用原模型计算视图，再把新模型传给检查函数。
+
+```text
+Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
+
+view :: Player -> Text {
+    (m) => match (m.lyrics) {
+        (true) => m.line,
+        (false) => m.title,
+    },
+}
+
+main :: () {
+    render := @tracked(view);
+    first := Player(false, "Song", "Line", 3);
+    (title, valid) := render(first);
+    next := first with { line = "Next", seconds = 4 };
+    (title, valid(next), valid(next with { lyrics = true }))
+}
+```
+
+这段程序会返回 `("Song", true, false)`。因为第一次调用只读取了 `lyrics` 和 `title`，所以更新歌词和进度后，标题仍然可以复用。程序切换到歌词时，检查函数会返回 `false`。应用需要重新调用 `render`，并且同时保存新的结果和检查函数。下一次检查就会使用歌词分支读取的字段。
+
+开发者可以传入单参数的纯函数或匿名函数。如果我们把上例中的 `m.title` 改成 `caption(m)`，并且定义了 `caption :: Player -> Text { (m) => m.title }`，那么检查函数仍然会在播放进度变化后返回 `true`。
+
+编译器会跟踪部分参数齐全、定义可见并且没有副作用的辅助函数。如果递归调用、动态调用或无法比较的字段让编译器无法确定依赖，检查函数就会返回 `false`。应用仍然可以重新计算视图。
+
+### 怎样定位视图重新计算的原因
+
+开发者可以将上例中的 `main` 换成下面的函数，查看哪些字段使上次的结果失效。
+
+```text
+main :: () {
+    first := Player(false, "Song", "Line", 3);
+    (_, explain) := @trackedExplain(view)(first);
+    (explain(first with { seconds = 4 }), explain(first with { title = "New" }))
+}
+```
+
+第一次检查会返回空数组，表示视图可以复用上次的结果。第二次检查会报告 `title` 的变化。每条记录会依次给出字段路径、原因、文件路径、行号和列号。行号和列号都从 1 开始。如果编译器无法确定依赖，检查函数就会说明需要重新计算的原因，此时字段路径可能为空。因为解释信息会包含源码路径，所以只需要布尔结果的程序可以继续使用 `@tracked`。
+
+## 怎样跳过不匹配的元素
+
+使用[1.11.0 编译器](compiler.md#我们怎样使用独立工具包)时，我们可以在 `@collect` 的生成器中用 `case` 筛选匹配的元素。如果我们正在使用 1.10.0，就可以改用 `Array.filterMap` 和 `match`。
+
+```eidos
+main :: () {
+    tracks := [Some(1), None, Some(3)];
+    @collect{ case Some(track) <- tracks; if track > 1; track }
+}
+```
+
+这段程序会返回 `[3]`。因为 `None` 没有匹配到 `Some(track)`，所以程序会跳过这个元素的后续子句。普通生成器仍然要求模式能匹配每个元素。省略 `case` 后，编译器会报告 `E102`。
+
 ## 如何扩展局部语法
 
 [解析器](../compiler/src/lexer.eidos)会检查 `@name{...}` 中的分隔符是否配对，并且会保留词法单元的源码位置。宏会通过 `Syntax(Tokens)` 接收这段输入，并且必须返回 `Syntax(Expr)`。下表列出了[示例](../examples/syntax.eidos)和[标准库](../stdlib/syntax.eidos)可以使用的操作。
@@ -85,10 +141,11 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 | `Syntax.lambda(name, body)` | 求值器会使用传入的标识符为匿名函数引入一个参数。 |
 | `Syntax.parsePattern(input)` | 1.6.0 的解析器会把完整的词法树解析成 `Syntax(Pattern)`，并且会拒绝多余的词法单元。 |
 | `Syntax.bindPattern(pattern, body)` | 1.6.0 的求值器会构造一个接收单个参数的匿名函数。模式中的名字会在函数体中生效。 |
+| `Syntax.matchPattern((pattern, body), fallback)` | 1.11.0 的求值器会构造单参数函数。匹配成功时，函数会用绑定的名字计算 `body`。匹配失败时，函数会计算 `fallback`。 |
 
 因为 `@pair` 只会在最外层分割输入，所以 `@do` 内部的分号会被保留。随后，[标准库中的顺序绑定宏](../stdlib/syntax.eidos)会收集绑定行，再从最后一行开始构造 `bind` 调用。运行时，具体的协议实现会决定是否执行后续计算。
 
-在 1.6.0 中，[标准库](../stdlib/syntax.eidos)已经用这两个接口处理了 `<-` 和 `:=` 左侧的模式。`@do` 会用 `<-` 取出成功的值，`@collect` 会用 `<-` 逐个访问集合元素。两个宏都会用 `:=` 保存普通表达式的结果。程序每次执行到这个绑定时只会计算一次右侧表达式，绑定的名字会在后续子句中生效。
+在 1.6.0 中，[标准库](../stdlib/syntax.eidos)已经用 `Syntax.parsePattern` 和 `Syntax.bindPattern` 处理了 `<-` 和 `:=` 左侧的模式。`@do` 会用 `<-` 取出成功的值，`@collect` 会用 `<-` 逐个访问集合元素。两个宏都会用 `:=` 保存普通表达式的结果。程序每次执行到这个绑定时只会计算一次右侧表达式，绑定的名字会在后续子句中生效。
 
 ```eidos
 main :: () {
@@ -99,7 +156,7 @@ main :: () {
 }
 ```
 
-这段程序会返回 `([9], Some(5))`。因为[绑定协议](../src/prelude.eidos)会保留回调的效应，所以我们可以在 `@do` 的成功分支中执行输出操作。如果前一步返回了 `None` 或 `Err`，程序就会跳过后面的绑定。可能失败的模式仍然需要程序员用 `match` 指明处理方式。
+这段程序会返回 `([9], Some(5))`。因为[绑定协议](../src/prelude.eidos)会保留回调的效应，所以我们可以在 `@do` 的成功分支中执行输出操作。如果前一步返回了 `None` 或 `Err`，程序就会跳过后面的绑定。在 `@do` 中，开发者仍然需要用 `match` 处理可能失败的模式。
 
 说到错误定位，如果我们在[玩家示例](../examples/pattern_bindings.eidos)中把 `p.name` 写成了 `p.nmae`，编译器就会标出 `nmae`。如果我们把整数 `p.score` 直接用作筛选条件，编译器就会标出 `p.score`，并且会说明这里需要布尔值。两种诊断都会保留宏展开的位置。
 

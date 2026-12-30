@@ -1,8 +1,12 @@
+pub Options :: union { Options(width: usize, indent: usize, gap: usize, align: bool) }
+
+pub defaults :: () -> Options { () => Options(100, 4, 12, true) }
+
 // The original tokens retain their spelling, including quoted strings and comments.
-// Group widths count Unicode scalars. Byte offsets are only used when slicing.
+// Group widths use display columns. Byte offsets are only used when slicing.
 Group :: union { Group(width: usize, force: bool, effect: bool, attribute: bool) }
 
-Piece :: union { Piece(Text, bool, bool, Option(Group)) }
+Piece :: union { Piece(Text, usize, bool, Option(Group)) }
 
 Open :: union {
     Open(
@@ -34,6 +38,11 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     ("..", "}") => true,
+    (p, ".") if (contains(p, [
+        ",", "=", ":=", "=>", "&&", "||", "orelse", "==", "!=", ">", "<", ">=", "<=",
+        "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "{", ";"
+    ])) => true,
+    (p, "..") if (p != "" && Array.all(c => c >= 48 && c <= 57, Text.bytes(p))) => false,
     (p, t) if (
         contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
             t,
@@ -54,7 +63,7 @@ spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, _, b, _, _)) => {
         unary := t == "!" || t == "-" && Option.isSome(@staticIndex{
             p; "", "(", "[", "{", ",", ";", ":=", "=", "=>", "<-", "orelse", "!", "&&", "||",
-            "+", "-", "*", "/", "%", "==", "!=", ">", "<", ">=", "<="
+            "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "==", "!=", ">", "<", ">=", "<="
         });
         dot := b && t == ".";
         Spacing(t, unary, t == "forall" || (b && dot == false), dot, end)
@@ -74,11 +83,11 @@ before :: Array(Piece) -> usize -> usize -> Text {
     (xs, i, n) => at(xs, i - n),
 }
 
-inside :: List(Open) -> usize -> Text -> bool -> (List(Open), bool) {
-    (Nil, _, _, space) => (Nil, space),
-    (Cons(Open(o, col, brace, force, effect, attr, arms), tail), i, t, space) => {
+inside :: List(Open) -> usize -> Text -> bool -> bool -> (List(Open), bool) {
+    (Nil, _, _, space, _) => (Nil, space),
+    (Cons(Open(o, col, brace, force, effect, attr, arms), tail), i, t, space, vertical) => {
         arm := arms || t == "=>";
-        hard := startsWith("//", t) || t == ";" || (t == "," && brace && effect == false && arm);
+        hard := (vertical && !effect && !closing(t)) || startsWith("//", t) || t == ";" || (t == "," && brace && effect == false && arm);
         pad := space && (effect && (i == o + 1 || t == "}")) == false;
         (Cons(Open(o, col, brace, force || hard, effect, attr, arm), tail), pad)
     },
@@ -105,17 +114,21 @@ finishGroup :: Array(Piece) -> List(Open) -> usize -> Result(Text, Measure) {
     },
 }
 
-measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
+measure :: Measure -> Text -> usize -> bool -> Result(Text, Measure) {
     (Measure(parts, stack, col, afterEffect), t, newline, space) => {
         i := size(parts);
-        (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "("));
+        prev := before(parts, i, 1);
+        prior := before(parts, i, 2);
+        test := prev == "is" && (closing(prior) || prior == "?" || Text.endsWith("\"", prior) ||
+            (wordEnd(prior) && !contains(prior, ["if", "match", "orelse"])));
+        (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "(") ||
+            (test && (t == "(" || t == "[")), newline > 0 && contains(prev, ["(", "[", "{", ","]));
         start := match {
             (true) => col + 1,
             (false) => col,
         }(pad);
-        next := start + Text.scalarCount(t);
-        named := before(parts, i, 2) == "@";
-        prev := before(parts, i, 1);
+        next := start + FormatAlign.width(t);
+        named := prior == "@";
         piece := Piece(t, newline, pad && (named && t == "{") == false, None);
         xs := parts.append(piece);
         match {
@@ -141,7 +154,7 @@ accumulate :: Text -> (Spacing, Measure) -> Lexer.Token -> Result(Text, (Spacing
     (_, state, Lexer.Token(Lexer.End, _, _)) => Ok(state),
     (src, (Spacing(p, u, b, a, last), acc), Lexer.Token(_, start, end)) => {
         t := Text.slice(src, start, end) orelse "";
-        newline := Text.contains("\n", Text.slice(src, last, start) orelse "");
+        newline := Text.splitCount("\n", Text.slice(src, last, start) orelse "") - 1;
         space := a || (u == false && separate(p, t));
         Ok((spacing(t, end, Spacing(p, u, b, a, last)), measure(acc, t, newline, space)?))
     },
@@ -149,40 +162,34 @@ accumulate :: Text -> (Spacing, Measure) -> Lexer.Token -> Result(Text, (Spacing
 
 Layout :: union { Layout(Array(Text), usize, usize, usize) }
 
-@tailrec
-indentation :: usize -> Array(u8) -> Text {
-    (0, spaces) => Text.fromBytes(spaces) orelse "",
-    (n, spaces) => indentation(n - 1, spaces.append(32)),
-}
-
-emit :: Layout -> Text -> bool -> (Array(Text), usize) {
-    (Layout(out, col, indent, breaks), t, space) => {
+emit :: usize -> Layout -> Text -> bool -> (Array(Text), usize) {
+    (step, Layout(out, col, indent, breaks), t, space) => {
         (padded, start) := match {
             (n) if (n > 0 && size(out) > 0) => {
                 lines := match {
                     (1) => "\n",
                     (_) => "\n\n",
                 }(n);
-                (out.append(lines).append(indentation(indent * 4, [])), indent * 4)
+                (out.append(lines).append(FormatAlign.spaces(indent * step)), indent * step)
             },
             (_) if (space && col > 0) => (out.append(" "), col + 1),
             (_) => (out, col),
         }(breaks);
-        (padded.append(t), start + Text.scalarCount(t))
+        (padded.append(t), start + FormatAlign.width(t))
     },
 }
 
-comment :: Layout -> Text -> bool -> Layout {
-    (Layout(out, col, indent, breaks), t, newline) => {
+comment :: usize -> Layout -> Text -> usize -> Layout {
+    (step, Layout(out, col, indent, breaks), t, newline) => {
         lines := match {
             (0) => 1,
             (n) => n,
         }(breaks);
         (beforeLines, afterLines) := match {
-            (true) => (lines, 1),
+            (true) => (match (newline > 1) { (true) => 2, (false) => lines }, 1),
             (false) => (0, lines),
-        }(newline);
-        (next, width) := emit(Layout(out, col, indent, beforeLines), t, true);
+        }(newline > 0);
+        (next, width) := emit(step, Layout(out, col, indent, beforeLines), t, true);
         Layout(next, width, indent, afterLines)
     },
 }
@@ -232,29 +239,36 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
     },
 }
 
-place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
+place :: Options -> Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
     Layout,
     List((Group, bool))
 ) {
-    (_, _, layout, stack, Piece(t, n, _, _)) if (startsWith("//", t)) => (
-        comment(layout, t, n),
+    (Options(_, step, _, _), _, _, layout, stack, Piece(t, n, _, _)) if (startsWith("//", t)) => (
+        comment(step, layout, t, n),
         stack
     ),
-    (parts, i, Layout(out, col, indent, breaks), stack, Piece(t, _, space, group)) => {
+    (Options(columns, step, _, _), parts, i, Layout(out, col, indent, breaks), stack, Piece(t, original, space, group)) => {
         (tail, dedent, attr, effect) := pop(stack, closing(t));
         (depth, lines) := match {
             (true) => (indent - 1, 1),
+            (false) if (breaks > 0 && original > 1) => (indent, 2),
+            (false) if (breaks == 2 && original <= 1 && before(parts, i, 1) == ";" &&
+                (at(parts, i + 1) == "::" || (t == "pub" && at(parts, i + 2) == "::"))) => (indent, 1),
             (false) => (indent, breaks),
         }(dedent);
-        (nextOut, width) := emit(Layout(out, col, depth, lines), t, space);
+        (nextOut, width) := emit(step, Layout(out, col, depth, lines), t, space);
         next := at(parts, i + 1);
         decl := next == "pub" || next == "@" || at(parts, i + 2) == "::";
         directive := decl || next == "impl" || next == "extern";
-        after := lineEnd(tail, t, next, before(parts, i, 1) == "@", decl, directive, attr, effect);
+        after := match (t == "}" && !dedent && !effect && (at(parts, i + 2) == "::" ||
+            (next == "pub" && at(parts, i + 3) == "::"))) {
+            (true) => 1,
+            (false) => lineEnd(tail, t, next, before(parts, i, 1) == "@", decl, directive, attr, effect),
+        };
         match {
             (Some(Group(length, force, row, attribute))) => {
                 broken := force || (
-                    row == false && width + length - 1 > 100 && closing(next) == false
+                    row == false && width + length - 1 > columns && closing(next) == false
                 );
                 frame := (Group(length, force, row, attribute), broken);
                 result := match {
@@ -269,22 +283,34 @@ place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
 }
 
 @tailrec
-render :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Text {
-    (parts, i, layout, stack) => match {
+render :: Options -> Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Text {
+    (opts, parts, i, layout, stack) => match {
         (None) => match {
-            (Layout(out, _, _, _)) if (size(out) > 0) => Text.concat(out.append("\n")),
+            (Layout(out, _, _, _)) if (size(out) > 0) => FormatAlign.finish(opts.align, opts.width, opts.gap, out.append("\n")),
             (_) => "",
         }(layout),
         (Some(piece)) => {
-            (updated, frames) := place(parts, i, layout, stack, piece);
-            render(parts, i + 1, updated, frames)
+            (updated, frames) := place(opts, parts, i, layout, stack, piece);
+            render(opts, parts, i + 1, updated, frames)
         },
     }(Array.get(parts, i)),
 }
 
-validate :: Source.Buffer -> Result(Driver.Failure, ()) {
-    (src) => {
-        tokens := Lexer.scan(src)?;
+// The ordinary parser elides comments and expands interpolated strings.
+// In their absence the formatter has already produced the parser's tokens.
+special :: Array(u8) -> Lexer.Token -> bool {
+    (bytes, Lexer.Token(Lexer.Quoted, i, _)) => Array.get(bytes, i) == Some(102),
+    (bytes, Lexer.Token(Lexer.Symbol, i, j)) if (j >= i + 2) =>
+        Array.get(bytes, i) == Some(47) && Array.get(bytes, i + 1) == Some(47),
+    (_, _) => false,
+}
+
+pub validate :: Source.Buffer -> Array(Lexer.Token) -> Result(Driver.Failure, ()) {
+    (src, original) => {
+        tokens := match (Array.any(special(src.bytes), original)) {
+            (true) => Lexer.scan(src),
+            (false) => Ok(original),
+        }?;
         match {
             (Ok(_)) => Ok(()),
             (Err(Tree.Fault(atByte, code, msg))) => Err(Source.issue(src, atByte, code, msg)),
@@ -313,19 +339,45 @@ tokenText :: Text -> Lexer.Token -> Option(Text) {
 }
 
 pub source :: Source.Buffer -> Result(Driver.Failure, Text) {
-    (Source.Buffer(path, text, bytes, lines)) => {
+    (src) => withOptions(src, defaults()),
+}
+
+// A range edit needs both positions of each verified token. Keep comments
+// and interpolated strings intact for the comparison and the edit pass.
+pub Verified :: union {
+    Verified(original: Array(Lexer.Token), after: Source.Buffer, output: Array(Lexer.Token))
+}
+
+pub verifyTokens :: Source.Buffer -> Options -> Array(Lexer.Token) -> Result(Driver.Failure, Verified) {
+    (Source.Buffer(path, text, bytes, lines), options, original) => {
         src := Source.Buffer(path, text, bytes, lines);
-        validate(src)?;
-        parts := Result.mapError(failure(src), pieces(text, Lexer.withComments(src)?))?;
-        output := render(parts, 0, Layout([], 0, 0, 0), Nil);
-        formatted := Source.fromText(path, output);
-        spellings := Array.filterMap(tokenText(output), Lexer.withComments(formatted)?);
-        match {
-            (true) => {
-                validate(formatted)?;
-                Ok(output)
+        validate(src, original)?;
+        parts := Result.mapError(failure(src), pieces(text, original))?;
+        output := render(options, parts, 0, Layout([], 0, 0, 0), Nil);
+        match (text == output) {
+            (true) => Ok(Verified(original, src, original)),
+            (false) => {
+                formatted := Source.fromText(path, output);
+                tokens := Lexer.withComments(formatted)?;
+                spellings := Array.filterMap(tokenText(output), tokens);
+                match (map(spelling, parts) == spellings) {
+                    (true) => Ok(()),
+                    (false) => Err(failure(src, "formatting changed source tokens")),
+                }?;
+                validate(formatted, tokens)?;
+                Ok(Verified(original, formatted, tokens))
             },
-            (false) => Err(failure(src, "formatting changed source tokens")),
-        }(map(spelling, parts) == spellings)
+        }
+    },
+}
+
+pub verify :: Source.Buffer -> Options -> Result(Driver.Failure, Verified) {
+    (src, options) => verifyTokens(src, options, Lexer.withComments(src)?),
+}
+
+pub withOptions :: Source.Buffer -> Options -> Result(Driver.Failure, Text) {
+    (src, options) => {
+        result := verify(src, options)?;
+        Ok(result.after.text)
     },
 }

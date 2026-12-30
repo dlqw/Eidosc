@@ -28,7 +28,7 @@ validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
         (Some("--locked" | "--offline")) => validate(method, args, i + 1),
         (Some("--changed" | "--fail-fast" | "--list")) if (method == "eidos/test") =>
             validate(method, args, i + 1),
-        (Some("--incremental" | "--adaptive" | "--standalone" | "--debug" | "--scalar" |
+        (Some("--incremental" | "--adaptive" | "--standalone" | "--debug" | "-g" | "--scalar" |
             "--no-incremental" | "--no-cache" | "--native" | "--entry-only" | "--freestanding" |
             "--no-node-reuse")) if (method == "eidos/build") => validate(method, args, i + 1),
         (Some("--timings")) => validate(method, args, i + 1),
@@ -36,7 +36,7 @@ validate :: Text -> Array(Text) -> usize -> Result(Text, ()) {
             validate(method, args, i + 1),
         (Some(flag)) if (
             (method == "eidos/build" && contains(flag, [
-                "--emit", "--target", "--entry", "--specialization-budget", "--runtime-object", "--link"
+                "--emit", "--target", "--entry", "--specialization-budget", "--opt-level", "--codegen-units", "--runtime-object", "--link"
             ])) || (method == "eidos/test" && contains(flag, ["--exact", "--filter"])) ||
             (method != "eidos/check" && flag == "--cache-dir")
         ) => match (args.at(i + 1)) {
@@ -73,9 +73,9 @@ options :: Text -> Json.Value ->{IO} Result(Text, Options) {
 }
 
 valid :: Editor.Documents -> Project.Unit -> Result(Text, ()) {
-    (docs, unit) => match (Editor.buffer(docs, Editor.file(unit))) {
-        (Some(Editor.Buffer(_, _, doc))) if (LspText.text(doc) != Editor.source(unit).text) =>
-            Err(concat(["save the open document before running this request: ", Editor.file(unit)])),
+    (docs, unit) => match (Editor.buffer(docs, Project.unitPath(unit))) {
+        (Some(Editor.Buffer(_, _, doc))) if (LspText.text(doc) != Project.unitSource(unit).text) =>
+            Err(concat(["save the open document before running this request: ", Project.unitPath(unit)])),
         (_) => Ok(()),
     },
 }
@@ -152,27 +152,6 @@ respond :: Option(u64) -> Options -> Array(Text) -> Editor.Snapshot -> NativePro
     },
 }
 
-// Protect open workspaces from eviction, while bounding the number of
-// inactive projects a long-lived command client can accumulate.
-remember :: Array(Text) -> Editor.Sessions -> Text -> Editor.Snapshot -> Editor.Sessions {
-    (open, Editor.Sessions(items), path, snapshot) => {
-        stale := fn(k) {
-            match (Dict.get(items, k)) {
-                (Some(Ok(project))) => !Array.any(file => Editor.includes(file, project), open),
-                (_) => true,
-            }
-        };
-        trimmed := match (size(items) >= 4 && !items.contains(path)) {
-            (true) => match (Array.find(stale, Dict.keys(items))) {
-                (None) => items,
-                (Some(k)) => Dict.remove(items, k),
-            },
-            (false) => items,
-        };
-        Editor.Sessions(Dict.insert(trimmed, path, Ok(snapshot)))
-    },
-}
-
 // Do not read a large native snapshot for a whole-object hit. After a
 // check-only edit the new source is already current but its native pass
 // is still pending. Hints are local to one project and argument list.
@@ -204,18 +183,21 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                     (old, Rpc.reply(id, answer(start, "error", 0, (0, 0), 1, [error], [])))
                 },
                 (Ok(project)) => {
-                    open := Dict.keys(buffers);
+                    open := Editor.localFiles(docs);
                     timed := contains("--timings", request.args);
-                    incremental := method == "eidos/build" && !contains("--no-cache", request.args) &&
-                        Items.overlap(request.args, ["--incremental", "--adaptive"]);
-                    guide := match (incremental) {
+                    debug := Items.overlap(request.args, ["--debug", "-g"]);
+                    incremental := method == "eidos/build" &&
+                        !Items.overlap(request.args, ["--no-cache", "--no-incremental"]) &&
+                        (contains("--incremental", request.args) || (!debug && contains("--adaptive", request.args)));
+                    guide := match (incremental && !debug) {
                         (true) => hint(old, request, project),
                         (false) => None,
                     };
                     (snapshot, loaded) := NativeProof.prefetch(BuildTime.start(timed), guide, fn() {
                         checked := Editor.prepare(timed, old, request.path, project);
                         match (incremental) {
-                            (true) => Editor.native(timed, contains("--cache-stats", request.args), checked),
+                            (true) if (debug) => Editor.native(timed, Incremental.DebugEvidence, checked),
+                            (true) => Editor.native(timed, Incremental.OptimizeCalls(contains("--cache-stats", request.args)), checked),
                             (false) => checked,
                         }
                     });
@@ -225,7 +207,7 @@ pub dispatch :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Valu
                             Editor.Snapshot(source, checked, rev with { hint = Some((request.args, key)) }),
                         (_, _) => snapshot,
                     };
-                    next := remember(open, old, request.path, stored);
+                    next := Editor.remember(open, old, request.path, stored);
                     (next, Rpc.reply(id, result))
                 },
             },

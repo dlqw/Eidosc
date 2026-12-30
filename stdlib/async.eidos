@@ -20,6 +20,39 @@ Async :: module {
     pub modify :: Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b {
         (Protected(cell), f) => change(cell, f),
     }
+    // A slot may outlive its scope through another task or a saved closure.
+    // Clearing the value also breaks references from it back to this slot.
+    pub withSlot :: a -> (Slot(a) ->{e} b) ->{IO.Shared, ..e} b {
+        (initial, body) => {
+            slot := Slot(create(Some(initial)));
+            result := body(slot);
+            _ := closeSlot(slot);
+            result
+        },
+    }
+    // Check and replace under one lock. A concurrent close either waits
+    // for the update to finish or prevents the callback from running.
+    pub modifySlot :: Slot(a) -> (a -> (a, b)) ->{IO.Shared} Result(Error, b) {
+        (Slot(cell), update) => change(
+            cell,
+            match {
+                (None) => (None, Err(Closed)),
+                (Some(value)) => {
+                    (next, result) := update(value);
+                    (Some(next), Ok(result))
+                },
+            }
+        ),
+    }
+    pub closeSlot :: Slot(a) ->{IO.Shared} bool {
+        (Slot(cell)) => change(
+            cell,
+            match {
+                (None) => (None, false),
+                (Some(_)) => (None, true),
+            }
+        ),
+    }
     pub condition :: () ->{IO.Shared} Condition {
         () => Event(create(0)),
     }
@@ -181,6 +214,37 @@ Async :: module {
                 )
             }
         ),
+    }
+    // The worker publishes the resource before it signals completion.
+    // Cancelling a Task only discards its unit result. The mailbox survives
+    // until fork joins, including when cancellation won the race.
+    pub withResourceTask :: (Token ->{IO} a) -> (a ->{IO} ()) ->
+        (ResourceTask(a) ->{IO} b) ->{IO} Result(Error, b) {
+        (work, release, body) => {
+            slot := mutex(None);
+            result := withTask(
+                fn(token) {
+                    value := work(token);
+                    modify(slot, _ => (Some(value), ()))
+                },
+                task => body(ResourceJob(task, slot))
+            );
+            // Run user code on the owner thread, outside the mutex.
+            _ := match (modify(slot, value => (None, value))) {
+                (Some(value)) => release(value),
+                (None) => (),
+            };
+            result
+        },
+    }
+    pub cancelResource :: ResourceTask(a) ->{IO.Shared} bool {
+        (ResourceJob(task, _)) => cancel(task),
+    }
+    pub takeResource :: ResourceTask(a) -> Wait ->{IO} Result(Error, a) {
+        (ResourceJob(task, slot), wait) => {
+            _ := await(task, wait)?;
+            Option.toResult(Closed, modify(slot, value => (None, value)))
+        },
     }
     pub runFor :: u64 -> (Token ->{IO} a) ->{IO} Result(Error, a) {
         (ms, work) => Result.flatten(withTask(work, task => await(task, ForMillis(ms)))),

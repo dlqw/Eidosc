@@ -25,7 +25,7 @@ parse :: Dict.Map(Text, Parsed) -> Project.Unit -> Result(Driver.Failure, (Parse
 
 Base :: union {
     Base(Names.Index, Array(Library.Decl), Array(Library.Decl), Array(Interface),
-        Option(Recheck.Frozen), Dict.Map(Text, Parsed), Array(Library.Decl))
+        Option(Recheck.Frozen), Dict.Map(Text, Parsed), Array(Library.Decl), Option(CheckStore.History))
 }
 
 // A summary from disk and a partial dependency proof never qualify as
@@ -89,7 +89,7 @@ resolveFile :: Names.Index -> Set.Set(Text) -> (Library.Decl, Library.Decl) -> R
 resolve :: Array((Text, Text)) -> Set.Set(Text) -> Option(Base) -> Array(Interface) -> Array(Library.Decl) ->{IO} Result(
     Driver.Failure, (Names.Index, Array(Library.Decl), Names.Index, Array(Library.Decl), Option(Recheck.Frozen))
 ) {
-    (_, unchanged, Some(Base(isolated, library, resolved, previous, frozen, _, readyUsers)), headers, users) if (
+    (_, unchanged, Some(Base(isolated, library, resolved, previous, frozen, _, readyUsers, _)), headers, users) if (
         previous == headers && size(resolved) == size(library) &&
         size(readyUsers) == size(filter(d => Tree.form(Library.node(d)) != Tree.Import, users))
     ) => {
@@ -99,7 +99,7 @@ resolve :: Array((Text, Text)) -> Set.Set(Text) -> Option(Base) -> Array(Interfa
     },
     (sources, _, base, _, users) => {
         library := match (base) {
-            (Some(Base(_, items, _, _, _, _, _))) => Ok(items),
+            (Some(Base(_, items, _, _, _, _, _, _))) => Ok(items),
             (None) => Library.loadWith(Library.snapshot(sources)),
         }?;
         (isolated, index, ready) := Resolve.raw(library, users)?;
@@ -164,14 +164,33 @@ pub image :: Cache -> Option(Image) {
     (Cache(_, _, _, _, _, _, _, _, _, _, value)) => value,
 }
 
-pub native :: bool -> bool -> Cache ->{IO} Cache {
-    (timed, stats, Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(info))) => {
+// Debug scopes depend on current locations. Only type evidence is shared
+// with the optimized path, never its location-free closure conversion.
+pub NativeWork :: union { DebugEvidence, OptimizeCalls(bool) }
+
+pub native :: bool -> NativeWork -> Cache ->{IO} Cache {
+    (timed, work, Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(info))) => {
         before := BuildTime.start(timed);
         proofs := BuildTypes.prepare(info.decls, info.typed, info.evidence);
         start := BuildTime.report(before, "check nativeEvidence");
+        next := match (work) {
+            (DebugEvidence) => info with { evidence = proofs },
+            (OptimizeCalls(stats)) => {
+                calls := prepareCalls(stats, info);
+                _ := BuildTime.report(start, "check nativeClosures");
+                info with { evidence = proofs, calls = calls }
+            },
+        };
+        Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(next))
+    },
+    (_, _, other) => other,
+}
+
+prepareCalls :: bool -> Image ->{IO} StaticCalls.Cache {
+    (stats, info) => {
         // Retain only a complete pass. On failure the ordinary native
         // path will report the error with the requested build options.
-        calls := match (StaticCalls.resident(info.ir, info.calls)) {
+        match (StaticCalls.resident(info.ir, info.calls)) {
             (Ok((cache, total, hits))) => {
                 _ := match (stats) {
                     (true) => Console.errorText(Text.concat([
@@ -182,12 +201,8 @@ pub native :: bool -> bool -> Cache ->{IO} Cache {
                 cache
             },
             (Err(_)) => StaticCalls.empty(),
-        };
-        _ := BuildTime.report(start, "check nativeClosures");
-        next := info with { evidence = proofs, calls = calls };
-        Cache(key, paths, files, stage, shapes, raw, saved, warnings, count, base, Some(next))
+        }
     },
-    (_, _, other) => other,
 }
 
 pub resident :: bool -> Array((Text, Text)) -> Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
@@ -239,7 +254,7 @@ check :: Option(Array((Text, Text))) -> Option(Text) -> Array(Text) -> Project.L
                             (false) => None,
                         };
                         before := match (prior) {
-                            (Some(Base(_, _, _, _, _, units, _))) => units,
+                            (Some(Base(_, _, _, _, _, units, _, _))) => units,
                             (None) => Dict.empty(),
                         };
                         files := Array.tryMap(parse(before), Project.files(project))?;
@@ -304,7 +319,13 @@ check :: Option(Array((Text, Text))) -> Option(Text) -> Array(Text) -> Project.L
                         keys := map(interface, decls);
                         compatible := stable && shapes == keys;
                         local := filter(d => Library.executable(d, false), decls);
-                        plan := CheckStore.plan(store, local, decls);
+                        // Compatible interfaces also fix the owner and origin
+                        // used by the function body digest.
+                        history := match (prior) {
+                            (Some(Base(_, _, _, _, _, _, _, rows))) if (compatible) => rows,
+                            (_) => None,
+                        };
+                        plan := CheckStore.plan(store, local, decls, history, original);
                         subset := match (base) {
                             (None) => CheckSlice.verify(contains("--explain-cache", flags), store, plan, local, expanded),
                             (Some(_)) => None,
@@ -359,8 +380,11 @@ check :: Option(Array((Text, Text))) -> Option(Text) -> Array(Text) -> Project.L
                             (_, _) => true,
                         };
                         MacroCache.publish(store, contains("--cache-stats", flags), expansions);
-                        CheckStore.publish(store, fingerprint, messages, plan, count, checked, local, proofs);
-                        verified := Base(isolated, library, resolved, headers, proof, units, readyUsers);
+                        records := CheckStore.publish(
+                            store, fingerprint, messages, plan, count, checked, local, proofs,
+                            history, dirty, contains("--incremental", flags) && !Option.isSome(subset)
+                        );
+                        verified := Base(isolated, library, resolved, headers, proof, units, readyUsers, records);
                         raw := fold(
                             fn(m, d) { Dict.insert(m, Library.key(d), Library.node(d)) },
                             Dict.empty(),

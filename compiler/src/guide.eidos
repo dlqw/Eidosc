@@ -2,7 +2,7 @@ use Text.concat;
 use Terminal.{accent, paragraph, rows, section, title};
 
 pub version :: () -> Text {
-    () => "1.10.0",
+    () => "1.11.0",
 }
 
 Group :: union { Group(Text, Array((Text, Text))) }
@@ -18,7 +18,8 @@ catalog :: () => [
             ("interpret", "Run without a native toolchain"),
             ("run", "Compile and run a native program"),
             ("build", "Write an executable or library"),
-            ("fmt", "Format source or check its layout")
+            ("fmt", "Format source or check its layout"),
+            ("simplify", "Find or apply shorter forms of patterns and field operations")
         ]
     ),
     Group(
@@ -136,7 +137,7 @@ spec :: Text -> Array((Text, Text)) {
         ("--offline", "")
     ],
     ("tokens" | "parse" | "recover" | "lsp" | "serve" | "help" | "completions") => [],
-    ("build" | "run" | "emit") => Build.spec(),
+    ("build" | "run" | "emit") => BuildFlags.spec(),
     (cmd) if (cmd == "new" || cmd == "init") => {
         common := [
             ("--name", "NAME"),
@@ -151,7 +152,12 @@ spec :: Text -> Array((Text, Text)) {
         }
     },
     ("package") => [("-o", "DIRECTORY"), ("--offline", "")],
-    ("fmt") => [("--check", ""), ("--stdout", ""), ("--offline", "")],
+    ("fmt") => [
+        ("--check", ""), ("--stdout", ""), ("--align", ""), ("--no-align", ""),
+        ("--max-padding", "N"), ("--line-width", "N"), ("--indent-width", "N"),
+        ("--config", "FILE"), ("--offline", "")
+    ],
+    ("simplify") => [("--check", ""), ("--write", ""), ("--locked", ""), ("--offline", "")],
     ("interpret" | "type") => [
         ("--entry", "NAME"),
         ("--timings", ""),
@@ -186,7 +192,8 @@ syntax :: Text -> Text {
     ("new") => "PATH [--name NAME] [--bin | --lib] [OPTIONS]",
     ("init") => "[PATH] [--bin | --lib | --entry FILE] [OPTIONS]",
     ("run" | "interpret") => "PROJECT [OPTIONS] [-- ARGS...]",
-    ("fmt") => "FILE_OR_PROJECT [--check | --stdout] [--offline]",
+    ("fmt") => "FILE_OR_PROJECT|- [--check | --stdout] [OPTIONS]",
+    ("simplify") => "FILE_OR_PROJECT (--check | --write) [--locked] [--offline]",
     ("package") => "PROJECT -o DIRECTORY [--offline]",
     ("tokens" | "parse" | "recover") => "FILE",
     ("doctor") => "[--check-native]",
@@ -247,8 +254,16 @@ explain :: Text -> Text -> Text {
     (_, "--") => "Treat the next argument as a path, even if it starts with -.",
     ("init", "--entry") => "Keep an existing relative .eidos file unchanged.",
     (_, "--entry") => "Select a declaration instead of main.",
+    ("simplify", "--check") => "List files with simplifications and exit with status 1 without writing.",
+    ("simplify", "--write") => "Check the revised program and update local source files. Dependencies stay unchanged.",
     (_, "--check") => "List files that need formatting and exit with status 1.",
     (_, "--stdout") => "Print the formatted entry file without modifying it.",
+    ("fmt", "--align") => "Align adjacent bindings, fields, branches and comments in local groups.",
+    ("fmt", "--no-align") => "Disable column alignment while keeping normal spacing and wrapping.",
+    ("fmt", "--max-padding") => "Limit extra spaces per line to 0..40 (default 12, zero disables alignment).",
+    ("fmt", "--line-width") => "Set the target line width to 40..240 columns (default 100).",
+    ("fmt", "--indent-width") => "Indent each level by 1..8 spaces (default 4).",
+    ("fmt", "--config") => "Use this file instead of looking for the nearest eidosfmt.toml.",
     ("package", "-o") => "Write the package and version index here.",
     ("run", "-o") => "Reserved for build and emit. Run uses a temporary file.",
     (_, "-o") => "Choose the output path.",
@@ -263,6 +278,8 @@ explain :: Text -> Text -> Text {
     (_, "--link") => "Link an additional file. Repeat for multiple inputs.",
     (_, "--sanitize") => "Instrument hosted code with an LLVM sanitizer.",
     (_, "--entry-only") => "Compile only code reachable from the entry point.",
+    (_, "--opt-level") => "Set the LLVM optimization level from 0 to 3 (default 3). Excludes --debug.",
+    (_, "--codegen-units") => "Use 1 to 16 LLVM workers or auto (default 1). Large O3 builds can optimize in parallel.",
     (_, "--specialization-budget") => "Limit specializations (default 4096).",
     (_, "--cache-dir") => "Store reusable objects in this directory.",
     (_, "--no-cache") => "Disable the native object cache.",
@@ -272,7 +289,10 @@ explain :: Text -> Text -> Text {
     (_, "--scalar") => "Disable LLVM loop and SLP vectorization.",
     (_, "--performance-report") => "Locate allocations, conditional copies, extra passes and successful optimizations.",
     (_, "--performance-json") => "Write static performance findings to stderr as one JSON object.",
+    (_, "--function-report") => "Report LLVM emission time, IR bytes, stack sizes and object references to memory routines when llvm-objdump is available.",
     (_, "--memory-report") => "Show static allocation and ownership decisions before LLVM optimization.",
+    (_, "--runtime-metrics") => "Report wide-value copies, explicit zero fills and sampled main-thread stack usage on stderr at normal LLVM program exit.",
+    (_, "--runtime-copy-sites") => "Include --runtime-metrics and group copies and zero fills by function, source location and kind. Embeds source paths in the executable.",
     (_, "--native") => "Optimize for the current CPU.",
     (_, "-g" | "--debug") => "Include debug information and disable optimization.",
     (_, key) => key,
@@ -305,7 +325,8 @@ examples :: Text -> Array(Text) {
     ("init") => ["init --dry-run", "init . --entry src/app.eidos", "init --interactive"],
     ("doctor") => ["doctor", "doctor --check-native", "--capabilities"],
     ("help") => ["help build", "check --help"],
-    ("fmt") => ["fmt . --check", "fmt src/main.eidos --stdout"],
+    ("fmt") => ["fmt . --check", "fmt src/main.eidos --stdout --max-padding 8", "fmt - --no-align"],
+    ("simplify") => ["simplify . --check", "simplify src/main.eidos --write"],
     ("check") => [
         "check .",
         "check . --locked --offline",

@@ -2,13 +2,10 @@ use Tree.{end, start, value};
 
 // Lower to one immediate match. Its arguments evaluate in source order,
 // but the result constructor takes its arguments in declaration order.
-variant :: Typing.Scope -> Tree.Node -> Ty.Type -> Result(Driver.Failure, (Text, Tree.Node)) {
-    (scope, node, ty) => {
+variant :: Typing.Scope -> Tree.Node -> Ty.Type -> Option(Text) -> Result(Driver.Failure, (Library.Decl, Text, Tree.Node)) {
+    (scope, node, ty, proof) => {
         invalid := Typing.fail(scope, node, "E101", "update requires a single constructor");
-        d := Option.toResult(invalid, Catalog.data(Typing.world(scope), root(ty)))?;
-        cases := Tree.variants(Library.node(d));
-        v := Option.toResult(invalid, cases.at(0))?;
-        tag := Project.qualify(Library.moduleName(d), value(v));
+        (d, tag, v) := Option.toResult(invalid, RecordFields.variant(Typing.world(scope), ty, proof))?;
         _ := Names.access(
             Typing.decl(scope),
             node,
@@ -17,10 +14,7 @@ variant :: Typing.Scope -> Tree.Node -> Ty.Type -> Result(Driver.Failure, (Text,
             tag,
             Names.Symbol(d, v, Names.exported(d))
         )?;
-        match {
-            (1) => Ok((tag, v)),
-            (_) => Err(invalid),
-        }(size(cases))
+        Ok((d, tag, v))
     },
 }
 
@@ -40,11 +34,53 @@ deep :: Tree.Node -> bool {
     (n) => Tree.form(child(n)) == Tree.Assignment,
 }
 
-capture :: Text -> Tree.Node -> Tree.Node -> (Tree.Node, Tree.Node) {
-    (key, anchor, rhs) => {
-        bind := site(anchor, 2048, Tree.Bind, key, []);
-        letNode := site(anchor, 2048, Tree.Let, "", [bind, rhs]);
-        (letNode, site(anchor, 2048, Tree.Variable, key, []))
+capture :: usize -> Text -> Tree.Node -> Tree.Node -> (Tree.Node, Tree.Node) {
+    (slot, key, anchor, rhs) => {
+        bind := site(anchor, slot, Tree.Bind, key, []);
+        letNode := site(anchor, slot, Tree.Let, "", [bind, rhs]);
+        (letNode, site(anchor, slot, Tree.Variable, key, []))
+    },
+}
+
+compoundPath :: Tree.Node -> bool {
+    (edit) if (deep(edit)) => compoundPath(child(edit)),
+    (edit) => size(parts(edit)) == 3,
+}
+
+projection :: Tree.Node -> Tree.Node -> Tree.Node {
+    (base, label) => site(label, 3, Tree.FieldRead, value(label), [base, label]),
+}
+
+// Replace each compound leaf before grouping siblings. Its old value
+// comes from the original record, and its right operand stays in place.
+calculate :: Tree.Node -> Tree.Node -> Tree.Node {
+    (base, edit) if (deep(edit)) => {
+        label := site(edit, 0, Tree.Name, value(edit), []);
+        nested := calculate(projection(base, label), child(edit));
+        Quotes.children(edit, [nested])
+    },
+    (base, Tree.Node(Tree.Assignment, first, last, key, [rhs, label, op])) => {
+        symbol := Text.slice(value(op), 0, 1) orelse "";
+        expr := Tree.Node(Tree.Infix, start(op), last, symbol, [projection(base, label), rhs]);
+        Tree.Node(Tree.Assignment, first, last, key, [expr])
+    },
+    (_, edit) => edit,
+}
+
+// Expand before macros and tracking inspect the update. A lexical binding
+// protects effectful receivers and keeps nested updates independent.
+pub compound :: Tree.Node -> Tree.Node {
+    (node) => {
+        edits := Array.drop(1, parts(node));
+        match (Array.any(compoundPath, edits)) {
+            (false) => node,
+            (true) => {
+                (stmt, base) := capture(8192, "#update.source", node, child(node));
+                fields := map(calculate(base), edits);
+                updated := Quotes.children(node, Items.concat([base], fields));
+                site(node, 0, Tree.Block, "", [stmt, updated])
+            },
+        }
     },
 }
 
@@ -52,7 +88,7 @@ save :: usize -> Tree.Node -> (Tree.Node, Tree.Node) {
     (i, edit) => {
         (stmt, expr) := match (deep(edit)) {
             (true) => save(i, child(edit)),
-            (false) => capture(Text.concat(["#edit.", show(i)]), edit, child(edit)),
+            (false) => capture(2048, Text.concat(["#edit.", show(i)]), edit, child(edit)),
         };
         (stmt, Quotes.children(edit, [expr]))
     },
@@ -97,7 +133,7 @@ rebuild :: Library.Decl -> Tree.Node -> Tree.Node -> Array(Tree.Node) -> Result(
 
 pub paths :: Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
     (d, n) if (Array.any(deep, Array.drop(1, parts(n)))) => {
-        (base, read) := capture("#update.base", n, child(n));
+        (base, read) := capture(2048, "#update.base", n, child(n));
         (lets, edits) := Array.unzip(Array.mapIndexed(save, Array.drop(1, parts(n))));
         result := rebuild(d, n, read, edits)?;
         Ok(site(n, 4096, Tree.Block, "", Items.concat([base], lets).append(result)))
@@ -140,7 +176,12 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Arra
     ),
     (scope, first, node, ty, supplied) => {
         base := Kind.child(node, 0);
-        (tag, v) := variant(scope, node, ty)?;
+        origins := match (supplied) {
+            (None) => Typing.proven(scope, base),
+            (Some(_)) => None,
+        };
+        proof := Option.map(RecordFields.tag, origins);
+        (owner, tag, v) := variant(scope, node, ty, proof)?;
         fields := Tree.parts(v);
         edits := Array.drop(1, parts(node));
         Array.tryForEach(
@@ -159,7 +200,10 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Arra
         key := fn(i, f) {
             match {
                 (true) => Text.concat(["#new.", value(f)]),
-                (false) => Text.concat(["#old.", show(i)]),
+                (false) => match (origins) {
+                    (Some(sites)) => RecordFields.fieldKey(sites, i),
+                    (None) => Text.concat(["#old.", show(i)]),
+                },
             }(changed.contains(value(f)))
         };
         original := Array.mapIndexed(
@@ -178,7 +222,27 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Arra
         );
         replacements := map(e => site(e, 0, Tree.Bind, Text.concat(["#new.", value(e)]), []), edits);
         make := site(node, 0);
-        pattern := make(Tree.Constructor, tag, original);
+        // In a refined branch the unchanged fields come from the
+        // dominating constructor pattern. Never rematch a captured union.
+        (env, captured, pattern) := match (origins) {
+            (None) => (scope, first, make(Tree.Constructor, tag, original)),
+            (Some(sites)) => {
+                types := Constraints.fields(owner, ty, v);
+                (local, bound) := fold(
+                    match {
+                        (pair, (_, f)) if (changed.contains(value(f))) => pair,
+                        ((inner, s), (i, f)) => {
+                            t := types.at(i) orelse Ty.Hole;
+                            after := Typing.define(inner, key(i, f), Typing.Mono(t));
+                            (after, RecordFields.bindField(s, sites, i, t))
+                        },
+                    },
+                    (scope, first),
+                    Items.indexed(fields)
+                );
+                (local, bound, make(Tree.Bind, "_", []))
+            },
+        };
         args := make(Tree.ArgumentList, "", Items.concat([pattern], replacements));
         ctor := make(Tree.Variable, tag, []);
         result := make(Tree.Call, "", Items.concat([ctor], values));
@@ -188,8 +252,8 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Arra
         read := site(node, size(fields) + 1, Tree.Variable, source, []);
         inputs := map(e => Kind.child(e, 0), edits);
         call := site(node, 1, Tree.Call, "", Items.concat([body, read], inputs));
-        inner := Typing.define(scope, source, Typing.Mono(ty));
-        ready := Typing.fact(first, local, ty);
+        inner := Typing.define(env, source, Typing.Mono(ty));
+        ready := Typing.fact(captured, local, ty);
         (next, actual) := match (supplied) {
             (None) => Infer.value(inner, ready, call),
             (Some(types)) => {
@@ -208,7 +272,7 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Arra
             },
         }?;
         checked := Typing.unify(scope, node, next, ty, actual)?;
-        block := make(Tree.Block, "", [make(Tree.Let, "", [local, base]), call]);
+        block := make(Tree.Block, proof orelse "", [make(Tree.Let, "", [local, base]), call]);
         rewritten := Typing.note(checked, Typing.Rewrite(start(node), block));
         Ok((Typing.fact(rewritten, block, ty), ty))
     },

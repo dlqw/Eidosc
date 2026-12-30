@@ -30,6 +30,10 @@ pub interface :: Array(u8) -> Text -> Catalog.Symbol -> Array(u8) {
     },
 }
 
+pub signature :: Text -> Catalog.Symbol -> Text {
+    (k, sym) => Digest.hex(Digest.hash(interface([], k, sym))),
+}
+
 identity :: Library.Decl -> Text {
     (d) if (form(node(d)) == Tree.Instance) => match (Ty.bound(Kind.child(node(d), 0))) {
         (Ty.Bound(name, _)) => name,
@@ -146,18 +150,45 @@ pub physical :: Shapes -> Array(Ty.Type) -> Text {
     },
 }
 
-pub symbols :: Catalog.World -> Array(Text) -> Text {
-    (world, refs) => Digest.hex(Digest.hash(fold(fn(out, k) {
-        match (Catalog.get(world, k)) {
-            (Some(sym)) => interface(out.append(1), k, sym),
-            (None) => string(out.append(0), k),
+// The table belongs to a single, fully inferred catalog. A first build
+// needs every interface for its scope, then many of them again as callees.
+// Incremental checks keep encoding only the interfaces they actually use.
+pub Interfaces :: alias Dict.Map(Text, Array(u8));
+
+pub interfaces :: Catalog.World -> Interfaces {
+    (Catalog.World(names, _, _, _)) => Dict.mapValues(fn(k, sym) { interface([], k, sym) }, names),
+}
+
+pub appendInterface :: Interfaces -> Array(u8) -> Text -> Catalog.Symbol -> Array(u8) {
+    (saved, out, k, sym) => match (Dict.get(saved, k)) {
+        (Some(data)) => Array.concat(out, data),
+        (None) => interface(out, k, sym),
+    },
+}
+
+pub preparedSignature :: Interfaces -> Text -> Option(Text) {
+    (saved, k) => Some(Digest.hex(Digest.hash(Dict.get(saved, k)?))),
+}
+
+dependencies :: Interfaces -> Catalog.World -> Array(Text) -> Text {
+    (saved, world, refs) => Digest.hex(Digest.hash(fold(fn(out, k) {
+        match (Dict.get(saved, k)) {
+            (Some(data)) => Array.concat(out.append(1), data),
+            (None) => match (Catalog.get(world, k)) {
+                (Some(sym)) => interface(out.append(1), k, sym),
+                (None) => string(out.append(0), k),
+            },
         }
     }, [], refs))),
 }
 
-pub certify :: Shapes -> Catalog.World -> Uses -> Proof {
-    (shapes, world, Uses(types, names)) =>
-        Proof(Uses(types, names), layouts(shapes, types), symbols(world, names)),
+pub symbols :: Catalog.World -> Array(Text) -> Text {
+    (world, refs) => dependencies(Dict.empty(), world, refs),
+}
+
+pub certify :: Interfaces -> Shapes -> Catalog.World -> Uses -> Proof {
+    (saved, shapes, world, Uses(types, names)) =>
+        Proof(Uses(types, names), layouts(shapes, types), dependencies(saved, world, names)),
 }
 
 pub current :: Shapes -> Catalog.World -> Proof -> bool {

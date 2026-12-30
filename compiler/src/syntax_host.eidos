@@ -58,6 +58,17 @@ build :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Text -> Valu
             group,
             name == "Syntax.parsePattern"
         ),
+        ("Syntax.matchPattern", Value.Product(pair)) => {
+            pattern := SyntaxValues.expect(site, Value.at(pair, 0))?;
+            body := SyntaxValues.expect(site, Value.at(pair, 1))?;
+            fallback := SyntaxValues.expect(site, b)?;
+            make := SyntaxValues.node(origin);
+            args := make(Tree.ArgumentList, "", [pattern]);
+            hit := make(Tree.Branch, "", [args, body]);
+            miss := make(Tree.ArgumentList, "", [make(Tree.Bind, "_", [])]);
+            other := make(Tree.Branch, "#patternFallback", [miss, fallback]);
+            Ok(make(Tree.Lambda, "", [hit, other]))
+        },
         ("Syntax.bindPattern", Value.Syntax(param)) => {
             body := SyntaxValues.expect(site, b)?;
             args := SyntaxValues.node(param, Tree.ArgumentList, "binding", [param]);

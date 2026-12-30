@@ -1,0 +1,99 @@
+// The worker must finish an update before the scope exits. Its second
+// request starts only after that scope has closed the same slot.
+ordered :: () ->{IO} bool {
+    () => {
+        result := Async.withChannel(
+            1,
+            ready => Async.withChannel(
+                1,
+                done => Async.withTask(
+                    token => {
+                        wait := Async.ForTask(token, 5000);
+                        slot := Async.receive(ready, wait)?;
+                        _    := Async.modifySlot(slot, n => (n + 1, ()))?;
+                        _    := Async.send(done, (), wait)?;
+                        _    := Async.receive(ready, wait)?;
+                        Async.modifySlot(slot, n => (n + 1, n))
+                    },
+                    task => {
+                        wait := Async.ForMillis(5000);
+                        slot := Async.withSlot(
+                            41,
+                            s => {
+                                _       := Async.send(ready, s, wait)?;
+                                _       := Async.receive(done, wait)?;
+                                current := Async.modifySlot(s, n => (n, n))?;
+                                Ok((s, current))
+                            }
+                        )?;
+                        (closed, value) := slot;
+                        _      := Async.send(ready, closed, wait)?;
+                        second := Async.await(task, wait)?;
+                        Ok(value == 42 && second == Err(Async.Closed))
+                    }
+                )
+            )
+        );
+        result == Ok(Ok(Ok(Ok(true))))
+    },
+}
+
+// Publication happens before cancellation. Even though the task result
+// is discarded, the enclosing withTask joins the worker before returning.
+cancelled :: () ->{IO} bool {
+    () => {
+        result := Async.withChannel(
+            1,
+            mailbox => Async.withChannel(
+                1,
+                gate => Async.withTask(
+                    token => Async.withSlot(
+                        40,
+                        slot => {
+                            _ := Async.send(mailbox, slot, Async.ForTask(token, 5000))?;
+                            Async.receive(gate, Async.ForTask(token, 5000))
+                        }
+                    ),
+                    task => {
+                        slot := Async.receive(mailbox, Async.ForMillis(5000))?;
+                        Ok((slot, Async.cancel(task)))
+                    }
+                )
+            )
+        );
+        match (result) {
+            (Ok(Ok(Ok(Ok((slot, true)))))) => Async.modifySlot(slot, n => (n, n)) == Err(
+                Async.Closed
+            ),
+            (_) => false,
+        }
+    },
+}
+
+// Either closer may win. An update can commit before the first close,
+// but it cannot reopen the slot or make a second close succeed.
+race :: i32 ->{IO} bool {
+    (n) => Async.withSlot(
+        [n],
+        slot => {
+            outcome := Async.withTask(
+                _ => {
+                    changed := Async.modifySlot(slot, xs => (xs.append(n + 1), xs));
+                    (changed, Async.closeSlot(slot))
+                },
+                task => {
+                    first             := Async.closeSlot(slot);
+                    (changed, second) := Async.await(task, Async.ForMillis(5000))?;
+                    committed         := changed == Ok([n]);
+                    Ok(first != second && (committed || (first && changed == Err(Async.Closed))))
+                }
+            );
+            outcome == Ok(Ok(true)) && !Async.closeSlot(slot) && Async.modifySlot(
+                slot,
+                xs => (xs, ())
+            ) == Err(Async.Closed)
+        }
+    ),
+}
+
+main :: () => ordered() && cancelled() && Array.all(race, range(0, 64));

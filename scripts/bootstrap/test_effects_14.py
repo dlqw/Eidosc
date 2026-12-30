@@ -51,7 +51,7 @@ class Effects(unittest.TestCase):
                              "File.rawPublish File.tryWriteText File.tryWriteBytes File.writeText File.writeBytes"),
             "IO.FileWrite, ..e": ("File.tryWithWrite File.tryWithCreate File.tryWithLock "
                                   "File.withWrite File.withCreate"),
-            "IO.FileWrite, IO.Process": "Process.invokeOutput",
+            "IO.FileWrite, IO.Process": "Process.invokeOutput Process.invokeCapture",
             "IO.Hardware": ("Cpu.spinHint Cpu.memoryBarrier Cpu.disableInterrupts Cpu.enableInterrupts "
                             "Cpu.waitForInterrupt Mmio.read8 Mmio.read16 Mmio.read32 Mmio.read64 "
                             "Mmio.write8 Mmio.write16 Mmio.write32 Mmio.write64 IoPort.read8 IoPort.read16 "
@@ -60,7 +60,7 @@ class Effects(unittest.TestCase):
                           "Memory.rawRead16 Memory.rawWrite16 Memory.rawRead32 Memory.rawWrite32 "
                           "Memory.rawRead64 Memory.rawWrite64"),
             "IO.Network": "Net.request",
-            "IO.Process": "Process.invoke Process.id",
+            "IO.Process": "Process.invoke Process.invokeTool Process.id",
             "IO.Shared": "Async.create Async.change Async.word",
             "IO.Shared, IO.Wait": "Async.park",
             "IO.Sleep": "Thread.sleepMillis",
@@ -209,6 +209,41 @@ class Effects(unittest.TestCase):
                              "main :: () => stage(1);")
         self.assertIn("main :: () ->{IO.Clock} i32 ->{IO.ConsoleWrite} i32", partial)
 
+    def test_local_effect_annotation(self):
+        prefix = ("Box :: union(a) { Box(a) }\n"
+                  "wrap :: (f) => Box(f);\n"
+                  "expect :: Box(Text ->{IO} ()) -> () { (_) => () }\n"
+                  "narrow :: Box(Text ->{IO.ConsoleWrite} ()) -> () { (_) => () }\n"
+                  "broad :: Text ->{IO} () { (s) => println(s) }\n")
+        suggestion = "x: Box(Text ->{IO} ()) = ..."
+        source = prefix + "main :: () { x := wrap(println); expect(x); }"
+        self.reject("E304", source, "incompatible effect rows", suggestion, "input.eidos:6:14")
+        annotated = source.replace("x :=", "x: Box(Text ->{IO} ()) =")
+        self.infer(annotated)
+        # Related spans point to the declaration in both byte and UTF-16 clients.
+        text = source.replace("x :=", '_ := "汉🙂"; x :=')
+        path = self.source_text(text)
+        output, _ = self.invoke("check", path, "--offline", "--json", status=1)
+        note = json.loads(output)["diagnostics"][0]["related"][0]
+        byte = text.encode().index(b"x :=")
+        self.assertEqual((note["startByte"], note["endByte"]), (byte, byte + 1))
+        self.assertIn(suggestion, note["message"])
+        messages = self.session(path, text)
+        issues = next(m["params"]["diagnostics"] for m in messages
+                      if m.get("method") == "textDocument/publishDiagnostics")
+        info = issues[0]["relatedInformation"][0]
+        column = len(text.splitlines()[-1].split("x :=")[0].encode("utf-16-le")) // 2
+        self.assertEqual(info["location"]["range"]["start"], {"line": 5, "character": column})
+        self.assertIn(suggestion, info["message"])
+        # An annotation cannot narrow a function's effects or override an
+        # explicit binding type. Keep the ordinary error for those inputs.
+        for body in ["x := wrap(broad); narrow(x);",
+                     "x: Box(Text ->{IO.ConsoleWrite} ()) = wrap(println); expect(x);",
+                     "x := wrap(println); x: Box(Text ->{IO.ConsoleWrite} ()) = wrap(println); expect(x);"]:
+            with self.subTest(body=body):
+                error = self.reject("E304", prefix + "main :: () { " + body + " }")
+                self.assertNotIn("callback effects were fixed", error)
+
     def test_restrictions(self):
         for expr in ["map(trace, [1])", "Parallel.join(fn() { trace(1) }, fn() { 0 })",
                      "@eval(trace(1))", 'buildArray(b => { println("a"); push(b, 1) })']:
@@ -287,6 +322,21 @@ class Effects(unittest.TestCase):
                 with self.subTest(expr=expr, omitted=omitted):
                     labels = ", ".join(x for x in required if x != omitted)
                     self.reject("E304", f"main :: () ->{{{labels}}} {result} {{ () => {expr} }}", omitted)
+
+    def test_scoped_slots(self):
+        update = "Async.withSlot(1, s => Async.modifySlot(s, x => (x + 1, x)))"
+        self.assertIn("main :: () ->{IO.Shared} Result(Async.Error, i32)",
+                      self.infer("main :: () => " + update + ";"))
+        self.assertIn("main :: () ->{IO.ConsoleWrite, IO.Shared} bool",
+                      self.infer("main :: () => Async.withSlot(1, s => trace(Async.closeSlot(s)));"))
+        self.reject("E304", "main :: () -> Result(Async.Error, i32) { () => " + update + " }",
+                    "IO.Shared")
+        self.reject("E304", "main :: () => Async.withSlot(1, s => "
+                    "Async.modifySlot(s, x => (x, println(x))));", "IO.ConsoleWrite")
+        self.reject("E401", "main :: () => Async.withSlot(1, s => "
+                    "match (s) { (Async.Slot(cell)) => cell });", "private representation of Async.Slot")
+        self.reject("E401", "main :: () => Async.Slot(Async.mutex(Some(1)));",
+                    "private representation of Async.Slot")
 
     def test_diagnostics(self):
         src = ('audit :: (x) => println(x);\n'

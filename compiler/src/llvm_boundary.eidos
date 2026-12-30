@@ -250,7 +250,7 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Text -> Ty.Type -> 
                     (Some(plan)) => (concat(["value.", internal]), plan),
                     (None) => (internal, Transfer(Set.empty(), false)),
                 };
-                (converted, args) := fold(fromExternal(values.inputs), (start, []), Items.indexed(xs));
+                (converted, args) := fold(fromExternal(values.inputs), (Llvm.refer(start, internal, name == internal), []), Items.indexed(xs));
                 (body, actual) := match {
                     (0) => (converted, args),
                     (_) => (

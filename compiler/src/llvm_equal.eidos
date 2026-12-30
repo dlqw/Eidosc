@@ -34,6 +34,7 @@ scalarCase :: Llvm.Context -> Text -> Llvm.Code -> (usize, Array(Ty.Type)) -> Re
 
 scalarUnion :: Llvm.Context -> Ty.Type -> Text -> Option((Array(Tree.Node), Array(Array(Ty.Type)))) {
     (_, _, "ptr") => None,
+    (_, _, repr) if (NativeLayout.overlay(repr)) => None,
     (ctx, t, _) => {
         decl := Catalog.data(Llvm.world(ctx), Ty.root(t))?;
         cases := Layout.variants(decl);

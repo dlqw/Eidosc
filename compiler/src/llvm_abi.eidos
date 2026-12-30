@@ -129,6 +129,7 @@ pub variant :: Function -> Llvm.Code -> Text -> Ty.Type -> Text -> Array(Text) -
             (_) if (LlvmFlow.record(ctx, t)) => Ok(
                 LlvmData.inline(code, dst, repr, None, false, fields)
             ),
+            (_) if (NativeLayout.overlay(repr)) => LlvmData.packedCase(ctx, code, dst, t, repr, index, fields),
             (_) => Ok(LlvmData.inline(code, dst, repr, Some(index), false, fields)),
         }(repr)
     },

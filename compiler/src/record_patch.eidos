@@ -195,9 +195,12 @@ pub apply :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Update -> Llvm.Code {
         id := show(r);
         same := temp(r, "same");
         start := Llvm.declare(code, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-        ready := line(start, [
+        (tracked, tag) := RuntimeMetrics.origin(f, start, "record", r);
+        ready := line(tracked, [
+            RuntimeMetrics.update(start, "record"),
             same, " = icmp eq ptr ", src, ", ", target, "\n  br i1 ", same, ", label %edit", id,
             ", label %snapshot", id, "\nsnapshot", id, ":\n",
+            RuntimeMetrics.copy(start, "record", Llvm.repr(f, r), tag),
             "  call void @llvm.memmove.p0.p0.i64(ptr ", target, ", ptr ", src,
             ", i64 ptrtoint (ptr getelementptr (", Llvm.repr(f, r), ", ptr null, i64 1) to i64), i1 false)\n",
             "  br label %edit", id, "\nedit", id, ":"
@@ -208,4 +211,111 @@ pub apply :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Update -> Llvm.Code {
 
 pub result :: Llvm.Frame -> Llvm.Code -> usize -> Update -> Llvm.Code {
     (f, code, r, edit) => line(apply(f, code, r, "%out.value", edit), ["ret void"]),
+}
+
+// A run of projections immediately before a consuming constructor can
+// stay in the original cell. A Take at exactly the same index proves
+// that there is no later use. Never remove a visible source binding,
+// a repeated operand, a read from another variant, or a field swap.
+pub Heap :: union { Heap(skip: Set.Set(usize), edits: Dict.Map(usize, Update)) }
+
+visible :: Ir.Binding -> Option(usize) {
+    (Ir.Binding(_, _, _, name, _)) if (Text.startsWith("#", name)) => None,
+    (Ir.Binding(_, _, r, _, _)) => Some(r),
+}
+
+pub bindings :: Ir.Body -> Set.Set(usize) {
+    (b) => Items.set(Array.filterMap(visible, Ir.bindings(b))),
+}
+
+@tailrec
+suffix :: Array(Ir.Instruction) -> usize -> Text -> usize -> Array(Ir.Operand) -> Set.Set(usize) ->
+    Set.Set(usize) -> Set.Set(usize) {
+    (_, 0, _, _, _, _, found) => found,
+    (ops, n, key, base, args, pinned, found) => match (ops.at(n - 1)) {
+        (Some(Ir.Instruction(_, d, Ir.Project(Some(tag), i), [Ir.Dup(r)], false))) if (
+            tag == key && r == base && args.at(i) == Some(Ir.Take(d)) &&
+            !pinned.contains(d) && size(filter(x => reg(x) == d, args)) == 1
+        ) => suffix(ops, n - 1, key, base, args, pinned, Set.insert(found, d)),
+        (_) => found,
+    },
+}
+
+pub heap :: Llvm.Frame -> Set.Set(usize) -> Array(Ir.Instruction) -> Heap {
+    (f, pinned, ops) => fold(match {
+        (plan, (n, Ir.Instruction(_, d, Ir.Construct(k, Some(Ir.Take(r))), vs, _))) if (
+            size(vs) >= 8 && Llvm.repr(f, d) == "ptr" && !Llvm.borrowed(f, r) &&
+            Llvm.physical(f, d) == Llvm.physical(f, r)
+        ) => {
+            same := suffix(ops, n, k, r, vs, pinned, Set.empty());
+            match (Set.size(same) * 2 > size(vs)) {
+                (false) => plan,
+                (true) => {
+                    changes := Array.filterMap(match {
+                        ((_, v)) if (same.contains(reg(v))) => None,
+                        ((i, v)) => Some((i, reg(v))),
+                    }, Items.indexed(vs));
+                    Heap(fold(Set.insert, plan.skip, Set.toArray(same)),
+                        Dict.insert(plan.edits, d, Update(r, changes)))
+                },
+            }
+        },
+        (plan, _) => plan,
+    }, Heap(Set.empty(), Dict.empty()), Items.indexed(ops)),
+}
+
+// A unique node keeps its destructor and all unchanged edges. A shared
+// node gets a counted snapshot before the original reference is dropped.
+// Only then release overwritten edges and install the evaluated operands.
+pub rebuild :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Operand) ->
+    Update -> Result(Ir.Error, Llvm.Code) {
+    (f, code, at, d, key, vs, Update(r, changes)) => {
+        ctx := Llvm.context(f);
+        storage := Llvm.storage(ctx);
+        t := Llvm.physical(f, d);
+        index := Storage.tag(storage, at, t, key)?;
+        (payload, abi) := NativeLayout.heap(storage, at, t, index)?;
+        witnessed := Llvm.define(code, LlvmData.witness(t, index), "");
+        (declared, layout) := Llvm.addressType(witnessed, abi);
+        (retained, dup) := Llvm.require(declared, Llvm.SlotRefs(payload, true, 1, []));
+        replaced := Items.set(map(match { ((i, _)) => i }, changes));
+        kept := Array.filterMap(match {
+            ((i, _)) if (!replaced.contains(i)) => Some(i),
+            (_) => None,
+        }, Items.indexed(vs));
+        (ready, drop) := Llvm.require(retained, Llvm.SlotRefs(payload, false, 1, kept));
+        marked := MemoryReport.snapshot(f, ready, d, payload, size(changes), size(vs));
+        id := show(d);
+        dst := Llvm.reg(d);
+        base := Llvm.reg(r);
+        start := Llvm.declare(marked, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        shared := line(start, [
+            RuntimeMetrics.update(start, "heap"),
+            dst, ".refs = call i64 @rc.count(ptr ", base, ")\n  ",
+            dst, ".unique = icmp eq i64 ", dst, ".refs, 1\n  br i1 ", dst, ".unique, label %keep.", id,
+            ", label %clone.", id, "\nkeep.", id, ":\n  br label %write.", id, "\nclone.", id, ":"
+        ]);
+        copy := concat([dst, ".copy"]);
+        cell := NativeRefs.reserveAs(shared, copy, payload, layout, "null");
+        (tracked, tag) := RuntimeMetrics.site(cell, "heap");
+        out := line(tracked, [
+            dst, ".old = getelementptr %header, ptr ", base, ", i64 1\n",
+            RuntimeMetrics.copy(cell, "heap", layout, tag),
+            "  call void @llvm.memcpy.p0.p0.i64(ptr ", copy, ".base, ptr ", dst,
+            ".old, i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n",
+            "  call void @", dup, "(ptr ", copy, ".base)\n  ", dst, ".dead = call ptr @rc.release(ptr ",
+            base, ", ptr null)\n  call void @rc.drain(ptr ", dst, ".dead)\n  br label %write.", id, "\nwrite.", id, ":\n  ",
+            dst, " = phi ptr [ ", base, ", %keep.", id, " ], [ ", copy, ", %clone.", id, " ]\n  ",
+            dst, ".base = getelementptr %header, ptr ", dst, ", i64 1\n  call void @", drop, "(ptr ", dst, ".base)"
+        ]);
+        Ok(fold(match {
+            (c, (i, x)) => {
+                addr := temp(d, concat(["edit.", show(i)]));
+                ptr := line(c, [
+                    addr, " = getelementptr ", layout, ", ptr ", dst, ".base, i32 0, i32 1, i32 ", show(i)
+                ]);
+                LlvmData.writeField(f, ptr, addr, x)
+            },
+        }, out, changes))
+    },
 }

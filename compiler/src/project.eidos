@@ -1,5 +1,13 @@
 pub Unit :: union { Unit(Text, Text, usize, Source.Buffer, Array((Text, Text))) }
 
+pub unitPath :: Unit -> Text {
+    (Unit(_, _, _, Source.Buffer(path, _, _, _), _)) => path,
+}
+
+pub unitSource :: Unit -> Source.Buffer {
+    (Unit(_, _, _, src, _)) => src,
+}
+
 pub Loaded :: union {
     Loaded(Array(Unit), Array(Manifest.Locked), Array(u8), Array(Text), Option(Location.Root))
 }

@@ -4,7 +4,11 @@ use Text.{concat, slice};
 // starting position available for a different production or recovery.
 pub Word :: union { Word(Lexer.Kind, Text, usize, usize) }
 
-pub Cursor :: union { Cursor(Array(Word), usize, usize, bool) }
+// Projection is local to a single expression. Operator operands share
+// this bit, but parsing a call argument starts a new expression.
+pub Cursor :: union {
+    Cursor(words: Array(Word), index: usize, depth: usize, recovering: bool, projection: bool)
+}
 
 pub Fault :: union { Fault(usize, Text, Text) }
 
@@ -78,6 +82,7 @@ pub Form :: union {
     Group,
     Raw,
     SyntaxError,
+    AliasPattern,
 }
 
 @derive(Binary)
@@ -197,23 +202,23 @@ word :: Text -> Lexer.Token -> Word {
 }
 
 pub cursor :: Source.Buffer -> Array(Lexer.Token) -> Cursor {
-    (Source.Buffer(_, text, _, _), tokens) => Cursor(map(word(text), tokens), 0, 0, false),
+    (Source.Buffer(_, text, _, _), tokens) => Cursor(map(word(text), tokens), 0, 0, false, false),
 }
 
-pub index :: Cursor -> usize { (Cursor(_, i, _, _)) => i }
+pub index :: Cursor -> usize { (p) => p.index }
 
-pub depth :: Cursor -> usize { (Cursor(_, _, d, _)) => d }
+pub depth :: Cursor -> usize { (p) => p.depth }
 
-pub recovering :: Cursor -> bool { (Cursor(_, _, _, flag)) => flag }
+pub recovering :: Cursor -> bool { (p) => p.recovering }
 
 pub skip :: Cursor -> usize -> Cursor {
-    (Cursor(words, i, d, flag), n) => Cursor(words, i + n, d, flag),
+    (p, n) => p with { index = p.index + n },
 }
 
 pub advance :: Cursor -> Cursor { (p) => skip(p, 1) }
 
 pub current :: Cursor -> Word {
-    (Cursor(words, i, _, _)) => Array.get(words, i) orelse Word(Lexer.End, "", 0, 0),
+    (Cursor(words, i, _, _, _)) => Array.get(words, i) orelse Word(Lexer.End, "", 0, 0),
 }
 
 pub peek :: Cursor -> Text {
@@ -222,7 +227,12 @@ pub peek :: Cursor -> Text {
     }(current(p)),
 }
 
-pub look :: Cursor -> Text { (p) => peek(advance(p)) }
+pub look :: Cursor -> Text {
+    (p) => match (Array.get(p.words, p.index + 1)) {
+        (Some(Word(_, text, _, _))) => text,
+        (None) => "",
+    },
+}
 
 pub kind :: Cursor -> Lexer.Kind {
     (p) => match {
@@ -237,8 +247,8 @@ pub at :: Cursor -> usize {
 }
 
 previousEnd :: Cursor -> usize {
-    (Cursor(_, 0, _, _)) => 0,
-    (Cursor(words, i, _, _)) => match {
+    (Cursor(_, 0, _, _, _)) => 0,
+    (Cursor(words, i, _, _, _)) => match {
         (Some(Word(_, _, _, offset))) => offset,
         (None) => 0,
     }(Array.get(words, i - 1)),
@@ -258,7 +268,9 @@ pub make :: Form -> Cursor -> Cursor -> Text -> Array(Node) -> Node {
 }
 
 pub leaf :: Form -> Cursor -> Node {
-    (f, p) => make(f, p, advance(p), peek(p), []),
+    (f, p) => match (current(p)) {
+        (Word(_, text, first, last)) => Node(f, first, last, text, []),
+    },
 }
 
 pub failure :: Cursor -> Text -> Fault {
@@ -288,32 +300,14 @@ pub upper :: Text -> bool {
 }
 
 pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
-    (p) if (kind(p) != Lexer.Id) => Err(failure(p, "expected identifier")),
-    (p) => {
-        s := peek(p);
-        reserved := [
-            "fn",
-            "match",
-            "union",
-            "module",
-            "pub",
-            "unsafe",
-            "extern",
-            "opaque",
-            "impl",
-            "protocol",
-            "forall",
-            "dyn",
-            "where",
-            "if",
-            "orelse",
-            "quote",
-            "macro"
-        ];
-        match {
-            (true) => Err(failure(p, "reserved word cannot be an identifier")),
-            (false) => Ok((leaf(Name, p), advance(p))),
-        }(contains(s, reserved))
+    (p) => match (current(p)) {
+        (Word(Lexer.Id, text, first, last)) => match (text) {
+            ("fn" | "match" | "union" | "module" | "pub" | "unsafe" | "extern" | "opaque" |
+                "impl" | "protocol" | "forall" | "dyn" | "where" | "if" | "orelse" | "quote" | "macro") =>
+                Err(failure(p, "reserved word cannot be an identifier")),
+            (_) => Ok((Node(Name, first, last, text, []), advance(p))),
+        },
+        (_) => Err(failure(p, "expected identifier")),
     },
 }
 
@@ -335,23 +329,56 @@ pub path :: Cursor -> Result(Fault, (Node, Cursor)) {
 
 pub nested :: (Cursor -> Result(Fault, (Node, Cursor))) -> Cursor -> Result(Fault, (Node, Cursor)) {
     (_, p) if (depth(p) >= 128) => Err(Fault(at(p), "E004", "nesting limit exceeded")),
-    (read, Cursor(words, i, d, flag)) => {
-        (tree, rest) := read(Cursor(words, i, d + 1, flag))?;
-        Ok((tree, Cursor(words, index(rest), d, flag)))
+    (read, p) => {
+        (tree, rest) := read(p with { depth = p.depth + 1 })?;
+        Ok((tree, rest with { depth = p.depth }))
+    },
+}
+
+// A counted discard consumes an exact number of pattern slots. Expand it
+// before arity checks, including for curried functions. The generated binds
+// share the source span just like omitted fields in a named pattern.
+@tailrec
+discards :: Array(Node) -> Node -> usize -> Array(Node) {
+    (items, _, 0) => items,
+    (items, n, left) => discards(items.append(n), n, left - 1),
+}
+
+slots :: Cursor -> Array(Node) -> Result(Fault, (Array(Node), Cursor)) {
+    (p, items) => {
+        error := failure(p, "expected a positive decimal integer before '..'");
+        count: usize = Result.mapError(_ => error, Int.parse(peek(p)))?;
+        after := skip(p, 2);
+        match {
+            (0) => Err(error),
+            // Bound the expansion before allocating nodes for an untrusted count.
+            (_) if (count > 1024 || size(items) > 1024 - count) => Err(
+                Fault(at(p), "E004", "counted discards cannot expand past position 1024")
+            ),
+            (_) => Ok((discards(items, make(Bind, p, after, "_", []), count), after)),
+        }(count)
     },
 }
 
 @tailrec
-more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Node) -> Result(
+more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Node) -> bool -> Result(
     Fault,
     (Array(Node), Cursor)
 ) {
-    (_, close, p, items) if (peek(p) == close) => Ok((items, advance(p))),
-    (read, close, p, items) => {
-        (item, after) := read(p)?;
-        next := items.append(item);
+    (_, close, p, items, _) if (peek(p) == close) => Ok((items, advance(p))),
+    (read, close, p, items, positional) => {
+        (next, after) := match (positional) {
+            (true) if (kind(p) == Lexer.Number && look(p) == "..") => slots(p, items),
+            (true) if (close != "]" && peek(p) == "..") => Err(
+                failure(p, "positional discards need a count, e.g. '2..'")
+            ),
+            (_) => {
+                (item, rest) := read(p)?;
+                Ok((items.append(item), rest))
+            },
+        }?;
         match {
-            (",") => more(read, close, advance(after), next),
+            (",") => more(read, close, advance(after), next, positional),
             (_) => {
                 rest := expect(after, close)?;
                 Ok((next, rest))
@@ -364,7 +391,14 @@ pub list :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Resul
     Fault,
     (Array(Node), Cursor)
 ) {
-    (read, close, p) => more(read, close, p, []),
+    (read, close, p) => more(read, close, p, [], false),
+}
+
+pub patterns :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Result(
+    Fault,
+    (Array(Node), Cursor)
+) {
+    (read, close, p) => more(read, close, p, [], true),
 }
 
 pub dump :: Node -> Text {

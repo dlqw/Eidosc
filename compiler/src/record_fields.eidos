@@ -147,7 +147,7 @@ pub local :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, 
     (_, _, p) if (form(p) == Tree.Bind) => Ok(()),
     (index, d, p) => {
         safe := match {
-            (Tree.TuplePattern) => true,
+            (Tree.TuplePattern | Tree.AliasPattern) => true,
             (Tree.ArrayPattern) => value(p) == ".." && size(parts(p)) == 1,
             (Tree.Constructor) => match {
                 (Some(Names.Symbol(owner, v, _))) => form(v) == Tree.Variant && size(
@@ -179,6 +179,51 @@ pub single :: Catalog.World -> Ty.Type -> Option((Library.Decl, Text, Tree.Node)
     }(Catalog.data(w, Ty.root(ty))),
 }
 
+// Resolve the proof against this exact type. A field name alone must never
+// choose a constructor, even if only one constructor declares that name.
+pub variant :: Catalog.World -> Ty.Type -> Option(Text) -> Option((Library.Decl, Text, Tree.Node)) {
+    (w, ty, None) => single(w, ty),
+    (w, ty, Some(tag)) => {
+        d := Catalog.data(w, Ty.root(ty))?;
+        find := v => Project.qualify(Library.moduleName(d), value(v)) == tag;
+        v := Array.find(find, Tree.variants(node(d)))?;
+        Some((d, tag, v))
+    },
+}
+
+pub projection :: Catalog.World -> Ty.Type -> Tree.Node -> Option((Library.Decl, Text, Tree.Node)) {
+    (w, ty, n) => variant(w, ty, Option.map(value, parts(n).at(2))),
+}
+
+pub tag :: Array(Tree.Node) -> Text {
+    (sites) => Option.map(value, sites.at(0)) orelse "",
+}
+
+// Project a requested slot at the original match, where the tag test
+// dominates it. Alternatives bind the same slot name before their join.
+// A closure can then capture the field without capturing the entire union.
+pub fieldKey :: Array(Tree.Node) -> usize -> Text {
+    (sites, i) => Text.concat(["#field.", show(Option.map(start, sites.at(0)) orelse 0), ".", show(i)]),
+}
+
+pub bindField :: Typing.State -> Array(Tree.Node) -> usize -> Ty.Type -> Typing.State {
+    (state, sites, i, t) => {
+        key := fieldKey(sites, i);
+        fold(
+            fn(s, pat) {
+                child := Kind.child(pat, i);
+                last := end(child) + (i + 1) * 4294967296;
+                name := Tree.Node(Tree.Bind, start(child), last, key, []);
+                alias := Tree.Node(Tree.AliasPattern, start(child), last, "", [child, name]);
+                next := Typing.fact(Typing.fact(s, name, t), alias, t);
+                Typing.note(next, Typing.FieldBinding(start(pat), i, alias))
+            },
+            state,
+            sites
+        )
+    },
+}
+
 pub read :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
@@ -192,16 +237,16 @@ pub read :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                 (after, result) := Typing.fresh(next);
                 Ok((Typing.defer(after, Typing.PendingRead(n, ty, result)), result))
             },
-            (_) => known(scope, next, n, ty),
+            (_) => known(scope, next, n, ty, Typing.proven(scope, base)),
         }
     },
 }
 
-pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
+pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Array(Tree.Node)) -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
 ) {
-    (scope, next, n, ty) => {
+    (scope, next, n, ty, proof) => {
         label := Kind.child(n, 1);
         match {
             (Some((d, tag, v))) => {
@@ -225,7 +270,16 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
                     field(v, value(n))
                 )?;
                 t := Constraints.fields(d, ty, v).at(i) orelse Ty.Hole;
-                Ok((Typing.fact(next, label, t), t))
+                checked := match (proof) {
+                    (None) => next,
+                    (Some(sites)) => {
+                        key := fieldKey(sites, i);
+                        ref := Tree.Node(Tree.Variable, start(n), end(n) + 4294967296 * 16384, key, []);
+                        ready := Typing.fact(bindField(next, sites, i, t), ref, t);
+                        Typing.note(ready, Typing.Projection(start(n), end(n), tag, ref))
+                    },
+                };
+                Ok((Typing.fact(checked, label, t), t))
             },
             (None) if (Ty.root(ty) == "") => Err(
                 Typing.fail(
@@ -238,7 +292,7 @@ pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
             (_) => Err(
                 Typing.fail(scope, label, "E101", "field access requires a single constructor")
             ),
-        }(single(Typing.world(scope), ty))
+        }(variant(Typing.world(scope), ty, Option.map(tag, proof)))
     },
 }
 
@@ -250,7 +304,7 @@ pub project :: Emit.Context -> Emit.State -> Tree.Node -> usize -> Result(
 ) {
     (ctx, s, n, r) => {
         invalid := Emit.failure(n, "invalid field projection");
-        (_, tag, v) := Option.toResult(invalid, single(Emit.world(ctx), Emit.typeOf(s, r)))?;
+        (_, tag, v) := Option.toResult(invalid, projection(Emit.world(ctx), Emit.typeOf(s, r), n))?;
         (i, _) := Option.toResult(invalid, field(v, value(n)))?;
         (initial, no) := Emit.reserve(s);
         yes := Emit.test(initial, Ir.Tag(tag), r, no);

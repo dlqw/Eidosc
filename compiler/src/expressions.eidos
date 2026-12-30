@@ -6,8 +6,27 @@ literal :: Tree.Cursor -> bool {
 
 pub pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
-        (first, rest) := nested(patternBody, p)?;
+        (first, rest) := nested(patternTerm, p)?;
         alternatives(p, rest, [first])
+    },
+}
+
+// An alias binds one complete alternative without changing its arity.
+patternTerm :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (pat, op) := patternBody(p)?;
+        match (peek(op)) {
+            ("as") => {
+                at := advance(op);
+                (name, rest) := Tree.identifier(at)?;
+                key := value(name);
+                match {
+                    (true) => Err(failure(at, "expected a lowercase binding after 'as'")),
+                    (_) => Ok((make(Tree.AliasPattern, p, rest, "", [pat, leaf(Tree.Bind, at)]), rest)),
+                }(Tree.upper(key) || key == "_" || key == "true" || key == "false")
+            },
+            (_) => Ok((pat, op)),
+        }
     },
 }
 
@@ -16,7 +35,7 @@ alternatives :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     (Tree.Node, Tree.Cursor)
 ) {
     (first, p, items) if (peek(p) == "|") => {
-        (item, rest) := nested(patternBody, advance(p))?;
+        (item, rest) := nested(patternTerm, advance(p))?;
         alternatives(first, rest, items.append(item))
     },
     (first, p, items) if (size(items) > 1) => Ok((make(Tree.Alternatives, first, p, "", items), p)),
@@ -81,7 +100,7 @@ arrayItem :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 
 patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) if (peek(p) == "[") => {
-        (items, rest) := list(arrayItem, "]", advance(p))?;
+        (items, rest) := Tree.patterns(arrayItem, "]", advance(p))?;
         match (Array.find(x => Tree.form(x) == Tree.RestPattern, items)) {
             (None) => Ok((make(Tree.ArrayPattern, p, rest, "", items), rest)),
             (Some(tail)) if (items.at(size(items) - 1) == Some(tail)) => {
@@ -94,7 +113,7 @@ patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         }
     },
     (p) if (peek(p) == "(") => {
-        (items, rest) := list(pattern, ")", advance(p))?;
+        (items, rest) := Tree.patterns(pattern, ")", advance(p))?;
         Ok((make(Tree.TuplePattern, p, rest, "", items), rest))
     },
     (p) if (peek(p) == "-") => {
@@ -114,7 +133,7 @@ patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         match {
             (true) if (peek(after) == "{") => namedPattern(p, label, after),
             (true) if (peek(after) == "(") => {
-                (fields, rest) := list(pattern, ")", advance(after))?;
+                (fields, rest) := Tree.patterns(pattern, ")", advance(after))?;
                 Ok((make(Tree.Constructor, p, rest, label, fields), rest))
             },
             (true) => Ok((make(Tree.Constructor, p, after, label, []), after)),
@@ -136,7 +155,7 @@ arguments :: (Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor))) -> Tr
 ) {
     (read, p) => {
         after := expect(p, "(")?;
-        (args, rest) := list(read, ")", after)?;
+        (args, rest) := Tree.patterns(read, ")", after)?;
         items := match {
             (0) => [make(Tree.TuplePattern, p, rest, "", [])],
             (_) => args,
@@ -203,7 +222,7 @@ pub ordinary :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 block :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
         after := expect(p, "{")?;
-        statements(p, after, [])
+        statements(expression, p, after, [])
     },
 }
 
@@ -211,14 +230,14 @@ block :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 // assignment. Commit only when the delimiter follows a complete pattern.
 namedStart :: Tree.Cursor -> bool {
     (p) if (Tree.upper(peek(p)) && (look(p) == "{" || look(p) == ".")) => match {
-        (Ok((_, rest))) => peek(rest) == "{",
+        (Ok((_, rest))) => peek(rest) == "{" || peek(rest) == "(" || peek(rest) == "as",
         (_) => false,
     }(path(p)),
     (_) => false,
 }
 
 binding :: Tree.Cursor -> Result(Tree.Fault, Option((Tree.Node, Tree.Cursor))) {
-    (p) if (namedStart(p) || peek(p) == "(" || peek(p) == "[" || look(p) == ":" || look(p) == ":=") => match {
+    (p) if (namedStart(p) || look(p) == "as" || (Tree.upper(peek(p)) && look(p) == "(") || peek(p) == "(" || peek(p) == "[" || look(p) == ":" || look(p) == ":=") => match {
         (Ok((pat, op))) if (peek(op) == ":" || peek(op) == ":=") => Ok(Some((pat, op))),
         (_) => Ok(None),
     }(pattern(p)),
@@ -232,16 +251,18 @@ rejectLocalAlternatives :: Tree.Cursor -> Tree.Node -> Result(Tree.Fault, ()) {
     (_, _) => Ok(()),
 }
 
-statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+@tailrec
+statements :: (Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor))) ->
+    Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
 ) {
-    (first, p, items) if (peek(p) == "}") => {
+    (_, first, p, items) if (peek(p) == "}") => {
         rest := advance(p);
         unit := make(Tree.Tuple, p, p, "", []);
         Ok((make(Tree.Block, first, rest, "", items.append(unit)), rest))
     },
-    (first, p, items) => match {
+    (read, first, p, items) => match {
         (Some((pat, op))) => {
             rejectLocalAlternatives(p, pat)?;
             (prefix, rhs) := match {
@@ -252,20 +273,20 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
                 },
                 (_) => Ok(([pat], advance(op))),
             }(peek(op))?;
-            (expr, semi) := expression(rhs)?;
+            (expr, semi) := read(rhs)?;
             next := expect(semi, ";")?;
             stmt := make(Tree.Let, p, next, "", prefix.append(expr));
-            statements(first, next, items.append(stmt))
+            statements(read, first, next, items.append(stmt))
         },
         (None) => {
-            (body, close) := expression(p)?;
+            (body, close) := read(p)?;
             match {
                 (";") => {
                     // Preserve the source distinction until inference has finished.
                     next := advance(close);
                     wild := make(Tree.Bind, p, p, "_", []);
                     stmt := make(Tree.Let, p, next, ";", [wild, body]);
-                    statements(first, next, items.append(stmt))
+                    statements(read, first, next, items.append(stmt))
                 },
                 (_) => {
                     rest := expect(close, "}")?;
@@ -278,12 +299,32 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
 
 priority :: Text -> usize {
     (op) => @precedence{
-        op; "orelse"; "||"; "&&"; "==" | "!=" | "<" | ">" | "<=" | ">="; "+" | "-"; "*" | "/" | "%"
+        op; "orelse"; "||"; "&&"; "==" | "!=" | "<" | ">" | "<=" | ">=" | "is"; "+" | "-"; "*" | "/" | "%"
     },
 }
 
+// Prefix dots in the same expression refer to one receiver. Preserve
+// the enclosing scope when parsing a nested argument or function body.
+projectionScope :: Tree.Cursor -> bool -> Tree.Cursor {
+    (p, active) if (p.projection == active) => p,
+    (p, active) => p with { projection = active },
+}
+
+project :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> (Tree.Node, Tree.Cursor) {
+    (p, body, after) if (after.projection) => {
+        param := make(Tree.Bind, p, p, "#item", []);
+        args := make(Tree.ArgumentList, p, p, "binding", [param]);
+        branch := make(Tree.Branch, p, after, "", [args, body]);
+        (make(Tree.Lambda, p, after, "", [branch]), projectionScope(after, p.projection))
+    },
+    (p, body, after) => (body, projectionScope(after, p.projection)),
+}
+
 pub expression :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
-    (p) => parsePrecedence(1, p),
+    (p) => {
+        (body, after) := parsePrecedence(1, projectionScope(p, false))?;
+        Ok(project(p, body, after))
+    },
 }
 
 parsePrecedence :: usize -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
@@ -315,6 +356,12 @@ edit :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         (next, rest) := nested(edit, advance(dot))?;
         Ok((make(Tree.Assignment, p, dot, value(name), [next]), rest))
     },
+    (p) if (contains(look(p), ["+=", "-=", "*=", "/="])) => {
+        (name, op) := fieldLabel(p)?;
+        (rhs, rest) := expression(advance(op))?;
+        // Keep the two token spans until the update has its receiver.
+        Ok((make(Tree.Assignment, p, rest, value(name), [rhs, name, leaf(Tree.Name, op)]), rest))
+    },
     (p) => assignment(p),
 }
 
@@ -344,6 +391,82 @@ actuals :: Tree.Cursor -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
     },
 }
 
+// Only direct arguments belong to this call. Inner calls have already
+// introduced their own lambdas. Keep the position of each underscore on
+// both the binding and its use, with a name no source identifier can spell.
+callHole :: Tree.Node -> bool {
+    (Tree.Node(Tree.Variable, _, _, "_", _)) => true,
+    (_) => false,
+}
+
+bindHole :: (Array(Tree.Node), Array(Tree.Node)) -> Tree.Node -> (Array(Tree.Node), Array(Tree.Node)) {
+    ((params, items), arg) if (callHole(arg)) => {
+        key := Text.concat(["#callHole", show(Tree.start(arg))]);
+        parameter := Tree.Node(Tree.Bind, Tree.start(arg), Tree.end(arg), key, []);
+        (params.append(parameter), items.append(Quotes.rename(arg, key)))
+    },
+    ((params, items), arg) => (params, items.append(arg)),
+}
+
+application :: Tree.Form -> Tree.Cursor -> Tree.Cursor -> Tree.Cursor -> Text -> Tree.Node -> Array(Tree.Node) -> Tree.Node {
+    (kind, first, _, rest, name, callee, args) if (!Array.any(callHole, args)) =>
+        make(kind, first, rest, name, Items.concat([callee], args)),
+    (kind, first, open, rest, name, callee, args) => {
+        (params, items) := fold(bindHole, ([], [callee]), args);
+        // The entire call, including the callee or receiver, stays in the
+        // body. A partial application therefore runs none of its effects.
+        body := make(kind, first, rest, name, items);
+        // In .callback(_) the projection already owns the full span.
+        // Give its inner lambda a distinct key in the type fact table.
+        start := match (rest.projection) { (true) => open, (false) => first };
+        inputs := make(Tree.ArgumentList, open, rest, "binding", params);
+        arm := make(Tree.Branch, start, rest, "", [inputs, body]);
+        make(Tree.Lambda, start, rest, "#callHoles", [arm])
+    },
+}
+
+// The ordinary pattern parser preserves singleton tuples. In a test,
+// (A | B) groups a pattern, while (A,) still has a trailing comma.
+grouped :: Tree.Cursor -> Tree.Node -> bool {
+    (Tree.Cursor(words, _, _, _, _), item) => {
+        i := Array.partitionPoint(match {
+            (Tree.Word(_, _, at, _)) => at < Tree.end(item),
+        }, words);
+        peek(Tree.Cursor(words, i, 0, false, false)) == ")"
+    },
+}
+
+testPattern :: Tree.Cursor -> Tree.Node -> Result(Tree.Fault, Tree.Node) {
+    (_, Tree.Node(Tree.Bind, at, _, name, _)) if (name != "_") => Err(
+        Tree.Fault(at, "E103", "an 'is' pattern cannot bind names; use '_' or a match branch")
+    ),
+    (p, Tree.Node(Tree.TuplePattern, _, _, _, [item])) if (grouped(p, item)) => testPattern(p, item),
+    (_, node) if (isEmpty(Tree.parts(node))) => Ok(node),
+    (p, node) => Ok(Quotes.children(node, Array.tryMap(testPattern(p), Tree.parts(node))?)),
+}
+
+patternTest :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (first, lhs, op) => {
+        p := advance(op);
+        (raw, rest) := match (peek(p)) {
+            ("(" | "[" | "-") => pattern(p),
+            (_) if (kind(p) == Lexer.Id || literal(p)) => pattern(p),
+            (_) => Err(failure(p, "expected a pattern after 'is'")),
+        }?;
+        pat := testPattern(p, raw)?;
+        // Keep the subject outside the generated lambda, as in match (x).
+        args := make(Tree.ArgumentList, p, rest, "", [pat]);
+        yes := make(Tree.Literal, op, p, "true", []);
+        hit := make(Tree.Branch, op, rest, "", [args, yes]);
+        wild := make(Tree.Bind, op, p, "_", []);
+        fallback := make(Tree.ArgumentList, op, p, "", [wild]);
+        no := make(Tree.Literal, op, op, "false", []);
+        miss := make(Tree.Branch, op, p, "#isFallback", [fallback, no]);
+        body := make(Tree.Lambda, op, rest, "", [hit, miss]);
+        Ok((make(Tree.Call, first, rest, "match", [body, lhs]), rest))
+    },
+}
+
 suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
@@ -351,8 +474,8 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
     (first, lhs, p, minimum, compared) => match {
         ("(") => {
             (args, rest) := actuals(p)?;
-            children := Items.concat([lhs], args);
-            suffix(first, make(Tree.Call, first, rest, "", children), rest, minimum, compared)
+            call := application(Tree.Call, first, p, rest, "", lhs, args);
+            suffix(first, call, rest, minimum, compared)
         },
         ("[") => {
             (indices, rest) := list(expression, "]", advance(p))?;
@@ -372,13 +495,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
             (node, rest) := match {
                 ("(") => {
                     (args, after) := list(expression, ")", advance(open))?;
-                    call := make(
-                        Tree.MethodCall,
-                        first,
-                        after,
-                        value(name),
-                        Items.concat([lhs], args)
-                    );
+                    call := application(Tree.MethodCall, first, open, after, value(name), lhs, args);
                     Ok((call, after))
                 },
                 (_) => {
@@ -396,7 +513,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
                 (false) => {
                     _ := Array.tryFold(distinct, Set.empty(), edits)?;
                     node := make(Tree.Update, p, rest, "", Items.concat([lhs], edits));
-                    suffix(first, node, rest, minimum, compared)
+                    suffix(first, RecordUpdate.compound(node), rest, minimum, compared)
                 },
             }(isEmpty(edits))
         },
@@ -407,6 +524,10 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
         (op) => match {
             (n) if (n < minimum) => Ok((lhs, p)),
             (4) if (compared) => Err(failure(p, "comparison operators do not chain")),
+            (4) if (op == "is") => {
+                (node, rest) := patternTest(first, lhs, p)?;
+                suffix(first, node, rest, minimum, true)
+            },
             (n) => {
                 rightMin := match {
                     (1) => 1,
@@ -520,13 +641,26 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
                 "if is a branch guard; for a conditional expression use match { (true) => 42, (false) => 0, }(true)"
             )
         ),
+        (".") => {
+            (name, rest) := fieldLabel(advance(p))?;
+            base := make(Tree.Variable, p, advance(p), "#item", []);
+            field := make(Tree.FieldRead, p, rest, value(name), [base, name]);
+            Ok((field, rest with { projection = true }))
+        },
         ("{") => block(p),
         ("(") => {
-            (items, rest) := list(expression, ")", advance(p))?;
-            match {
-                (1) => Ok((items.at(0) orelse leaf(Tree.Tuple, p), rest)),
-                (_) => Ok((make(Tree.Tuple, p, rest, "", items), rest)),
-            }(size(items))
+            // Grouping and tuple elements share the surrounding receiver.
+            // An immediately invoked projection, (.id)(track), ends here.
+            start := projectionScope(advance(p), false);
+            (items, rest) := list(parsePrecedence(1), ")", start)?;
+            body := match (items) {
+                ([one]) => one,
+                (_) => make(Tree.Tuple, p, rest, "", items),
+            };
+            match (peek(rest) == "(" && rest.projection) {
+                (true) => Ok(project(p, body, rest)),
+                (false) => Ok((body, projectionScope(rest, rest.projection || p.projection))),
+            }
         },
         ("[") => {
             (items, rest) := list(expression, "]", advance(p))?;

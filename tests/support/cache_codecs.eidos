@@ -1,0 +1,51 @@
+// The table contains exactly one type. Only index zero is valid.
+irRecord :: usize -> usize -> usize -> Text {
+    (signature, result, reg) => {
+        types := writeBinary([], [Ty.Name("i64")]);
+        start := IrCodec.string(IrCodec.number(types, 1), "sample");
+        payload := fold(IrCodec.number, start, [0, signature, 0, result, 1, reg, 0, 0, 0, 0]);
+        Text.fromBytes(payload) orelse ""
+    },
+}
+
+currentDecl :: usize -> Library.Decl {
+    (offset) => {
+        text := Source.fromText("test", "                      ");
+        unit := Project.Unit("", "mod", 0, text, []);
+        Library.Decl(Library.User, unit, "", Tree.Node(Tree.Function, offset, offset + 8, "sample", []))
+    },
+}
+
+loadFact :: Text -> Option(Ty.Type) {
+    (text) => match (TypeCodec.decode(currentDecl(9), text)?) {
+        (Groups.Saved(_, d)) => {
+            def := Typed.materialize(d)?;
+            Some(Typed.typeOf(def, Tree.Node(Tree.Name, 10, 11, "x", [])))
+        },
+    },
+}
+
+main :: () {
+    t := Ty.Tuple([Ty.Name("Δ"), Ty.Var(2)]);
+    other := Ty.Tuple([Ty.Name("Δ"), Ty.Var(3)]);
+    body := Ir.Body(12, t, 2, other, [other, t, t], [], Set.empty(), Set.empty(), []);
+    record := [("文", body), ("text", body)];
+    binary := IrCodec.encode(record);
+    d := currentDecl(2);
+    def := Typed.make(d, Library.node(d), t, [], [
+        Typing.Fact(3, 4, Tree.Name, t), Typing.Fact(5, 6, Tree.Name, t)
+    ]);
+    facts := TypeCodec.encode(d, Catalog.Scheme(t, []), def);
+    short := Text.slice(facts, 0, Text.byteLength(facts) - 1) orelse "";
+    invalid := Text.concat([short, Text.fromBytes([1]) orelse ""]);
+    [
+        IrCodec.decode(binary) == Some(record),
+        IrCodec.decode(irRecord(0, 0, 0)) != None,
+        IrCodec.decode(irRecord(1, 0, 0)) == None,
+        IrCodec.decode(irRecord(0, 1, 0)) == None,
+        IrCodec.decode(irRecord(0, 0, 1)) == None,
+        IrCodec.decode(Text.concat([binary, "x"])) == None,
+        loadFact(facts) == Some(t), loadFact(short) == None,
+        loadFact(invalid) == None, loadFact(Text.concat([facts, "x"])) == None
+    ]
+}

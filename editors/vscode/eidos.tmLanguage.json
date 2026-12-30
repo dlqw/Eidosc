@@ -52,6 +52,10 @@
       "match": "\\buse(?=\\s+[A-Z]\\w*\\.)|\\bas(?=\\s+[a-zA-Z_]\\w*\\s*[,};])"
     },
     {
+      "name": "keyword.operator.pattern.eidos",
+      "match": "(?<=[\\w\\]})?\"])(?<!\\bas)(?<!\\bif)\\s+\\bis\\b(?!\\s*::)"
+    },
+    {
       "name": "keyword.control.eidos",
       "match": "\\b(?:fn|match|if|orelse|unsafe|quote)\\b"
     },
@@ -100,7 +104,7 @@
     },
     {
       "name": "keyword.operator.eidos",
-      "match": "::|:=|->|=>|<-|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/%:=<>?!|]"
+      "match": "::|:=|->|=>|<-|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/]=|[-+*/%:=<>?!|]"
     },
     {
       "name": "punctuation.separator.eidos",

@@ -250,14 +250,28 @@ stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget,
     },
 }
 
+stampOutput :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> Budget -> Tree.Node -> Result(
+    Driver.Failure,
+    (Budget, Tree.Node)
+) {
+    (positions, d, call, budget, n) => {
+        (after, items) := stamp(positions, d, call, (budget, []), n)?;
+        Ok((after, Array.get(items, 0) orelse n))
+    },
+}
+
 pub generated :: Library.Decl -> Tree.Node -> Budget -> Tree.Node -> Result(
     Driver.Failure,
     (Budget, Tree.Node)
 ) {
-    (d, call, budget, n) => {
-        (after, items) := stamp(anchors(Dict.empty(), call), d, call, (budget, []), n)?;
-        Ok((after, Array.get(items, 0) orelse n))
-    },
+    (d, call, budget, n) => stampOutput(anchors(Dict.empty(), call), d, call, budget, n),
+}
+
+// A derivation receives reflected data, so quoted names in its output
+// cannot be caller tokens. The declaration or projection root supplies
+// the default span. Explicit Syntax.atField spans still take precedence.
+pub derived :: Library.Decl -> Budget -> Tree.Node -> Result(Driver.Failure, (Budget, Tree.Node)) {
+    (d, budget, n) => stampOutput(Dict.empty(), d, n, budget, n),
 }
 
 // Save only the syntax accepted by the caller's result decoder. A cache
@@ -333,6 +347,20 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
     (Budget, Tree.Node)
 ) {
     (_, _, _, budget, n) if (form(n) == Tree.Quote || form(n) == Tree.Group) => Ok((budget, n)),
+    (Engine(index, m, world), d, depth, budget, n) if (
+        form(n) == Tree.MacroCall && (value(n) == "#tracked" || value(n) == "#trackedExplain")
+    ) => {
+        // The referenced declaration may change without changing this
+        // call. Always regenerate from this revision's resolved index.
+        match (depth >= 48) {
+            (true) => Err(fault(d, n, "E503", "macro expansion depth exceeds 48")),
+            (false) => {
+                output := Tracked.expand(index, world, d, n)?;
+                (next, item) := generated(d, n, budget, output)?;
+                visit(Engine(index, m, world), d, depth + 1, next, item)
+            },
+        }
+    },
     (Engine(index, m, world), d, depth, budget, n) if (
         form(n) == Tree.MacroCall && ordinary(value(n)) == false
     ) => {

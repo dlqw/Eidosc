@@ -201,20 +201,18 @@ apply :: Text -> Ir.Module -> Ir.Instruction -> Result(Ir.Error, Ir.Module) {
     },
 }
 
-owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Result(
+candidate :: Ir.Body -> Ir.Instruction -> bool {
+    (b, Ir.Instruction(_, d, Ir.Direct(Ir.Callee("fold" | "#fold.range", _, Ir.Ordinary)), _, _)) =>
+        ty(b, d) == Ty.Name("Text"),
+    (_, _) => false,
+}
+
+owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Text -> Ir.Body -> Result(
     Driver.Failure,
     Ir.Module
 ) {
-    (defs, m, (key, b)) => {
-        folds := fold(fn(items, block) {
-            fold(match {
-                (out, inst) => match (inst) {
-                    (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("fold" | "#fold.range", _, Ir.Ordinary)), _, _))
-                        if (ty(b, d) == Ty.Name("Text")) => out.append(inst),
-                    (_) => out,
-                },
-            }, items, code(block))
-        }, [], Ir.blocks(b));
+    (defs, m, key, b) if (Ir.anyInstruction(candidate(b), b)) => {
+        folds := filter(candidate(b), TailCalls.code(b));
         Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),
@@ -222,19 +220,24 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
             Array.tryFold(apply(key), m, folds)
         )
     },
+    (_, m, _, _) => Ok(m),
+}
+
+enabled :: Ir.Module -> bool {
+    (m) => match (Catalog.get(world(m), "Text.concat")) {
+        (Some(sym)) => Library.origin(Catalog.decl(sym)) == Library.Standard,
+        (_) => false,
+    },
 }
 
 pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs) => selected(m, defs, Dict.entries(bodies(m))),
+    (m, defs) if (enabled(m)) => Dict.tryFold(owner(defs), m, bodies(m)),
+    (m, _) => Ok(m),
 }
 
 pub selected :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Array((Text, Ir.Body)) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs, entries) => match {
-        (Some(sym)) if (Library.origin(Catalog.decl(sym)) == Library.Standard) => Array.tryFold(
-            owner(defs),
-            m,
-            entries
-        ),
-        (_) => Ok(m),
-    }(Catalog.get(world(m), "Text.concat")),
+    (m, defs, entries) if (enabled(m)) => Array.tryFold(
+        match { (next, (key, body)) => owner(defs, next, key, body) }, m, entries
+    ),
+    (m, _, _) => Ok(m),
 }

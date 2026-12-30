@@ -6,11 +6,12 @@
 
 ## 查看每种商品还剩多少
 
-我们先按照[编译器说明](../../docs/compiler.md)准备好 Rust 和 Clang，然后在仓库根目录打开 PowerShell，构建编译器并运行示例。程序不会覆盖已有文件，所以再次运行时，请把下面的两处 `target/inventory.json` 都换成新的文件名。
+我们先在 PowerShell 中[启用独立工具包](../../docs/compiler.md)，然后切换到仓库根目录。解释器可以直接运行示例。后面的 `run` 和 `build` 命令还会用到 LLVM 和 LLD。因为程序不会覆盖已有的报告，所以我们每次重新运行示例时都需要选择新的输出文件名。
 
 ```powershell
 $compiler = "eidosc"
 $project = "examples/inventory"
+New-Item -ItemType Directory -Force -Path target | Out-Null
 & $compiler check $project --locked
 & $compiler interpret $project --locked -- "$project/movements.txt" target/inventory.json
 Get-Content -Raw -Encoding utf8 target/inventory.json | ConvertFrom-Json | ConvertTo-Json -Depth 8
@@ -75,14 +76,15 @@ Get-Content -Raw -Encoding utf8 target/limits.json
 
 ## 比较解释器和原生程序的输出
 
+我们可以先用 `eidosc fmt examples/inventory --check` 检查排版。因为 1.11.0 新增了[局部对齐规则](../../docs/projects.md#怎样对齐相邻的代码)，所以它可能会列出需要调整的文件并返回退出码 `1`。这项检查不会改写源码，也不会影响下面的构建。
+
 ```powershell
-& $compiler fmt $project --check
 & $compiler build $project --locked -o target/inventory.exe
 .\target\inventory.exe "$project/movements.txt" target/native.json
 (Get-FileHash target/inventory.json).Hash -eq (Get-FileHash target/native.json).Hash
 ```
 
-因为两种执行方式会读取同一份输入，并且输出顺序已经由映射和队列确定了，所以哈希比较应当返回 `True`。项目测试还会用独立的 JSON 解析器核对结果，并且会检查文件缺失、无效的 UTF-8、重复编号、整数溢出和失败后重试的行为。
+因为两种执行方式会读取同一份输入，并且输出顺序已经由映射和队列确定了，所以哈希比较应当返回 `True`。如果程序显示了 `cannot open input`，我们需要检查当前目录和输入路径。此时程序仍然会返回退出码 `0`，但是不会创建报告。
 
 ## 我们将怎样读取之前写出的数据
 

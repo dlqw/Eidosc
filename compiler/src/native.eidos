@@ -45,9 +45,19 @@ instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -
             (Ir.TypeName) => Ok(literal(code, d, Ty.render(Ir.ty(Llvm.body(f), x)))),
             (Ir.Pack(dict)) => LlvmDynamic.pack(f, code, at, d, x, dict),
             (Ir.Elements) => LlvmArrays.literal(f, code, d, xs),
+            (Ir.Tuple) if (Llvm.values(f).stores.contains(d)) => {
+                // The ABI planner uses a private slot when the result
+                // pointer may alias an input needed for a later element.
+                slot := ValueAbi.address(Llvm.values(f), d);
+                prepared := ValueAbi.prepare(f, code, d)?;
+                fields := LlvmData.populateLocal(f, prepared, d, repr, slot, "", xs);
+                Ok(ValueAbi.localLoad(f, fields, d))
+            },
             (Ir.Tuple) => Ok(LlvmData.inline(code, reg(d), repr, None, false, map(operand(f), xs))),
             (Ir.Vector) => Ok(LlvmData.inline(code, reg(d), repr, None, true, map(operand(f), xs))),
             (Ir.Construct(_, _)) if (Llvm.values(f).patches.contains(d)) => Ok(code),
+            (Ir.Construct(name, None)) if (Llvm.values(f).stores.contains(d)) =>
+                LlvmData.materialize(f, code, at, d, name, xs),
             (Ir.Construct(name, reuse)) => LlvmData.construct(
                 f,
                 code,
@@ -55,7 +65,7 @@ instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Set.Set(usize) -
                 d,
                 name,
                 reuse,
-                map(operand(f), xs)
+                xs
             ),
             (Ir.Project(tag, i)) => LlvmData.project(f, code, at, d, x, tag, i),
             (Ir.Binary(opcode)) => LlvmMath.binary(f, divisors, code, at, d, opcode, x, arg(xs, 1)),
@@ -108,7 +118,7 @@ ordinary :: Llvm.Context -> Llvm.Code -> Text -> NativePlan.Definition -> Array(
         };
         lower := instruction(f, reducers, LlvmMath.divisors(f));
         done := LlvmFlow.function(plan, f, traced, cursor, json, reducers, lower)?;
-        Ok(Llvm.withTrace(done, MemoryTrace.leave(Llvm.trace(done))))
+        Ok(Llvm.withTrace(SharedCode.identical(f, item, done), MemoryTrace.leave(Llvm.trace(done))))
     },
 }
 
@@ -157,6 +167,8 @@ render :: Llvm.Context -> Llvm.Code -> Text -> Llvm.Request -> Result(Ir.Error, 
     (ctx, code, name, Llvm.Release(t)) => NativeRefs.helper(ctx, code, name, t, false, None),
     (ctx, code, name, Llvm.SlotRefs(t, copy, tag, moved)) =>
         NativeRefs.helper(ctx, code, name, t, copy, Some((tag, moved))),
+    (ctx, code, name, Llvm.ActiveRefs(t, copy, tag, moved)) =>
+        NativeRefs.active(ctx, code, name, t, copy, tag, moved),
     (ctx, code, name, Llvm.Destroy(t)) => NativeRefs.destroy(ctx, code, name, t),
     (ctx, code, name, Llvm.Adapter(target, sig, held, n)) => LlvmCalls.adapter(
         ctx,
@@ -202,26 +214,96 @@ deferred :: Llvm.Request -> bool {
     (_) => false,
 }
 
+// Time only the emission of the current definition. Reporting and any
+// helpers it requests are separate from this interval.
+measured :: Option(u64) -> Text -> Text -> Llvm.Code ->{IO} () {
+    (Some(start), key, name, Llvm.Code(_, chunks)) => {
+        stop := Clock.monotonicNanos() orelse start;
+        bytes := Text.byteLength(chunks.at(size(chunks) - 1) orelse "");
+        _ := Console.errorText(Text.concat([
+            "function ", key, " @", name, " irBytes=", show(bytes),
+            " emitNs=", show(stop - start), "\n"
+        ]));
+        ()
+    },
+    (_, _, _, _) => (),
+}
+
+profiled :: Llvm.Context -> Llvm.Code -> NativePlan.Definition ->{IO} Result(Ir.Error, Llvm.Code) {
+    (ctx, code, NativePlan.Definition(name, NativePlan.Instance(key, sig, env), b)) => {
+        start := Clock.monotonicNanos();
+        next := definition(ctx, code, NativePlan.Definition(name, NativePlan.Instance(key, sig, env), b))?;
+        measured(start, key, name, next);
+        Ok(next)
+    },
+}
+
 @tailrec
-prepare :: Llvm.Context -> Llvm.Code -> Option(List((Text, Llvm.Request))) -> Partitions -> Result(
+prepare :: bool -> Llvm.Context -> Llvm.Code -> Option(List((Text, Llvm.Request))) -> Partitions ->{IO} Result(
     Ir.Error, (Llvm.Code, Partitions)
 ) {
-    (ctx, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), Some(later), units) => prepare(
-        ctx, Llvm.Code(Llvm.Unit(defs, names, later, debug, trace, log), out), None, units
+    (profile, ctx, Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace,
+        EmitLog.Live(EmitLog.Demand(seen, entries, Cons(target, rest), wrappers))), out), pending, units) => {
+        log := EmitLog.Live(EmitLog.Demand(seen, entries, rest, wrappers));
+        unit := Llvm.Unit(defs, names, todo, debug, trace, log);
+        (next, text) := Llvm.finish(body(ctx, begin(unit), target, target, [])?);
+        prepare(profile, ctx, Llvm.Code(next, out.append(text)), pending, units)
+    },
+    (profile, ctx, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), Some(later), units) => prepare(
+        profile, ctx, Llvm.Code(Llvm.Unit(defs, names, later, debug, trace, log), out), None, units
     ),
-    (_, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), None, units) => Ok((
+    (_, _, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), None, units) => Ok((
         Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace, log), out), units
     )),
-    (ctx, Llvm.Code(Llvm.Unit(defs, names, Cons((name, r), rest), debug, trace, log), out), pending, units) => {
+    (profile, ctx, Llvm.Code(Llvm.Unit(defs, names, Cons((name, r), rest), debug, trace, log), out), pending, units) => {
         code := Llvm.Code(Llvm.Unit(defs, names, rest, debug, trace, log), out);
         match (pending) {
-            (Some(later)) if (deferred(r)) => prepare(ctx, code, Some(Cons((name, r), later)), units),
+            (Some(later)) if (deferred(r)) => prepare(profile, ctx, code, Some(Cons((name, r), later)), units),
             (_) => {
+                start := BuildTime.start(profile);
                 (next, updated) := helper(ctx, code, name, r, units)?;
-                prepare(ctx, next, pending, updated)
+                match (profile, r) {
+                    (true, Llvm.Loaned(source, _)) => measured(start, source, name, next),
+                    (true, _) => measured(start, "<helper>", name, next),
+                    (_, _) => (),
+                };
+                prepare(profile, ctx, next, pending, updated)
             },
         }
     },
+}
+
+// Routes discovered in adapters and later loaned callers are now complete.
+// Only materialize an ordinary ABI entry if it actually has a caller.
+finishDemand :: Llvm.Code -> usize -> bool ->{IO} Llvm.Code {
+    (Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace,
+        EmitLog.Live(EmitLog.Demand(seen, entries, _, wrappers))), out), total, timed) => {
+        unit := Llvm.Unit(defs, names, todo, debug, trace, EmitLog.Off);
+        linkage := "define internal fastcc ";
+        (chunks, omitted) := fold(match {
+            ((xs, n), (name, _)) if (!entries.contains(name)) => (xs, n + 1),
+            ((xs, n), (_, request)) => {
+                start := begin(Llvm.empty());
+                block := match (request) {
+                    (EmitLog.Value(name, t, fields, output)) =>
+                        ValueAbi.wrapper(start, linkage, name, t, fields, output),
+                    (EmitLog.Shared(name, worker, t, params)) =>
+                        SharedCode.wrapper(start, linkage, name, worker, t, params),
+                };
+                (_, text) := Llvm.finish(block);
+                (xs.append(text), n)
+            },
+        }, (out, 0), List.toArray(List.reverse(wrappers)));
+        _ := match (timed) {
+            (true) => Console.errorText(Text.concat([
+                "LLVM early skippedBodies=", show(total - Set.size(seen)),
+                " skippedWrappers=", show(omitted), "\n"
+            ])),
+            (false) => true,
+        };
+        Llvm.Code(unit, chunks)
+    },
+    (code, _, _) => code,
 }
 
 entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
@@ -231,9 +313,10 @@ entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Ll
         t := Storage.physical(Llvm.storage(ctx), Adapters.empty(), out);
         repr := ty(ctx, 0, t)?;
         start := emit(
-            code,
+            Llvm.refer(code, name, true),
             [
-                "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n  %result = call fastcc ",
+                "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n",
+                RuntimeMetrics.start(code), "  %result = call fastcc ",
                 repr,
                 " @",
                 name,
@@ -372,6 +455,9 @@ repartition :: Catalog.World -> NativePlan.Order -> Llvm.Code -> Array(EmitLog.S
 
 rebase :: NativeMemo.Store -> NativeMemo.Plan -> NativeProof.Update -> Llvm.Context -> Llvm.Code ->{IO}
     Option((Llvm.Code, Array(LlvmParts.Group), NativeMemo.Update)) {
+    // An annotated build disables fragment reuse even when its complete
+    // snapshot is available. A new closure can renumber all later scopes.
+    (NativeMemo.Off, _, _, _, _) => None,
     (store, NativeMemo.Plan(path, key, rows), proof, ctx, runtime) if (path.plan != "") => {
         old := NativeProof.previous(path, proof)?;
         order := NativePlan.order(Llvm.plan(ctx));
@@ -408,22 +494,31 @@ pub optimize :: Option(u64) -> Prior -> Ir.Module ->{IO} Result(Ir.Error, Ir.Mod
     (before, prior, m) => map(match { ((body, _)) => body }, optimizeWith(before, prior, NativeMemo.Off, m)),
 }
 
-pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> MemoryTrace.Mode -> bool -> usize -> bool -> bool -> bool -> NativeMemo.Store -> Prior ->{IO} Result(
+pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> MemoryTrace.Mode -> bool -> usize -> bool -> bool -> bool -> bool -> NativeMemo.Store -> Prior ->{IO} Result(
     Ir.Error,
     (Llvm.Code, Array(SimdSource.Need), Array(LlvmParts.Group), NativeMemo.Update)
 ) {
-    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, store, prior) => {
+    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, requested, previous) => {
         before := BuildTime.start(timed);
         free := mode == Free || mode == RuntimeImage;
+        // A debug proof covers source offsets as well as behavior. Keep
+        // the resident optimizer's location-free input out of this path.
+        store := requested;
+        prior := match (DebugMeta.enabled(debug)) {
+            (true) => Cold,
+            (false) => previous,
+        };
         loaded := match (prior) { (Prior(_, input)) => input, (Cold) => NativeProof.later() };
         (result, snapshot) := NativeProof.alongside(before, store, loaded, fn() {
-            (calls, saved) := optimizeWith(before, prior, store, m)?;
+            // Callback entries validate the current owner and all bodies it
+            // reads, including locations. They do not need the sparse plan.
+            (calls, saved) := optimizeWith(before, prior, requested, m)?;
             moves := BuildTime.start(timed);
-            result := NativeMoves.optimize(reuse, !DebugMeta.enabled(debug) || DebugMeta.optimized(debug), calls);
+            result := NativeMoves.prepared(reuse, !DebugMeta.enabled(debug) || DebugMeta.optimized(debug), calls);
             _ := BuildTime.phase(moves, "nativeMoves");
             Ok((result?, saved))
         });
-        (optimized, saved) := result?;
+        ((optimized, layout), saved) := result?;
         services := LlvmHost.services(m);
         Shape.ensure(0, "host services require freestanding LLVM", free || isEmpty(services))?;
         init := fold(
@@ -431,22 +526,31 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             Llvm.withTrace(Llvm.withDebug(begin(Llvm.modular(split)), debug), MemoryTrace.start(memory, m)),
             ["host_standalone.ll", "rc.ll"]
         );
-        runtime := Llvm.declare(init, "llvm.umul.with.overflow.i64", "{i64, i1}", "i64, i64");
+        runtime := RuntimeMetrics.enable(memory,
+            Llvm.declare(init, "llvm.umul.with.overflow.i64", "{i64, i1}", "i64, i64"));
         indexedAt := BuildTime.phase(before, "nativeOptimize");
         roots := match (mode == Program || mode == EntryOnly) {
             (true) => Some((key, mode == EntryOnly, budget)),
             (false) => None,
         };
-        prepared := NativeProof.select(store, optimized, reuse, roots, snapshot);
+        prepared := NativeProof.select(store, (optimized, layout), reuse, roots, snapshot);
         emittedAt := BuildTime.phase(indexedAt, "nativePlan");
         restored := match (prepared) {
             (Some((NativeProof.Prepared(p, storage, loans, selected, memo, proof, route), prior))) => {
                 sparse := Llvm.Context(p, storage, target, free, mode == RuntimeImage, loans, selected, wide);
                 recovered := match (route) {
-                    (None) => NativeMemo.restore(memo, prior, runtime, body(sparse)),
+                    (None) if (DebugMeta.enabled(debug)) => {
+                        scopes := NativeProof.scopes(proof);
+                        match (!Dict.isEmpty(scopes) && isEmpty(SimdSource.requirements(p))) {
+                            (true) => NativeMemo.restore(memo, prior, runtime, Some((sparse, scopes)), body(sparse)),
+                            (false) => None,
+                        }
+                    },
+                    (Some(_)) if (DebugMeta.enabled(debug)) => None,
+                    (None) => NativeMemo.restore(memo, prior, runtime, None, body(sparse)),
                     (Some((old, order, changedCalls))) => match (match (memo) {
                         (NativeMemo.Plan(_, current, _)) if (old == current && Set.isEmpty(changedCalls)) =>
-                            NativeMemo.restore(memo, prior, runtime, body(sparse)),
+                            NativeMemo.restore(memo, prior, runtime, None, body(sparse)),
                         (_) => None,
                     }) {
                         (Some(result)) => Some(result),
@@ -473,7 +577,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
                     (None) => emittedAt,
                 };
                 generateAll(
-                    m, optimized, target, mode, key, debug, reuse, budget, wide, split, store, before, runtime, services
+                    m, optimized, target, mode, key, debug, reuse, budget, wide, split, profile, requested, before, runtime, services
                 )
             },
         }?;
@@ -482,9 +586,9 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
 }
 
 generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> usize ->
-    bool -> bool -> NativeMemo.Store -> Option(u64) -> Llvm.Code -> Array(NativePlan.Instance) ->{IO}
+    bool -> bool -> bool -> NativeMemo.Store -> Option(u64) -> Llvm.Code -> Array(NativePlan.Instance) ->{IO}
     Result(Ir.Error, (Llvm.Code, Array(SimdSource.Need), Array(LlvmParts.Group), NativeMemo.Update)) {
-    (m, optimized, target, mode, key, debug, reuse, budget, wide, split, store, before, runtime, services) => {
+    (m, optimized, target, mode, key, debug, reuse, budget, wide, split, profile, store, before, runtime, services) => {
         free := mode == Free || mode == RuntimeImage;
         executable := mode == Program || mode == EntryOnly;
         (numbered, main) := match {
@@ -525,11 +629,17 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
         );
         generateAt := BuildTime.phase(analyzedAt, "ownership");
         needs := SimdSource.requirements(plan);
-        cache := NativeMemo.plan(store, ctx, needs);
-        proof := NativeProof.capture(store, cache, optimized, plan, loans, selected);
-        restored := match (NativeMemo.restore(cache, None, runtime, body(ctx))) {
+        // Debug metadata is numbered across the complete module. Independent
+        // fragment loading and rebasing do not preserve that order.
+        annotated := DebugMeta.enabled(debug);
+        sparse := match (annotated) { (true) => NativeMemo.Off, (false) => store };
+        current := match (annotated) { (true) => Some((ctx, Dict.empty())), (false) => None };
+        cache := NativeMemo.plan(store, ctx, needs, annotated);
+        proof := NativeProof.capture(store, cache, optimized, plan, loans, selected,
+            match (annotated) { (true) => Some(storage), (false) => None });
+        restored := match (NativeMemo.restore(cache, None, runtime, current, body(ctx))) {
             (Some(result)) => Some(result),
-            (None) => rebase(store, cache, proof, ctx, runtime),
+            (None) => rebase(sparse, cache, proof, ctx, runtime),
         };
         emitAt := BuildTime.phase(generateAt, "llvmCache");
         match (restored) {
@@ -539,12 +649,26 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                     (NativeMemo.Disabled) => runtime,
                     (_) => Llvm.recordCode(runtime),
                 };
-                (code, table) := NativeFragments.generate(store, cache, ctx, initial, definition(ctx))?;
+                // A closed executable has no unseen module consumers. Debug,
+                // SIMD and diagnostic modes still require the full definition set.
+                early := match (cache, Llvm.trace(initial)) {
+                    (NativeMemo.Disabled, MemoryTrace.Off) =>
+                        executable && !split && !profile && !DebugMeta.enabled(debug) && isEmpty(needs),
+                    (_, _) => false,
+                };
+                (code, table) := match (profile) {
+                    (true) => Ok((Array.tryFold(profiled(ctx), initial, NativePlan.definitions(plan))?, NativeFragments.empty())),
+                    (_) if (early) => Ok((Llvm.demand(initial, NativePlan.definitions(plan)), NativeFragments.empty())),
+                    (false) => NativeFragments.generate(sparse, cache, ctx, initial, definition(ctx)),
+                }?;
                 partitions := match (split) {
                     (true) => groups(plan, code),
                     (false) => Whole,
                 };
-                helpersAt := BuildTime.phase(emitAt, "functions");
+                helpersAt := match (early) {
+                    (true) => emitAt,
+                    (false) => BuildTime.phase(emitAt, "functions"),
+                };
                 wrappers := Array.tryFold(exported(mode, ctx), code, NativePlan.exports(m))?;
                 provided := Array.tryFold(LlvmHost.provide(ctx), wrappers, services)?;
                 start := match {
@@ -563,7 +687,8 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                 marked := match (start) {
                     (Llvm.Code(u, out)) => Llvm.Code(Llvm.mark(u, size(out), "", "", []), out),
                 };
-                (all, prepared) := prepare(ctx, marked, Some(Nil), partitions)?;
+                (rendered, prepared) := prepare(profile, ctx, marked, Some(Nil), partitions)?;
+                all := finishDemand(rendered, size(NativePlan.definitions(plan)), before != None);
                 units := match (prepared) {
                     (Whole) => [],
                     (Modules(table)) => LlvmParts.partition(Dict.values(table), all),
@@ -572,8 +697,11 @@ generateAll :: Ir.Module -> Ir.Module -> Targets.Target -> Mode -> Text -> Debug
                     (true) => "rc_parallel.ll",
                     (false) => "rc_local.ll",
                 }(Llvm.known(all, "async.used"));
-                _ := BuildTime.phase(helpersAt, "helpers");
-                final := snippet(all, rc);
+                _ := BuildTime.phase(helpersAt, match (early) {
+                    (true) => "nativeDemand",
+                    (false) => "helpers",
+                });
+                final := RuntimeMetrics.install(target, snippet(all, rc));
                 Ok((final, needs, units, NativeMemo.Planned(proof, NativeMemo.capture(cache, final, units, table))))
             },
         }
@@ -594,11 +722,11 @@ resource :: Text -> Dict.Map(Text, Text) -> (Text, Text) ->{IO} Result(Driver.Fa
     (_, _, (_, value)) => Ok((value, None)),
 }
 
-pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> MemoryTrace.Mode -> bool -> usize -> bool -> bool -> bool -> NativeMemo.Store -> Prior ->{IO} Result(
+pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> MemoryTrace.Mode -> bool -> usize -> bool -> bool -> bool -> bool -> NativeMemo.Store -> Prior ->{IO} Result(
     Driver.Failure,
     (Text, Array(SimdSource.Need), Array((Text, Text)), LlvmParts.Plan)
 ) {
-    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, store, prior) => {
+    (m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, store, prior) => {
         (code, needs, units, update) := Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => Driver.Failure(
@@ -606,7 +734,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                     Text.concat(["code generation at ", show(at), ": ", msg])
                 ),
             },
-            generate(m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, store, prior)
+            generate(m, target, mode, key, debug, memory, reuse, budget, wide, split, timed, profile, store, prior)
         )?;
         (unit, chunks) := match (code) { (Llvm.Code(u, parts)) => (u, parts) };
         _ := match {
@@ -657,13 +785,25 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
             Text.join("\n", data),
             "\n"
         ]);
-        suffix := DebugMeta.finish(finalInfo);
+        (suffix, scopes) := DebugMeta.finish(finalInfo, split);
         index := NativeMemo.index(update);
         // A split build selects its jobs after probing the object cache.
         // Keep only the preamble here and render the selected bodies once.
         source := match (split) {
             (true) => prefix,
-            (false) => Text.concat([prefix, Text.concat(chunks), suffix]),
+            (false) if ((mode == Program || mode == EntryOnly) && isEmpty(needs)) => {
+                pruning := BuildTime.start(timed);
+                (text, removed, bytes) := LlvmParts.whole(prefix, chunks, DebugMeta.render(suffix, Dict.empty()));
+                _ := BuildTime.phase(pruning, "reachability");
+                _ := match (timed) {
+                    (true) => Console.errorText(Text.concat([
+                        "LLVM unreachable definitions=", show(removed), " bytes=", show(bytes), "\n"
+                    ])),
+                    (false) => true,
+                };
+                text
+            },
+            (false) => Text.concat([prefix, Text.concat(chunks), DebugMeta.render(suffix, Dict.empty())]),
         };
         archive := NativeMemo.storage(update);
         Ok((
@@ -672,7 +812,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
             includes,
             LlvmParts.Plan(
                 map(LlvmParts.names, units),
-                fn() { LlvmParts.keys(units, chunks, index, data) },
+                fn() { LlvmParts.keys(units, chunks, index, data, scopes) },
                 fn() { LlvmArchive.alternative(archive, data) },
                 fn(required, savedStrings) {
                     available := LlvmArchive.load(archive, units, chunks, required)?;

@@ -32,10 +32,10 @@ declaration :: LspAnalysis.View -> LspFile.File -> usize -> LspSymbols.Symbol ->
                     (Tree.Foreign) => Some(Tree.start(node)),
                     (Tree.Module) if (Tree.end(node) == 0) => Some(0),
                     (_) => {
-                        src := Editor.source(unit);
+                        src := Project.unitSource(unit);
                         tokens := Result.toOption(Lexer.scan(src))?;
                         match (Tree.cursor(src, tokens)) {
-                            (Tree.Cursor(words, _, _, _)) => Some(LspParse.anchor(words, node)),
+                            (Tree.Cursor(words, _, _, _, _)) => Some(LspParse.anchor(words, node)),
                         }
                     },
                 }?;
@@ -50,7 +50,7 @@ external :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> usize -> Lsp
 ) {
     (docs, idx, file, at, symbol) => {
         (unit, first) := declaration(view(idx), file, at, symbol)?;
-        src := Editor.source(unit);
+        src := Project.unitSource(unit);
         last := Source.wordEnd(src.bytes, first);
         // Generated intrinsics have a signature but no source name.
         end := match (unit) {

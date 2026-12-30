@@ -70,6 +70,62 @@ An expression macro receives unevaluated syntax. For a literal, `duplicate` emit
 
 [Hygienic expansion](../../compiler/src/expand.eidos) keeps the generated `saved` distinct from a caller's variable with the same spelling.
 
+## Reuse a view after a model change
+
+Use the [1.11.0 SDK](compiler.md#use-the-standalone-sdk) for `@tracked` and `@trackedExplain`. `@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
+
+```text
+Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
+
+view :: Player -> Text {
+    (m) => match (m.lyrics) {
+        (true) => m.line,
+        (false) => m.title,
+    },
+}
+
+main :: () {
+    render := @tracked(view);
+    first := Player(false, "Song", "Line", 3);
+    (title, valid) := render(first);
+    next := first with { line = "Next", seconds = 4 };
+    (title, valid(next), valid(next with { lyrics = true }))
+}
+```
+
+This returns `("Song", true, false)`. The first render reads only `lyrics` and `title`. Changing the line or playback time leaves the title valid. Switching to lyrics invalidates it. Call `render` again and replace both the result and the validator. Subsequent checks then use the fields read by the lyrics branch.
+
+Use a pure function of one argument or a lambda. In the example, replace `m.title` with `caption(m)` and define `caption :: Player -> Text { (m) => m.title }`. The validator will still return `true` when only the playback time changes.
+
+The compiler can follow fully applied calls to some visible, pure helpers. If recursion, dynamic dispatch or a field without equality prevents dependency tracking, the validator returns `false`. The view can still render again.
+
+### Find out why a view needs to render again
+
+Replace `main` in the example above to inspect which reads invalidated the previous result.
+
+```text
+main :: () {
+    first := Player(false, "Song", "Line", 3);
+    (_, explain) := @trackedExplain(view)(first);
+    (explain(first with { seconds = 4 }), explain(first with { title = "New" }))
+}
+```
+
+The first check returns an empty array, so you can reuse the result. The second reports a change to `title`. Each entry contains the field path, reason, source file and one-based line and column. If the compiler cannot track a dependency, the reason explains why the view must render again and the field path can be empty. Use `@tracked` when you only need a boolean and want to avoid embedding source paths in the report.
+
+## Skip elements that do not match
+
+With the [1.11.0 SDK](compiler.md#use-the-standalone-sdk), use `case` in an `@collect` generator to filter by pattern. In 1.10.0, use `Array.filterMap` with `match`.
+
+```eidos
+main :: () {
+    tracks := [Some(1), None, Some(3)];
+    @collect{ case Some(track) <- tracks; if track > 1; track }
+}
+```
+
+This returns `[3]`. The `None` element skips the remaining clauses. An ordinary generator requires a pattern that matches every element. Removing `case` here produces `E102`.
+
 ## Local syntax
 
 The [parser](../../compiler/src/lexer.eidos) balances delimiters and preserves source positions inside `@name{...}`. A macro taking `Syntax(Tokens)` must produce `Syntax(Expr)`.
@@ -85,6 +141,7 @@ The [parser](../../compiler/src/lexer.eidos) balances delimiters and preserves s
 | `Syntax.lambda(name, body)` | Construct a function with the given binding and body. |
 | `Syntax.parsePattern(input)` | In 1.6.0, parse the complete token tree as `Syntax(Pattern)` and reject trailing tokens. |
 | `Syntax.bindPattern(pattern, body)` | Construct a single-argument lambda whose parameter binds the names of the pattern in its body. |
+| `Syntax.matchPattern((pattern, body), fallback)` | In 1.11.0, construct a unary function that evaluates `body` with the pattern bindings on success and `fallback` on failure. |
 
 The example's `@pair` ignores separators inside `@do`. The [sequential binding macro](../../stdlib/syntax.eidos) then constructs `bind` calls from the last line backward. The selected protocol implementation determines whether later computations run.
 
@@ -99,11 +156,11 @@ main :: () {
 }
 ```
 
-This returns `([9], Some(5))`. The [Bind protocol](../../src/prelude.eidos) propagates the callback's effects. A failed step returning `None` or `Err` skips all later clauses, including their effects. Use an explicit `match` for patterns that can fail.
+This returns `([9], Some(5))`. The [Bind protocol](../../src/prelude.eidos) propagates the callback's effects. A failed step returning `None` or `Err` skips all later clauses, including their effects. In `@do`, use an explicit `match` for patterns that can fail.
 
 In the [player example](../../examples/pattern_bindings.eidos), a misspelled `p.nmae` highlights `nmae`. Using the integer `p.score` directly as a condition highlights the expression and reports the expected boolean type. Both diagnostics retain the expansion location.
 
-Patterns must match every input. A refutable binding such as `Some(x) <- xs` triggers `E102`. Use `match` to decide what happens on failure. Template bindings scope over their bodies, and spliced arguments keep the caller's bindings.
+Ordinary bindings must match every input. A refutable binding such as `Some(x) <- xs` triggers `E102`. Use `match` to decide what happens on failure. Template bindings scope over their bodies, and spliced arguments keep the caller's bindings.
 
 ## Pipelines and comprehensions
 

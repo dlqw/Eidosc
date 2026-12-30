@@ -2,6 +2,7 @@ import * as vs from 'vscode'
 import * as path from 'node:path'
 import { existsSync } from 'node:fs'
 import { LanguageClient, State } from 'vscode-languageclient/node'
+import { formatEditor, formattingMiddleware, preferences } from './formatting'
 import { generators, Snapshot } from './generate'
 import { Inspector } from './inspector'
 import { browse } from './library'
@@ -84,7 +85,8 @@ async function task(
         )
         if (reply) {
             service.show(channel, action, target, reply)
-            return
+            // Shared requests finish here and never emit a task process event.
+            return reply.status
         }
     }
     if (destination) args.push('-o', destination)
@@ -107,7 +109,7 @@ export async function activate(context: vs.ExtensionContext) {
     })
     status.name = 'Eidos'
     status.command = { command: 'eidos.logs', title: 'Server output' }
-    const watcher = vs.workspace.createFileSystemWatcher('**/{*.eidos,Eidos.toml,Eidos.lock}')
+    const watcher = vs.workspace.createFileSystemWatcher('**/{*.eidos,Eidos.toml,Eidos.lock,eidosfmt.toml}')
     const inspect = async (doc: vs.TextDocument) => {
         await queue
         if (!client?.isRunning())
@@ -156,7 +158,7 @@ export async function activate(context: vs.ExtensionContext) {
         status.busy = true
         status.text = 'Starting eidosc'
         output.appendLine(describe(tool))
-        const server = new LanguageClient(
+        const server: LanguageClient = new LanguageClient(
             'eidos',
             'Eidos',
             { command: tool.server, args: ['lsp'], options: { env: { ...process.env, ...tool.env } } },
@@ -166,6 +168,16 @@ export async function activate(context: vs.ExtensionContext) {
                 outputChannel: output,
                 synchronize: { fileEvents: watcher },
                 middleware: {
+                    ...formattingMiddleware(
+                        () => !!server.initializeResult?.capabilities.documentRangeFormattingProvider,
+                        (uri) =>
+                            preferences(
+                                vs.workspace.getConfiguration('eidos.format', {
+                                    uri: vs.Uri.parse(uri),
+                                    languageId: 'eidos',
+                                }),
+                            ),
+                    ),
                     provideInlayHints(doc, range, token, next) {
                         return vs.workspace.getConfiguration('eidos').get('inlayHints')
                             ? next(doc, range, token)
@@ -335,6 +347,26 @@ export async function activate(context: vs.ExtensionContext) {
         })
     }
     register('tree', () => inspector.open(editor()))
+    async function format(selectionOnly: boolean) {
+        const source = editor()
+        const { document, selection } = source
+        const version = document.version
+        await queue
+        const server = client
+        if (!server?.isRunning()) throw Error('Select an Eidos toolchain first.')
+        const current = () =>
+            client === server &&
+            server.isRunning() &&
+            source === vs.window.activeTextEditor &&
+            document.version === version &&
+            (!selectionOnly || (source.selections.length === 1 && selection.isEqual(source.selection)))
+        await vs.window.withProgress(
+            { location: vs.ProgressLocation.Window, title: 'Formatting Eidos' },
+            (_, token) => formatEditor(server, source, selectionOnly, token, current),
+        )
+    }
+    register('formatDocument', () => format(false))
+    register('formatSelection', () => format(true))
     register('fix', () =>
         vs.commands.executeCommand('editor.action.codeAction', {
             kind: 'source.fixAll.eidos',
@@ -363,7 +395,7 @@ export async function activate(context: vs.ExtensionContext) {
             const doc = editor().document
             await queue
             if (!active) throw Error('Select an Eidos toolchain first.')
-            await task(commands, active, doc, id)
+            return task(commands, active, doc, id)
         })
     await restart()
 }

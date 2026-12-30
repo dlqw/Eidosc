@@ -2,11 +2,11 @@
 // runtime's stdout lock. Embedded callers and tests share a private log.
 // The first failed worker interrupts waits in its siblings.
 pub Session :: union {
-    Session(Eval.Context, Option(Async.Mutex(Array(Text))), Async.Mutex(Option(Eval.Error)))
+    Session(Eval.Context, Option(Async.Mutex(List(Text))), Async.Mutex(Option(Eval.Error)))
 }
 
 pub create :: Eval.Context ->{IO} Session {
-    (ctx) => Session(ctx, Some(Async.mutex([])), Async.mutex(None)),
+    (ctx) => Session(ctx, Some(Async.mutex(Nil)), Async.mutex(None)),
 }
 
 pub streaming :: Eval.Context ->{IO} Session {
@@ -18,12 +18,17 @@ pub context :: Session -> Eval.Context {
 }
 
 pub output :: Session ->{IO} Text {
-    (Session(_, Some(log), _)) => Text.concat(Async.modify(log, xs => ([], xs))),
+    (Session(_, Some(log), _)) => {
+        // Swap under the lock. Reconstruct the original order after releasing
+        // it so writers never copy or traverse the shared prefix.
+        entries := Async.modify(log, xs => (Nil, xs));
+        Text.concat(Array.reverse(List.toArray(entries)))
+    },
     (Session(_, None, _)) => "",
 }
 
 pub capture :: Session -> Text ->{IO} () {
-    (Session(_, Some(log), _), text) => Async.modify(log, xs => (xs.append(text), ())),
+    (Session(_, Some(log), _), text) => Async.modify(log, xs => (Cons(text, xs), ())),
     (Session(_, None, _), text) => {
         _ := Console.writeText(text);
         ()
@@ -41,7 +46,7 @@ pub print :: Session -> Eval.Site -> Eval.State -> Text -> Value.Data ->{IO} Res
             (_) => Text.concat([text, "\n"]),
         }(name);
         match (log) {
-            (Some(buffer)) => Ok(Async.modify(buffer, xs => (xs.append(line), ()))),
+            (Some(buffer)) => Ok(Async.modify(buffer, xs => (Cons(line, xs), ()))),
             (None) => match (Console.writeText(line)) {
                 (true) => Ok(()),
                 (false) => Err(Eval.fault(site, "cannot write standard output")),

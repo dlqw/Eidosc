@@ -59,37 +59,35 @@ unit :: Library.Decl -> Text {
 }
 
 slot :: Names.Space -> Text -> Text -> Text -> Text {
-    (space, file, scope, name) => Text.concat(
-        ["#use ", show(space), " ", file, "/", scope, "/", name]
-    ),
+    (space, file, scope, name) => {
+        prefix := match (space) {
+            (Names.Module) => "#use Module ",
+            (Names.Data) => "#use Data ",
+            (Names.Protocol) => "#use Protocol ",
+            (Names.Value) => "#use Value ",
+        };
+        Text.concat([prefix, file, "/", scope, "/", name])
+    },
 }
 
-add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> Names.Space -> Result(
+add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> (Names.Space, Names.Symbol) -> Result(
     Driver.Failure,
     Names.Index
 ) {
-    (d, entry, target, Names.Index(table, paths, aliases), space) => {
-        index := Names.Index(table, paths, aliases);
+    (d, entry, target, Names.Index(table, paths, aliases), (space, symbol)) => {
+        _ := Names.access(d, entry, space, false, target, symbol)?;
         alias := value(entry);
         scope := moduleName(d);
         local := Project.qualify(scope, alias);
         key := slot(space, unit(d), scope, alias);
-        match {
-            (Some(symbol)) => {
-                _ := Names.access(d, entry, space, false, target, symbol)?;
-                conflict := match {
-                    (Some(Names.Symbol(other, _, _))) => origin(other) == Library.User,
-                    (None) => false,
-                }(Names.find(index, space, local));
-                match {
-                    (true) => Err(
-                        fault(d, entry, "E302", Text.concat(["conflicting import ", alias]))
-                    ),
-                    (false) => Ok(Names.Index(Dict.insert(table, key, symbol), paths, aliases)),
-                }(conflict || table.contains(key))
-            },
-            (None) => Ok(index),
-        }(Names.find(index, space, target))
+        conflict := match (Names.find(Names.Index(table, paths, aliases), space, local)) {
+            (Some(Names.Symbol(other, _, _))) => origin(other) == Library.User,
+            (None) => false,
+        };
+        match (conflict || table.contains(key)) {
+            (true) => Err(fault(d, entry, "E302", Text.concat(["conflicting import ", alias]))),
+            (false) => Ok(Names.Index(Dict.insert(table, key, symbol), paths, aliases)),
+        }
     },
 }
 
@@ -97,19 +95,30 @@ member :: Library.Decl -> Text -> Names.Index -> Tree.Node -> Result(Driver.Fail
     (d, home, index, entry) => {
         original := value(Kind.child(entry, 0));
         target := Project.qualify(home, original);
-        // A public opaque type can share its name with its private constructor.
-        // Binding the type must neither require nor expose that constructor.
-        spaces := match {
-            (false, _) => [Names.Value],
-            (true, Some(Names.Symbol(def, _, _))) if (
-                Library.has(Tree.Opaque, Library.node(def)) && moduleName(def) != moduleName(d)
-            ) => [Names.Data, Names.Protocol],
-            (true, _) => [Names.Data, Names.Protocol, Names.Value],
-        }(upper(original), Names.find(index, Names.Data, target));
-        match {
-            (true) => Array.tryFold(add(d, entry, target), index, spaces),
-            (false) => Err(fault(d, entry, "E200", Text.concat(["unknown imported name ", target]))),
-        }(Array.any(space => Names.find(index, space, target) != None, spaces))
+        // Import slots never replace ordinary symbols. Collect each target
+        // once, then check access and conflicts in namespace order.
+        items := match (upper(original)) {
+            (false) => match (Names.find(index, Names.Value, target)) {
+                (Some(symbol)) => [(Names.Value, symbol)],
+                (None) => [],
+            },
+            (true) => {
+                data := Names.find(index, Names.Data, target);
+                types := [(Names.Data, data), (Names.Protocol, Names.find(index, Names.Protocol, target))];
+                // An opaque type does not expose its private constructor.
+                found := match (data) {
+                    (Some(Names.Symbol(def, _, _))) if (
+                        Library.has(Tree.Opaque, Library.node(def)) && moduleName(def) != moduleName(d)
+                    ) => types,
+                    (_) => types.append((Names.Value, Names.find(index, Names.Value, target))),
+                };
+                Array.filterMap(match { ((space, symbol)) => Some((space, symbol?)) }, found)
+            },
+        };
+        match (isEmpty(items)) {
+            (true) => Err(fault(d, entry, "E200", Text.concat(["unknown imported name ", target]))),
+            (false) => Array.tryFold(add(d, entry, target), index, items),
+        }
     },
 }
 

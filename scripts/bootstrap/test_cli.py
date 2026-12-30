@@ -222,6 +222,31 @@ class Cli(unittest.TestCase):
         self.invoke("check", self.source, "--json", "--incremental", status=2)
         self.assertFalse(json.loads(self.invoke("check", "missing", "--json", status=1)[0])["ok"])
 
+    def test_captured_output_is_ordered_and_private(self):
+        self.source.write_text("""@tailrec
+lines :: i32 ->{IO} bool {
+    (0) => true,
+    (n) => {
+        _ := println(n);
+        lines(n - 1)
+    },
+}
+test_batch :: () => lines(4096);
+test_empty :: () => true;
+test_tail :: () => { _ := print(7); _ := println(9); true };
+""", encoding="utf8")
+        data = json.loads(self.invoke("test", self.source, "--offline", "--json")[0])
+        self.assertTrue(data["ok"])
+        self.assertEqual({t["name"]: t["output"] for t in data["tests"]}, {
+            "test_batch": "".join(f"{i}\n" for i in range(4096, 0, -1)),
+            "test_empty": "",
+            "test_tail": "79\n",
+        })
+
+        expr = "Array.all(n => { _ := println(n); true }, range(0, 4096))"
+        self.assertEqual(self.invoke("eval", expr)[0],
+                         "".join(f"{i}\n" for i in range(4096)) + "true\n")
+
     def test_project_tests(self):
         self.assertIn("includes two tests", self.invoke("new", "demo", "--with-tests", "--dry-run")[0])
         self.assertFalse((self.root / "demo").exists())

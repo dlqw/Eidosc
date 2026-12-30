@@ -4,17 +4,18 @@ use Text.concat;
 
 // The destructor sees the initialized length, independent of capacity.
 pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
-    (ctx, code, key, t) => {
+    (ctx, Llvm.Code(unit, chunks), key, t) => {
         repr := ty(ctx, 0, t)?;
         (trace, work) := NativeRefs.trace(
             ctx,
             repr,
             "%visit",
             "%pending",
-            Llvm.begin(Llvm.empty()),
-            t
+            Llvm.begin(unit),
+            t,
+            "%addr"
         )?;
-        (_, body) := Llvm.finish(trace);
+        (ready, body) := Llvm.finish(trace);
         destroy := match {
             ("") => "  ret ptr %rest",
             (_) => concat(
@@ -23,9 +24,7 @@ pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error
                     work,
                     ", %read ]\n  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n  %addr = getelementptr ",
                     repr,
-                    ", ptr %data, i64 %i\n  %value = load ",
-                    repr,
-                    ", ptr %addr, align 1\n",
+                    ", ptr %data, i64 %i\n",
                     body,
                     "  %next = add i64 %i, 1\n  br label %test\ndone:\n  ret ptr %pending"
                 ]
@@ -33,7 +32,7 @@ pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error
         }(body);
         Ok(
             emit(
-                code,
+                Llvm.Code(ready, chunks),
                 [
                     "define internal ptr @",
                     key,
@@ -165,7 +164,8 @@ pub appendSlot :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Array(usize) -
         (init, edit) := editable(ctx, code, t, repr)?;
         next := Llvm.declare(init, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
         opening := emit(next, [
-            "define internal fastcc ptr @", key, "(ptr %x, ptr nocapture readonly %item", params, ") {\n",
+            "define internal fastcc ptr @", key, "(ptr %x, ptr nocapture readonly %item", params,
+            RuntimeMetrics.parameter(code), ") {\n",
             "start:\n  %slot = alloca %builder\n  %array = call ptr @", edit, "(ptr %x, i64 -1)\n",
             "  %limit = getelementptr %header, ptr %array, i32 0, i32 1\n",
             "  %initial = load i64, ptr %limit\n",
@@ -202,8 +202,10 @@ copyFields :: Llvm.Code -> Text -> usize -> usize -> usize -> Llvm.Code {
         suffix := show(first);
         line(code, [
             "%to.", suffix, " = getelementptr i8, ptr %addr, i64 ", lo,
-            "\n  %from.", suffix, " = getelementptr i8, ptr %item, i64 ", lo,
-            "\n  call void @llvm.memcpy.p0.p0.i64(ptr %to.", suffix, ", ptr %from.", suffix,
+            "\n  %from.", suffix, " = getelementptr i8, ptr %item, i64 ", lo, "\n",
+            RuntimeMetrics.span(code, "arraySpan", concat(["sub (i64 ", hi, ", i64 ", lo, ")"]),
+                RuntimeMetrics.parameter(code)),
+            "  call void @llvm.memcpy.p0.p0.i64(ptr %to.", suffix, ", ptr %from.", suffix,
             ", i64 sub (i64 ", hi, ", i64 ", lo, "), i1 false)"
         ])
     },
@@ -213,6 +215,7 @@ copyFields :: Llvm.Code -> Text -> usize -> usize -> usize -> Llvm.Code {
 // across the copy, and no overwritten field is read from the original.
 snapshot :: Llvm.Code -> Text -> usize -> Array((usize, Text)) -> Llvm.Code {
     (code, repr, _, []) => line(code, [
+        RuntimeMetrics.copy(code, "arraySpan", repr, RuntimeMetrics.parameter(code)),
         "call void @llvm.memcpy.p0.p0.i64(ptr %addr, ptr %item, i64 ptrtoint (ptr getelementptr (",
         repr, ", ptr null, i64 1) to i64), i1 false)"
     ]),

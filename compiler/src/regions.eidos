@@ -78,7 +78,7 @@ fail :: Context -> Tree.Node -> Driver.Failure {
         d,
         node,
         "E402",
-        "scoped handle must be used directly by its matching operation inside the defining callback"
+        "scoped handle requires a matching operation or a proven synchronous helper inside its callback"
     ),
 }
 
@@ -140,11 +140,18 @@ statement :: Context -> Tree.Node -> Result(Driver.Failure, Context) {
 require :: Context -> Capability -> Tree.Node -> Result(Driver.Failure, ()) {
     (Context(world, d, env, allow), cap, node) => match {
         (Tree.Variable, Some(Borrowed(actual))) if (actual == cap) => Ok(()),
+        (Tree.Variable, Some(Local)) if (
+            handles(cap) && parameter(Context(world, d, env, allow), cap, node)
+        ) => Ok(()),
         (_, _) => Err(fail(Context(world, d, env, allow), node)),
     }(form(node), Dict.get(env, value(node))),
 }
 
 callback :: Context -> Capability -> Tree.Node -> Result(Driver.Failure, ()) {
+    (Context(world, d, env, allow), cap, node) if (
+        handles(cap) && form(node) == Tree.Variable && !Dict.contains(env, value(node)) &&
+        synchronous(world, cap, value(node), 0, 1)
+    ) => permission(Context(world, d, env, allow), node, value(node)),
     (Context(world, d, env, allow), cap, node) => {
         branch := Kind.child(node, 0);
         args := Kind.child(branch, 0);
@@ -174,89 +181,156 @@ fileAdapter :: Context -> bool {
     ),
 }
 
-// Prove a synchronous read-only loan from the resolved source. A summary
-// is specific to a formal position, arity and declaration, never a name
-// guessed from the type of an arbitrary function value.
-mentions :: Text -> Tree.Node -> bool {
-    (key, node) => (form(node) == Tree.Variable && value(node) == key) || any(
-        mentions(key),
-        parts(node)
-    ),
+// A proof follows one capability through complete calls to known functions.
+// The queue contains obligations at individual formal positions. Walk it to
+// a fixed point so recursion and repeated calls do not expand a call tree.
+// Neither a function type nor a declaration's old inferred scheme suffices.
+Loan :: union { Loan(Text, usize, usize) }
+
+Parameter :: union { Parameter(locals: Set.Set(Text), key: Text, deferred: bool) }
+
+handles :: Capability -> bool {
+    (Reader | Writer | Stream | Listener | Socket) => true,
+    (_) => false,
 }
 
-bound :: Text -> Tree.Node -> bool {
-    (key, node) => (form(node) == Tree.Bind && value(node) == key) || any(bound(key), parts(node)),
+operation :: Capability -> Text -> usize -> bool {
+    (Block, name, 2) => action(name) == Some((Block, 1)),
+    (Listener, "Net.withAccepted", 3) => true,
+    (cap, name, n) => handles(cap) && n > 0 && action(name) == Some((cap, n - 1)),
 }
 
-readOnly :: Catalog.World -> Text -> usize -> usize -> Array(Text) -> bool {
-    (_, name, 0, 2, _) if (action(name) == Some((Block, 1))) => true,
-    (world, name, index, count, path) => match {
-        (Some(Catalog.Symbol(d, target, _))) if (
-            origin(d) == Library.User && form(target) == Tree.Function && Catalog.arity(target) == count && contains(
-                name,
-                path
-            ) == false
-        ) => {
-            branches := Catalog.branches(target);
-            proofs := map(
-                fn(branch) {
-                    param := Kind.child(Kind.child(branch, 0), index);
-                    key := value(param);
-                    bodies := drop(1, parts(branch));
-                    uses := any(mentions(key), bodies);
-                    valid := form(param) == Tree.Bind && all(
-                        safeUse(world, branch, key, path.append(name)),
-                        bodies
-                    );
-                    (uses, valid)
-                },
-                branches
-            );
-            any(
-                match {
-                    ((used, _)) => used,
-                },
-                proofs
-            ) && all(
-                match {
-                    ((_, valid)) => valid,
-                },
-                proofs
-            )
-        },
+// A shadow affects only its own arm or the following statements in the
+// current block. In particular an unrelated lambda cannot hide a callee.
+bindings :: Set.Set(Text) -> Tree.Node -> Set.Set(Text) {
+    (names, Tree.Node(Tree.Bind, _, _, name, _)) => Set.insert(names, name),
+    (names, node) => fold(bindings, names, parts(node)),
+}
+
+collectStatement :: (Parameter, Array(Loan)) -> Tree.Node -> Result((), (Parameter, Array(Loan))) {
+    ((param, pending), node) => {
+        after := collect(param, pending, node)?;
+        next := match (form(node)) {
+            (Tree.Let) => param with { locals = bindings(param.locals, Kind.child(node, 0)) },
+            (_) => param,
+        };
+        Ok((next, after))
+    },
+}
+
+// These adapters finish invoking the callback before returning. Mirror
+// call's arity checks: a partial application could retain the callback.
+reducer :: Text -> Tree.Node -> bool {
+    ("File.foldBytes" | "File.tryFoldBytes", node) => form(node) == Tree.Lambda &&
+        all(x => size(parts(Kind.child(x, 0))) == 2, parts(node)),
+    (_, _) => false,
+}
+
+nested :: Text -> usize -> usize -> Tree.Node -> bool {
+    (name, 4, 2, arg) if (reducer(name, arg)) => true,
+    (name, count, i, arg) if (form(arg) == Tree.Lambda && i + 1 == count) => match (open(name)) {
+        (Some((cap, n))) => handles(cap) && i == n && Catalog.arity(arg) == 1,
         (_) => false,
-    }(Catalog.get(world, name)),
+    },
+    (_, _, _, _) => false,
 }
 
-safeUse :: Catalog.World -> Tree.Node -> Text -> Array(Text) -> Tree.Node -> bool {
-    (world, branch, key, path, node) => match {
-        (Tree.Variable) => value(node) != key,
-        (Tree.Bind) => value(node) != key,
-        (Tree.Lambda) => mentions(key, node) == false,
-        (Tree.Call) => {
-            target := Kind.child(node, 0);
-            name := value(target);
-            args := drop(1, parts(node));
-            safe := Array.mapIndexed(
-                fn(i, arg) {
-                    match {
-                        (Tree.Variable) if (value(arg) == key) => form(target) == Tree.Variable && bound(
-                            name,
-                            branch
-                        ) == false && readOnly(world, name, i, size(args), path),
-                        (_) => safeUse(world, branch, key, path, arg),
-                    }(form(arg))
-                },
-                args
-            );
-            safeUse(world, branch, key, path, target) && all(x => x, safe)
+// Only an argument that is exactly the formal can create a new obligation.
+// A variable anywhere else, including in a constructor or a closure, fails.
+// Never mistake a local callee with the same spelling for a global function.
+argument :: Parameter -> Tree.Node -> usize -> (usize, Array(Loan)) -> Tree.Node ->
+    Result((), (usize, Array(Loan))) {
+    (param, target, count, (i, pending), arg) if (
+        form(arg) == Tree.Variable && value(arg) == param.key
+    ) => match (form(target) == Tree.Variable && !Set.contains(param.locals, value(target))) {
+        (true) => Ok((i + 1, pending.append(Loan(value(target), i, count)))),
+        (false) => Err(()),
+    },
+    (param, target, count, (i, pending), arg) if (
+        form(arg) == Tree.Lambda && form(target) == Tree.Variable &&
+        nested(value(target), count, i, arg) && !Set.contains(param.locals, value(target))
+    ) => Ok((i + 1, Array.tryFold(collect(param), pending, parts(arg))?)),
+    (param, _, _, (i, pending), arg) => Ok((i + 1, collect(param, pending, arg)?)),
+}
+
+collect :: Parameter -> Array(Loan) -> Tree.Node -> Result((), Array(Loan)) {
+    (param, pending, _) if (Set.contains(param.locals, param.key)) => Ok(pending),
+    (param, pending, node) => {
+        items := parts(node);
+        match (form(node)) {
+            (Tree.Variable) if (value(node) == param.key) => Err(()),
+            (Tree.Branch) => {
+                local := param with { locals = bindings(param.locals, Kind.child(node, 0)) };
+                Array.tryFold(collect(local), pending, drop(1, items))
+            },
+            (Tree.Block) => {
+                (_, after) := Array.tryFold(collectStatement, (param, pending), items)?;
+                Ok(after)
+            },
+            (Tree.Lambda) => Array.tryFold(collect(param with { deferred = true }), pending, items),
+            // Typed macros bind evaluated arguments. Intrinsics such as
+            // @pack and @typeName may consume a read result, never the loan.
+            (Tree.Call) if (!param.deferred) => {
+                target := Kind.child(node, 0);
+                count := size(items) - 1;
+                // Saturated lambda arms, including immediate matches, are
+                // lowered in the caller. Returning a lambda still captures.
+                start := match (form(target) == Tree.Lambda && Catalog.arity(target) == count) {
+                    (true) => Array.tryFold(collect(param), pending, parts(target)),
+                    (false) => collect(param, pending, target),
+                }?;
+                (_, after) := Array.tryFold(argument(param, target, count), (0, start), drop(1, items))?;
+                Ok(after)
+            },
+            (_) => Array.tryFold(collect(param), pending, items),
+        }
+    },
+}
+
+obligations :: usize -> Array(Loan) -> Tree.Node -> Result((), Array(Loan)) {
+    (index, pending, branch) => match (Kind.child(Kind.child(branch, 0), index)) {
+        (Tree.Node(Tree.Bind, _, _, key, _)) => {
+            names := bindings(Set.empty(), Kind.child(branch, 0));
+            param := Parameter(Set.remove(names, key), key, false);
+            Array.tryFold(collect(param), pending, drop(1, parts(branch)))
         },
-        (_) => all(safeUse(world, branch, key, path), parts(node)),
-    }(form(node)),
+        (_) => Err(()),
+    },
 }
 
-parameter :: Context -> Tree.Node -> bool {
-    (Context(world, d, env, _), arg) if (
+@tailrec
+prove :: Catalog.World -> Capability -> Array(Loan) -> usize -> Set.Set(Text) -> bool -> bool {
+    (world, cap, pending, i, seen, used) => match (pending.at(i)) {
+        (None) => used,
+        (Some(Loan(name, 0, count))) if (operation(cap, name, count)) =>
+            prove(world, cap, pending, i + 1, seen, true),
+        (Some(Loan(name, index, count))) => match (Catalog.get(world, name)) {
+            (Some(Catalog.Symbol(d, target, _))) if (
+                origin(d) == Library.User && form(target) == Tree.Function && Catalog.arity(target) == count
+            ) => {
+                key := Text.concat([name, " ", show(index)]);
+                previous := size(pending);
+                match (Set.contains(seen, key)) {
+                    (true) => prove(world, cap, pending, i + 1, seen, used),
+                    (false) => match (Array.tryFold(obligations(index), pending, Catalog.branches(target))) {
+                        (Ok(next)) if (size(next) > previous) =>
+                            prove(world, cap, next, i + 1, Set.insert(seen, key), used),
+                        (_) => false,
+                    },
+                }
+            },
+            (_) => false,
+        },
+    },
+}
+
+synchronous :: Catalog.World -> Capability -> Text -> usize -> usize -> bool {
+    (world, cap, name, index, count) =>
+        prove(world, cap, [Loan(name, index, count)], 0, Set.empty(), false),
+}
+
+parameter :: Context -> Capability -> Tree.Node -> bool {
+    (Context(world, d, env, _), cap, arg) if (
         form(arg) == Tree.Variable && Dict.get(env, value(arg)) == Some(Local) && origin(d) == Library.User
     ) => {
         node := Library.node(d);
@@ -267,12 +341,8 @@ parameter :: Context -> Tree.Node -> bool {
                     x => x,
                     Array.mapIndexed(
                         fn(i, param) {
-                            form(param) == Tree.Bind && value(param) == value(arg) && readOnly(
-                                world,
-                                Library.key(d),
-                                i,
-                                size(args),
-                                []
+                            form(param) == Tree.Bind && value(param) == value(arg) && synchronous(
+                                world, cap, Library.key(d), i, size(args)
                             )
                         },
                         args
@@ -282,21 +352,34 @@ parameter :: Context -> Tree.Node -> bool {
             Catalog.branches(node)
         )
     },
-    (_, _) => false,
+    (_, _, _) => false,
 }
 
 // Visit the original call vector in order. Index zero is the callee.
-// A borrowed block can only flow into the corresponding formal.
 forward :: Context -> Text -> usize -> usize -> Tree.Node -> Result(Driver.Failure, usize) {
     (_, _, _, 0, _) => Ok(1),
-    (Context(world, d, env, _), name, count, i, arg) if (
-        form(arg) == Tree.Variable && Dict.get(env, value(arg)) == Some(Borrowed(Block))
-    ) => match (readOnly(world, name, i - 1, count, [])) {
-        (true) => Ok(i + 1),
-        (false) => Err(fault(d, arg, "E402", Text.concat([
-            "cannot prove a synchronous read-only use of the scoped block by ", name
-        ]))),
-    },
+    (Context(world, d, env, allow), name, count, i, arg) if (form(arg) == Tree.Variable) =>
+        match (Dict.get(env, value(arg))) {
+            (Some(Borrowed(cap))) if (cap == Block || handles(cap)) =>
+                match (synchronous(world, cap, name, i - 1, count)) {
+                    (true) => Ok(i + 1),
+                    (false) => {
+                        message := match (cap) {
+                            (Block) => Text.concat([
+                                "cannot prove a synchronous read-only use of the scoped block by ", name
+                            ]),
+                            (_) => Text.concat([
+                                "cannot prove that ", name, " uses the scoped handle synchronously without escape"
+                            ]),
+                        };
+                        Err(fault(d, arg, "E402", message))
+                    },
+                },
+            (_) => {
+                visit(Context(world, d, env, allow), arg)?;
+                Ok(i + 1)
+            },
+        },
     (ctx, _, _, i, arg) => {
         visit(ctx, arg)?;
         Ok(i + 1)
@@ -333,19 +416,16 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 match {
                     (true) => Ok(()),
                     (false) => require(ctx, cap, handle),
-                }(cap == Block && n == 1 && parameter(ctx, handle))?;
-                reducer := Kind.child(node, 3);
-                synchronous := (name == "File.foldBytes" || name == "File.tryFoldBytes") && form(
-                    reducer
-                ) == Tree.Lambda && all(x => size(parts(Kind.child(x, 0))) == 2, parts(reducer));
-                match {
+                }(cap == Block && n == 1 && parameter(ctx, Block, handle))?;
+                step := Kind.child(node, 3);
+                match (reducer(name, step)) {
                     (true) => {
                         visit(ctx, Kind.child(node, 2))?;
                         visit(ctx, Kind.child(node, 4))?;
-                        children(ctx, parts(reducer))
+                        children(ctx, parts(step))
                     },
                     (false) => children(ctx, drop(2, items)),
-                }(synchronous)
+                }
             },
             (None, None) => {
                 _ := Array.tryFold(forward(ctx, name, size(items) - 1), 0, items)?;

@@ -7,22 +7,24 @@ readBound :: IrCodec.Input -> Option((IrCodec.Input, Ty.Bound)) {
     (input) => Result.toOption(readBinary(input)),
 }
 
-fact :: Array(u8) -> Typing.Fact -> Array(u8) {
-    (out, Typing.Fact(first, last, kind, t)) => {
+fact :: (IrCodec.Pool, Array(u8)) -> Typing.Fact -> (IrCodec.Pool, Array(u8)) {
+    ((pool, out), Typing.Fact(first, last, kind, t)) => {
         span := number(number(out.append(0), first), last);
-        ty(writeBinary(span, kind), t)
+        (next, id) := IrCodec.intern(pool, t);
+        (next, number(writeBinary(span, kind), id))
     },
-    (out, Typing.Unreachable(i)) => number(out.append(1), i),
-    (out, _) => out.append(127),
+    ((pool, out), Typing.Unreachable(i)) => (pool, number(out.append(1), i)),
+    ((pool, out), _) => (pool, out.append(127)),
 }
 
-readFact :: IrCodec.Input -> Option((IrCodec.Input, Typing.Fact)) {
-    (source) => match (readNumber(source)?) {
+readFact :: Array(Ty.Type) -> IrCodec.Input -> Option((IrCodec.Input, Typing.Fact)) {
+    (pool, source) => match (readNumber(source)?) {
         ((input, 0)) => {
             (a, first) := readNumber(input)?;
             (b, last) := readNumber(a)?;
             (c, kind) := Result.toOption(readBinary(b))?;
-            (d, t) := readTy(c)?;
+            (d, id) := readNumber(c)?;
+            t := pool.at(id)?;
             Some((d, Typing.Fact(first, last, kind, t)))
         },
         ((input, 1)) => {
@@ -73,7 +75,10 @@ pub encode :: Library.Decl -> Catalog.Scheme -> Typed.Definition -> Text {
             (true) => origin.append(0),
             (false) => syntax(origin.append(1), n),
         };
-        records := array(fact, tree, items);
+        // Keep this table after the signature and tree. A restored
+        // definition that never needs lowering pays no fact decoding cost.
+        (pool, factsData) := fold(fact, (IrCodec.emptyPool(), number([], size(items))), items);
+        records := Array.concat(IrCodec.writePool(tree, pool), factsData);
         Text.fromBytes(records) orelse ""
     },
     (_, _, _) => "",
@@ -81,7 +86,8 @@ pub encode :: Library.Decl -> Catalog.Scheme -> Typed.Definition -> Text {
 
 readFacts :: IrCodec.Input -> Option(Array(Typing.Fact)) {
     (input) => {
-        (last, facts) := readArray(readFact, input)?;
+        (next, pool) := IrCodec.readPool(input)?;
+        (last, facts) := readArray(readFact(pool), next)?;
         match (IrCodec.done(last)) {
             (true) => Some(facts),
             (false) => None,

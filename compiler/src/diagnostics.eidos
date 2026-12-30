@@ -51,7 +51,7 @@ parse :: (Errors, Array(Library.Decl)) -> Project.Unit -> (Errors, Array(Library
     ((errors, items), unit) => match (Library.parse(Library.User, items, unit)) {
         (Ok(result)) => (errors, result),
         (Err(e)) => {
-            src := Editor.source(unit);
+            src := Project.unitSource(unit);
             recovered := LspParse.recover(src);
             seen := record(errors, e);
             found := fold(syntax(src), seen.book, LspParse.errors(recovered));
@@ -222,7 +222,7 @@ attempt :: Names.Index -> Array(Library.Decl) -> Array(Library.Decl) -> Errors -
 
 inside :: Text -> usize -> Library.Decl -> bool {
     (path, i, Library.Decl(_, unit, _, n)) => form(n) != Tree.Module &&
-        Editor.file(unit) == path && Tree.start(n) <= i && i < Tree.end(n),
+        Project.unitPath(unit) == path && Tree.start(n) <= i && i < Tree.end(n),
 }
 
 // A global header or an inconsistent instance can prevent construction of
@@ -269,7 +269,7 @@ pub snapshot :: Option(Array((Text, Text))) -> Project.Loaded -> Driver.Failure 
     (sources, project, reason) => match (reason) {
         (Driver.Issue(path, _, _, _, _, _, _, _)) => {
             files := Project.files(project);
-            match (Array.any(u => Editor.file(u) == path, files)) {
+            match (Array.any(u => Project.unitPath(u) == path, files)) {
                 (false) => [reason],
                 (true) => match (match (sources) {
                     (None) => Library.load(),
@@ -278,7 +278,7 @@ pub snapshot :: Option(Array((Text, Text))) -> Project.Loaded -> Driver.Failure 
                     (Err(_)) => [reason],
                     (Ok(library)) => {
                         reported := survey(files, reason, library);
-                        Array.flatMap(u => Dict.values(Dict.get(reported.book, Editor.file(u)) orelse Dict.empty()), files)
+                        Array.flatMap(u => Dict.values(Dict.get(reported.book, Project.unitPath(u)) orelse Dict.empty()), files)
                     },
                 },
             }

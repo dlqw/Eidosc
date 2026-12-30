@@ -1,0 +1,90 @@
+// The same options are used by command-line and language-server callers.
+pub override :: Format.Options -> Option(bool) -> Option(usize) -> Option(usize) ->
+    Option(usize) -> Result(Text, Format.Options) {
+    (Format.Options(w, i, g, active), enabled, padding, width, indent) => {
+        columns := width orelse w;
+        spaces := indent orelse i;
+        limit := padding orelse g;
+        match {
+            (_) if (columns < 40 || columns > 240) => Err("line_width must be between 40 and 240"),
+            (_) if (spaces < 1 || spaces > 8) => Err("indent_width must be between 1 and 8"),
+            (_) if (limit > 40) => Err("max_padding must be between 0 and 40"),
+            (_) => Ok(Format.Options(columns, spaces, limit, enabled orelse active)),
+        }(enabled)
+    },
+}
+
+pub Settings :: alias Dict.Map(Text, Text);
+
+pub empty :: () -> Settings { () => Dict.empty() }
+
+pub put :: Settings -> Text -> Text -> Result(Text, Settings) {
+    (settings, key, _) if (Dict.contains(settings, key)) => Err(Text.concat(["duplicate setting ", key])),
+    (settings, "align", value) if (value == "true" || value == "false") =>
+        Ok(Dict.insert(settings, "align", value)),
+    (_, "align", _) => Err("align expects true or false"),
+    (settings, key, value) if (contains(key, ["max_padding", "line_width", "indent_width"])) => {
+        n: usize = Result.mapError(_ => Text.concat([key, " expects an unsigned decimal integer"]), Int.parse(value))?;
+        match (show(n) == value) {
+            (true) => Ok(Dict.insert(settings, key, value)),
+            (false) => Err(Text.concat([key, " expects an unsigned decimal integer"])),
+        }
+    },
+    (_, key, _) => Err(Text.concat(["unknown formatting setting ", key])),
+}
+
+number :: Settings -> Text -> Option(usize) {
+    (settings, key) => Result.toOption(Int.parse(Dict.get(settings, key)?)),
+}
+
+pub apply :: Format.Options -> Settings -> Result(Text, Format.Options) {
+    (base, settings) => override(
+        base, Option.map(v => v == "true", Dict.get(settings, "align")),
+        number(settings, "max_padding"), number(settings, "line_width"), number(settings, "indent_width")
+    ),
+}
+
+// A flat TOML table of booleans and decimal integers. Reject typos before
+// preparing any file replacement. Values never contain quoted strings.
+line :: Settings -> Text -> Result(Text, Settings) {
+    (settings, text) => {
+        body := Text.trim(Text.split("#", text).at(0) orelse "");
+        match (Text.split("=", body)) {
+            ([""]) => Ok(settings),
+            ([key, value]) => put(settings, Text.trim(key), Text.trim(value)),
+            (_) => Err("expected a formatting setting of the form name = value"),
+        }
+    },
+}
+
+pub read :: Text ->{IO} Result(Text, Format.Options) {
+    (path) => {
+        text := Location.read(path)?;
+        fields := Result.mapError(Location.error(path), Array.tryFold(line, empty(), Text.lines(text)))?;
+        Result.mapError(Location.error(path), apply(Format.defaults(), fields))
+    },
+}
+
+@tailrec
+find :: Location.Root ->{IO} Result(Text, Format.Options) {
+    (Location.Root(style, dir)) => {
+        root := Location.Root(style, dir);
+        config := Location.join(root, "eidosfmt.toml")?;
+        manifest := Location.join(root, "Eidos.toml")?;
+        match (File.identity(config)) {
+            (Ok(_)) => read(config),
+            (Err(System.NotFound)) => match (File.identity(manifest), Path.parent(style, dir)) {
+                (Err(System.NotFound), Ok(Some(parent))) if (parent != dir) => find(Location.Root(style, parent)),
+                (_, _) => Ok(Format.defaults()),
+            },
+            (Err(err)) => Err(Location.error(config, show(err))),
+        }
+    },
+}
+
+pub forDocument :: Text ->{IO} Result(Text, Format.Options) {
+    (file) => {
+        here := Location.current()?;
+        find(Location.parent(here, Location.join(here, file)?)?)
+    },
+}

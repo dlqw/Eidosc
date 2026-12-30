@@ -1,16 +1,21 @@
 // Each 64 KiB mapping starts with a 48-byte page header. A live
 // allocation carries a 16-byte prefix [owner page, requested length].
-// A free block uses its first word as a link. Only non-full pages are
-// indexed. The shared lock protects the index and all page metadata.
-// One lock word followed by 39 page heads. Sizes include the prefix.
+// A free block uses its first word as a link. Each size class has a
+// lock and a list of non-full pages in its own 64-byte slot. The first
+// slot is reserved for the large block cache, followed by 39 small ones.
+// Sizes include the prefix.
 // Classes 0..14 step by 16 bytes from 32 to 256. Each doubling above
 // 256 adds four equal steps, ending at 16384. Pages store both the
 // class and the stride as u32 at offsets 32 and 36 respectively.
-@storage(320, 16)
+@storage(2560, 64)
 index :: () ->{IO} usize;
 
+classLock :: usize ->{IO} usize {
+    (class) => unsafe { index() } + (class + 1) * 64,
+}
+
 head :: usize ->{IO} usize {
-    (class) => unsafe { index() } + 8 + class * 8,
+    (class) => classLock(class) + 8,
 }
 
 classOf :: usize -> usize {
@@ -226,7 +231,7 @@ pub allocate :: usize ->{FFI, IO} usize {
     (n) if (n > 16368) => prepare(large(n + 16), 0, n),
     (n) => {
         class := classOf(n + 16);
-        lock := unsafe { index() };
+        lock := classLock(class);
         Lock.eidos_lock(lock);
         result := small(class, n);
         Lock.eidos_unlock(lock);
@@ -236,7 +241,9 @@ pub allocate :: usize ->{FFI, IO} usize {
 
 recycle :: usize -> usize ->{FFI, IO} () {
     (block, page) => {
-        lock := unsafe { index() };
+        // A live block keeps its page mapped. Its class is immutable
+        // from page creation until the final release detaches the page.
+        lock := classLock(Int.wrapCast(Ram.int(page + 32)));
         Lock.eidos_lock(lock);
         free := Ram.word(page + 16);
         match (free == 0 && Ram.word(page + 40) == 0) {

@@ -88,7 +88,7 @@ probe :: () ->{IO} Option(Text) {
         extract := Result.toOption(Targets.setting("LLVM_EXTRACT", "llvm-extract"))?;
         dir := Result.toOption(AtomicFile.scratch())?;
         path := concat([dir, "/version"]);
-        result := Artifact.capture(extract, ["--version"], path);
+        result := Driver.capture(extract, ["--version"], path);
         _ := AtomicFile.discard(AtomicFile.Stage(dir, path, ""));
         Result.toOption(result)
     },

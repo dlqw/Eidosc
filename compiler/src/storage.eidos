@@ -1,7 +1,10 @@
 // All native callers share an immutable snapshot of the quantified
 // field requirements. A new demand causes the compiler to replan them.
+pub Edge :: union { Edge(path: Array(usize), active: Option(Ty.Type)) }
+
 pub Named :: union {
-    Named(kind: Layout.Kind, abi: Text, references: Array(Array(usize)), identity: Text)
+    Named(kind: Layout.Kind, abi: Text, references: Array(Edge), identity: Text,
+        payloads: Array((Ty.Type, Text)))
 }
 
 pub Context :: union { Context(Layout.Context, Adapters.Table, Dict.Map(Text, Named)) }
@@ -206,7 +209,7 @@ pub heapPayload :: Context -> usize -> Ty.Type -> usize -> Result(Ir.Error, Ty.T
     },
 }
 
-// By-value unions need a common, fully initialized representation.
+// The native planner decides whether these cases can share storage.
 pub payload :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
     (ctx, at, t) => {
         missing := Ir.Invalid(at, Text.concat(["no layout for ", Ty.render(t)]));

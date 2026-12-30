@@ -182,10 +182,48 @@ operatorSite :: Library.Decl -> Tree.Node -> usize {
     },
 }
 
+// Keep the successful path of an 'is' test in the same control-flow
+// graph as the consuming guard. Do not materialize and then retest a bool
+// whose join would lose the projections bound on the successful edge.
+condition :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> usize -> Result(
+    Ir.Error, (Emit.State, Dict.Map(Text, usize))
+) {
+    (ctx, env, s, Tree.Node(Tree.Infix, _, _, "&&", [a, b]), no) => {
+        (next, inner) := condition(ctx, env, s, a, no)?;
+        condition(ctx, inner, next, b, no)
+    },
+    (ctx, env, s, Tree.Node(Tree.Call, _, _, "match", [body, subject]), no) if (
+        form(body) == Tree.Lambda && size(parts(body)) == 2 &&
+        Tree.value(Kind.child(body, 1)) == "#isFallback" &&
+        form(Kind.child(Kind.child(Kind.child(body, 0), 0), 0)) == Tree.Constructor
+    ) => {
+        pat := Kind.child(Kind.child(Kind.child(body, 0), 0), 0);
+        (next, r) := expression(ctx, env, s, subject)?;
+        Ok(Destructure.bind(ctx, no, (next, env), (pat, r)))
+    },
+    (ctx, env, s, n, no) => {
+        (after, v) := expression(ctx, env, s, n)?;
+        Ok((Emit.test(after, Ir.True, v, no), env))
+    },
+}
+
 operator :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> Result(
     Ir.Error,
     (Emit.State, usize)
 ) {
+    (ctx, env, s, node) if (
+        Tree.value(node) == "&&" &&
+        Tree.anyWhere(Tree.unquoted, n => Tree.value(n) == "#isFallback", Kind.child(node, 0))
+    ) => {
+        (first, no) := Emit.reserve(s);
+        (ready, join) := Emit.reserve(first);
+        (next, inner) := condition(ctx, env, ready, Kind.child(node, 0), no)?;
+        (after, right) := expression(ctx, inner, next, Kind.child(node, 1))?;
+        other := Emit.enter(Emit.jump(after, join, [right]), no);
+        t := Emit.ty(ctx, node);
+        (done, v) := Emit.op(other, Tree.start(node), t, Ir.Literal("false"), []);
+        Ok(Emit.parameter(Emit.enter(Emit.jump(done, join, [v]), join), t))
+    },
     (ctx, env, s, node) => {
         (next, left) := expression(ctx, env, s, Kind.child(node, 0))?;
         t := Emit.ty(ctx, node);
@@ -334,6 +372,7 @@ rawExpression :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Nod
             (Tree.Infix) => operator(ctx, env, s, node),
             (Tree.Call) => call(ctx, env, s, node),
             (Tree.MethodCall) => call(ctx, env, s, node),
+            (Tree.FieldRead) if (size(parts) == 4) => expression(ctx, env, s, Kind.child(node, 3)),
             (Tree.FieldRead) => {
                 (next, r) := expression(ctx, env, s, Kind.child(node, 0))?;
                 RecordFields.project(ctx, next, node, r)
@@ -398,15 +437,12 @@ arm :: Emit.Context -> Dict.Map(Text, usize) -> Array(usize) -> Emit.State -> Tr
         (s, no) := Emit.reserve(state);
         patterns := Tree.parts(Kind.child(branch, 0));
         (next, inner) := fold(Destructure.bind(ctx, no), (s, env), zip(patterns, inputs));
-        guarded := match {
-            (None) => Ok(next),
-            (Some(guard)) => {
-                (after, v) := expression(ctx, inner, next, Kind.child(guard, 0))?;
-                Ok(Emit.test(after, Ir.True, v, no))
-            },
+        (guarded, selected) := match {
+            (None) => Ok((next, inner)),
+            (Some(guard)) => condition(ctx, inner, next, Kind.child(guard, 0), no),
         }(Kinds.head(branch, Tree.Guard))?;
         expr := Kind.child(branch, size(Tree.parts(branch)) - 1);
-        done := returned(ctx, inner, guarded, expr)?;
+        done := returned(ctx, selected, guarded, expr)?;
         Ok(Emit.enter(done, no))
     },
 }

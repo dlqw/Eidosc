@@ -15,6 +15,21 @@ pub enter :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Llvm.Code {
     },
 }
 
+pub snapshot :: Llvm.Frame -> Llvm.Code -> usize -> Ty.Type -> usize -> usize -> Llvm.Code {
+    (_, code, _, _, _, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (f, code, d, t, changed, total) => record(code, d, "record update", concat([
+        "changedFields=", show(changed), "/", show(total), " uniqueCopies=0 sharedCopies=1 payloadBytes=",
+        bytes(f, t)
+    ])),
+}
+
+bytes :: Llvm.Frame -> Ty.Type -> Text {
+    (f, t) => match (DebugTypes.describe(Llvm.storage(context(f)), [], DebugMeta.empty(), t)) {
+        (Ok((_, desc))) => show(DebugMeta.bits(desc) / 8),
+        (_) => "unknown",
+    },
+}
+
 pub block :: Llvm.Code -> Text -> usize -> Llvm.Code {
     (code, _, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
     (code, id, at) => withTrace(code, MemoryTrace.block(Llvm.trace(code), id, at)),
@@ -245,6 +260,8 @@ value :: Llvm.Frame -> Llvm.Code -> usize -> Ir.Op -> Array(Ir.Operand) -> Llvm.
     (f, code, d, _, xs) => {
         p := Llvm.values(f);
         stored := match {
+            (_) if (p.stores.contains(d) && p.forwarded.contains(d)) => record(code, d, "value address",
+                "The final value is written directly into the caller's result slot."),
             (_) if (p.stores.contains(d)) => record(code, d, "value store",
                 "The compiler stores this value in a stack slot for use by a direct call."),
             (_) if (p.slots.views.contains(d)) => record(code, d, "value address",
@@ -343,6 +360,12 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                 "inline environment",
                 concat(["callback captures=", show(count)])
             ),
+            (Ir.Closure(_)) if (count > 0) => {
+                env := Ty.Tuple(map(v => physical(f, Ir.reg(v)), xs));
+                record(closure(code, d, count), d, "closure payload", concat([
+                    "payloadBytes=", bytes(f, env), " captures=", Text.join(", ", map(v => reg(Ir.reg(v)), xs))
+                ]))
+            },
             (Ir.Closure(_)) => closure(code, d, count),
             (Ir.Partial(c)) => closure(
                 record(
@@ -357,7 +380,11 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
             (Ir.Elements) => record(code, d, "heap array", Ty.render(t)),
             (Ir.Construct(_, _)) if (Llvm.values(f).patches.contains(d)) => record(
                 code, d, "record update",
-                "When the result can replace the input, this update writes only the changed fields."
+                concat([
+                    "When the result can replace the input, this update writes only the changed fields. ",
+                    "changedFields=", show(Option.map(edit => size(edit.changes), Dict.get(Llvm.values(f).patches, d)) orelse 0),
+                    "/", show(count), " inPlaceCopies=0 distinctCopies=1 payloadBytes=", bytes(f, t)
+                ])
             ),
             (Ir.Construct(_, reuse)) if (repr(f, d) == "ptr") => match {
                 (_) if (count == 0) => record(code, d, "static node", Ty.render(t)),

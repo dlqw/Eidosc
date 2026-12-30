@@ -63,7 +63,7 @@ collect :: State -> Library.Decl -> Result(Driver.Failure, State) {
                     (true, _) => Ok([]),
                     (_, true) => Ok(words),
                     (_, _) => match (Tree.cursor(src, Lexer.scan(src)?)) {
-                        (Tree.Cursor(items, _, _, _)) => Ok(items),
+                        (Tree.Cursor(items, _, _, _, _)) => Ok(items),
                     },
                 }?;
                 at := match (builtin) {

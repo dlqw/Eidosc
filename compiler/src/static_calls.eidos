@@ -239,21 +239,35 @@ concrete :: Ir.Module -> Ir.Instruction -> Ir.Instruction {
     (_, inst) => inst,
 }
 
-prepare :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
-    (m, name, b) if (Ir.anyInstruction(group, b)) => {
+consumer :: Dict.Map(Text, Ir.Body) -> Ir.Instruction -> bool {
+    (targets, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), args, _)) =>
+        size(args) > 1 && Dict.contains(targets, name),
+    (_, _) => false,
+}
+
+// A grouping call takes precedence over an update, which in turn
+// takes precedence over an ordinary consumer. Preserve that priority
+// even when the triggers appear in different blocks.
+Trigger :: union { Absent, Consumer, UpdateCall, GroupCall }
+
+trigger :: Dict.Map(Text, Ir.Body) -> Trigger -> Ir.Instruction -> Trigger {
+    (_, GroupCall, _) => GroupCall,
+    (_, _, op) if (group(op)) => GroupCall,
+    (_, UpdateCall, _) => UpdateCall,
+    (_, _, op) if (update(op)) => UpdateCall,
+    (targets, Absent, op) if (consumer(targets, op)) => Consumer,
+    (_, prior, _) => prior,
+}
+
+prepare :: Ir.Module -> Text -> Ir.Body -> Trigger -> Result(Ir.Error, Ir.Body) {
+    (m, name, b, GroupCall) => {
         bs := map(match {
             (Ir.Block(ps, ds, ops, end)) => Ir.Block(ps, ds, map(concrete(m), ops), end),
         }, blocks(b));
         Saturate.introduced(m, name, Ir.replace(b, bs))
     },
-    (m, name, b) if (Ir.anyInstruction(update, b)) => Saturate.introduced(m, name, b),
-    (_, _, b) => Ok(b),
-}
-
-consumer :: Dict.Map(Text, Ir.Body) -> Ir.Instruction -> bool {
-    (targets, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), args, _)) =>
-        size(args) > 1 && Dict.contains(targets, name),
-    (_, _) => false,
+    (m, name, b, UpdateCall) => Saturate.introduced(m, name, b),
+    (_, _, b, _) => Ok(b),
 }
 
 // Every worker belongs to exactly one call site. Its specialization may
@@ -380,12 +394,21 @@ History :: union { Discard, Remember(Entries), Replay(Entries, BuildTypes.Update
 State :: union { State(Ir.Module, Entries, usize, Digests) }
 
 owner :: Ir.Module -> Dict.Map(Text, Ir.Body) -> History -> State -> (Text, Ir.Body) -> Result(Ir.Error, State) {
-    (original, targets, history, State(m, rows, hits, seen), (name, b)) if (Ir.anyInstruction(Saturate.candidate, b) && (
-        Ir.anyInstruction(update, b) || Ir.anyInstruction(consumer(targets), b) || Ir.anyInstruction(group, b)
-    )) => {
+    (original, targets, history, state, (name, b)) if (Ir.anyInstruction(Saturate.candidate, b)) => {
+        kind := fold(fn(last, part) { fold(trigger(targets), last, Ir.code(part)) }, Absent, blocks(b));
+        match (kind) {
+            (Absent) => Ok(state),
+            (_) => selected(original, history, state, name, b, kind),
+        }
+    },
+    (_, _, _, state, _) => Ok(state),
+}
+
+selected :: Ir.Module -> History -> State -> Text -> Ir.Body -> Trigger -> Result(Ir.Error, State) {
+    (original, history, State(m, rows, hits, seen), name, b, kind) => {
         // Recompute introduction and inlining before comparing the input.
         // Direct saturation of a worker has no inlining budget.
-        next := prepare(original, name, b)?;
+        next := prepare(original, name, b, kind)?;
         saved := match (history) {
             (Remember(xs) | Replay(xs, _)) => Dict.get(xs, name),
             (Discard) => None,
@@ -413,7 +436,6 @@ owner :: Ir.Module -> Dict.Map(Text, Ir.Body) -> History -> State -> (Text, Ir.B
             },
         }
     },
-    (_, _, _, state, _) => Ok(state),
 }
 
 apply :: Ir.Module -> History -> Result(Ir.Error, State) {

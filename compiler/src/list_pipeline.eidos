@@ -25,7 +25,18 @@ recognize :: Ir.Module -> Ir.Callee -> Option(Text) {
     },
 }
 
+// Only these source calls can change. The internal #list operations already
+// have the target name and mode. Keep the full callback and origin checks
+// in Folds.loops and recognize before replacing a call.
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("map", _, Ir.Static("#impl.Functor(List).map"))), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("mapEffect", _, Ir.Static("#impl.Traverse(List).mapEffect"))), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("List.foldLeft", _, Ir.Ordinary)), _, _)) => true,
+    (_) => false,
+}
+
 operation :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> Ir.Instruction {
+    (_, _, op) if (!candidate(op)) => op,
     (m, loops, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, mode)), vs, u)) if (
         Dict.contains(loops, Llvm.arg(vs, 0))
     ) => {
@@ -39,31 +50,19 @@ operation :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> I
     (_, _, op) => op,
 }
 
-contains :: Ir.Instruction -> bool {
-    (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => match {
-        (Some((key, _))) => startsWith("#list.", key),
-        (_) => false,
-    }(Folds.loop(c)),
-    (_) => false,
+lowerBlock :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.Block {
+    (m, loops, Ir.Block(ps, ds, ops, end)) if (Array.any(candidate, ops)) =>
+        Ir.Block(ps, ds, map(operation(m, loops), ops), end),
+    (_, _, part) => part,
 }
 
 pub lower :: Ir.Module -> Ir.Body -> Ir.Body {
-    (m, b) if (Ir.anyInstruction(contains, b)) => {
+    (m, b) if (Ir.anyInstruction(candidate, b)) => {
         loops := Folds.loops(m, b);
-        Ir.replace(
-            b,
-            map(
-                match {
-                    (Ir.Block(ps, ds, ops, end)) => Ir.Block(
-                        ps,
-                        ds,
-                        map(operation(m, loops), ops),
-                        end
-                    ),
-                },
-                blocks(b)
-            )
-        )
+        match (Dict.isEmpty(loops)) {
+            (true) => b,
+            (false) => Ir.replace(b, map(lowerBlock(m, loops), blocks(b))),
+        }
     },
     (_, b) => b,
 }

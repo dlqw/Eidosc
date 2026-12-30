@@ -14,7 +14,7 @@ sink :: Ir.Callee -> bool {
         Fusion.interval(Ir.key(c)) != None,
 }
 
-possible :: Ir.Instruction -> bool {
+pub possible :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => source(c) || sink(c),
     (_) => false,
 }

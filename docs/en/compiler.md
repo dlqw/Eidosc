@@ -1,10 +1,10 @@
-# The Eidos 1.10.0 compiler
+# The Eidos compiler
 
-Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. The optional `--emit rust` backend still generates Rust source.
+Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. Run `eidosc --version` to check which compiler is active. The optional `--emit rust` backend still generates Rust source.
 
 ## Use the standalone SDK
 
-Download the [Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. Extract the archive into a new directory. In PowerShell, run `& .\Enable-Eidos.ps1` from the extracted directory. The script selects this SDK for the current session and runs `eidosc doctor`. If an old launcher still takes precedence, check `Get-Command eidosc -All`. The selected executable should be the SDK's `bin\eidosc.exe`.
+Download the [Eidos 1.11.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0) for Windows x64, Linux x64 or Linux ARM64. Extract the archive into a new directory. In PowerShell, run `& .\Enable-Eidos.ps1` from the extracted directory. The script selects this SDK for the current session and runs `eidosc doctor`. If an old launcher still takes precedence, check `Get-Command eidosc -All`. The selected executable should be the SDK's `bin\eidosc.exe`.
 
 On Linux, run these commands from the extracted directory. In either shell, you can then change to a project directory and run `eidosc help` or `eidosc learn`. The interpreter works without LLVM.
 
@@ -46,7 +46,7 @@ With no arguments, `check`, `interpret`, `run`, `type`, `deps`, `ir`, `expand`, 
 
 Run `eidosc doctor --check-native` to check native compilation and linking. After the SDK checks pass, the compiler prints the configured tools, compiles a built-in example and links a standalone executable in a temporary directory. It skips the build cache and removes the files afterwards. It never loads the current project or runs the executable.
 
-This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version. Omit `--incremental` when building with debug information.
+This check does not exercise debug information. For `--debug` or `-g` on Linux, use LLVM 19.1 or 20.1. LLVM 18.1's `opt` reports `expected instruction opcode` at `#dbg_value` even when ordinary builds succeed. If several versions are installed, set `OPT` and `LLC` to the paths of `opt` and `llc` from the same compatible version. With 1.10.0, omit `--incremental` when using `--debug`.
 
 For a missing tool, check `PATH` and the `OPT`, `LLC` and linker overrides. Windows uses `LLD_LINK` and Linux uses `LD_LLD`. If the Windows linker cannot find import libraries such as `kernel32.lib`, check that `LIB` includes the Windows SDK's x64 library directory.
 
@@ -103,6 +103,37 @@ The first command leaves the sources intact. A diagnostic with a `fix` field car
 
 The second command edits the project's source files. It can insert a missing semicolon or close a delimiter at the end of input. It writes a file only if the entire result parses. It then checks the project again. The report includes `fixedFiles` when files changed. A remaining type error can still produce exit status 1. Review other suggestions, such as a spelling correction for an IO effect, before applying them. In VS Code, use a quick fix at the diagnostic or **Fix All Safe Syntax Errors** in the current document.
 
+#### Simplify patterns and field operations
+
+In the 1.11.0 release, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
+
+```sh
+eidosc simplify . --check
+eidosc simplify . --write
+```
+
+The first command leaves the sources intact. It exits with status 1 when it finds simplifications and 0 when the check passes with no changes.
+
+The second command checks both versions of the program. If either check fails or the inferred function signatures change, the compiler writes nothing. A successful run updates only the current project's sources and leaves dependencies untouched.
+
+| Original | Simplified |
+| --- | --- |
+| `third :: (_, _, item) => item;` | `third :: (2.., item) => item;` |
+| `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
+| `map(t => t.title, tracks)` | `map(.title, tracks)` |
+| `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+| `(Row(id, name)) => (id, Row(id, name))` | `(Row(id, name) as whole) => (id, whole)` |
+| `match (row) { (Row(_, _)) => true, (_) => false }` | `row is Row(2..)` |
+| `Array.filterMap(match { (Row(id, _)) => Some(id), (_) => None }, rows)` | `@collect{ case Row(id, _) <- rows; id }` |
+| `x => digits(1, x, 3)` | `digits(1, _, 3)` |
+| `p with { x = 4 } with { y = 5 }` | `p with { x = 4, y = 5 }` |
+
+The compiler checks bindings and evaluation order before suggesting these edits. The `as` rule applies to local, nongeneric constructors rebuilt with their original arguments. Consecutive updates can merge when they change disjoint top-level fields. Keep separate updates when the second needs the result of the first. The command line can verify which package provides a collection function, so it may offer more edits than an editor that sees a single document.
+
+The compiler skips macro arguments and edits that would remove comments. It preserves both calls in `read() with { plays = read().plays + 1 }` because the two calls can return different values.
+
+To apply a single edit, select the code and open the refactoring menu in an editor connected to the Eidos language server. Suggestions use the current document. Run `eidosc check .` after applying an edit to check the whole project.
+
 ## Rebuild with Eidos
 
 Use the [native rebuild script](../../scripts/bootstrap/native_stages.py) from the repository root with Python 3.11 or later. Choose a seed compiler that runs on the host, from an Eidos 1.7, 1.8, 1.9 or 1.10 SDK. On Windows x64, set `$sdk` to its directory and `$out` to a directory that does not yet exist. Put LLVM's `opt`, `llc` and `lld-link` on the search path and make the Windows SDK import libraries available through `LIB`.
@@ -119,7 +150,23 @@ On Linux, use the path to `bin/eidosc`, replace `win64` with `linux-x64` or `lin
 
 The script compares the second and third builds and checks the compiler project. Use `stage3/eidosc` on Linux.
 
-To use the rebuilt compiler, set `EIDOS_SYSROOT` to the repository root and `EIDOS_RUNTIME_ROOT` to the `runtime` directory inside the build output. That directory contains the runtime object for your host and its manifest. Run `doctor` with the rebuilt compiler to check both paths.
+After a successful build, select the development compiler in the current shell. From the repository root, use the absolute output path for `$out`. The `runtime` directory contains the host runtime object and its manifest. Check that `eidosc --version` reports 1.11.0 and that `doctor` finds the rebuilt runtime.
+
+```powershell
+$compiler = Join-Path $out "stage3/eidosc.exe"
+$env:EIDOS_SYSROOT = $PWD.Path
+$env:EIDOS_RUNTIME_ROOT = Join-Path $out "runtime"
+$env:PATH = "$out\stage3;$env:PATH"
+eidosc --version
+eidosc doctor
+```
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$out/runtime"
+export PATH="$out/stage3:$PATH"
+eidosc --version
+eidosc doctor
+```
 
 To run a standalone SDK from another directory, set `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` to the SDK root. The first locates source files, LLVM fragments and templates for `--emit rust`. The second locates the runtime objects and `manifest.json`. Running Rust output also requires `rustc`.
 
@@ -210,6 +257,28 @@ eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-r
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
 ```
 
+## Measure large value copies and main-thread stack usage
+
+With the 1.11.0 compiler, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
+
+```sh
+eidosc run style.eidos --offline --runtime-metrics
+```
+
+The first line, `kind=dynamic`, combines counts from all threads. In this example, `recordUpdates=2` counts two record updates. The second update can reuse its input, so the report shows `recordCopies=1` and `recordBytes=32`. Change the final expression to `(original.x, first.x, last.x)` to keep `first` alive. The program now makes two copies totaling 64 bytes.
+
+`totalCopies` and `totalBytes` count executions of specific large value transfers in LLVM IR. These include record snapshots, shared heap object copies, field and return value copies, and contiguous ranges copied into array snapshots. A single append can copy several ranges. Each one counts separately in `arraySpanCopies`. The totals exclude reference counting and array growth. They do not measure the number of machine instructions executed.
+
+The first line also reports instrumented zero fills in `zeroFills` and their combined size in `zeroBytes`. These counts are separate from `totalCopies` and `totalBytes`.
+
+The second line, `kind=sampled`, reports the main thread's sample count (`samples`) and largest observed stack usage (`sampledPeakBytes`). The program measures from the stack pointer in `eidos_main` whenever execution reaches the first basic block of an Eidos function. A loop can revisit that block. Instrumentation can change the stack layout and miss peaks between samples, so the result cannot establish a safe stack size.
+
+Use `--runtime-metrics` with `build` or `run` for whole-program LLVM executables. Add `--memory-report` to see the compiler's static decisions. Omit `--incremental` and `--adaptive`. With `run`, also omit `--performance-json`.
+
+Run `eidosc run style.eidos --offline --runtime-copy-sites` to locate copies and zero fills. After the totals, `runtime copy-site` and `runtime zero-site` identify each site by `kind`, `function`, `file`, `line` and `column`. Sort by `bytes` to find the largest cumulative transfers. Check `copies` or `fills` for the execution count. Enable this option for diagnosis because it adds instrumentation and embeds source paths.
+
+To inspect the generated application objects, run `eidosc build style.eidos --offline --function-report`. The `object memory relocations` line counts relocations referencing `memcpy`, `memmove` and `memset` before linking. It excludes inlined operations and cannot tell you how often the program calls each routine. If it shows `unavailable`, set `LLVM_OBJDUMP` to the path of a working `llvm-objdump` and retry.
+
 ## Share a compiler process
 
 Start `eidosc serve` in a trusted working directory. A client can check sources, run tests and build a program using the same checked project. The server reads one JSON-RPC 2.0 request per line on standard input, in order. Give each request an `id`. Use UTF-8, an LF terminator and at most 1 MiB per request before the LF. Read one reply per request from standard output. Drain standard error separately for build tools, timings and cache reports.
@@ -233,6 +302,8 @@ For example, run `eidosc new demo --with-tests`, then start the server in the sa
 | `shutdown` | Returns `null` and exits. Closing standard input also ends the server. |
 
 `path` identifies a directory, manifest or source file. Send options as separate strings in `args`. Relative paths use the server's working directory. Test clients can supply `cwd` to indicate the working directory they require. If it differs and a selected test has effects, the server can return `requiresProcess: true` before executing tests. In that case, run `eidosc test` in the requested directory. A lost connection does not guarantee that a test has not run.
+
+To debug after edits, add `--debug` to the `args` array in the `eidos/build` request above. A failed type check can leave the previous executable on disk. Launch the program at `result.output` only when `result.status` is zero.
 
 An invalid request returns a JSON-RPC `error`. A program error appears in `result` with a nonzero `status`. The `cache` and `reusedFunctions` fields describe checking, even when the request runs tests or builds a program. `reusedExpansions` and `executedExpansions` count macro work for that check. Both can be zero on an unchanged project. `elapsedNanos` gives the request time when available.
 
@@ -292,13 +363,31 @@ The compiler keeps up to two complete object lists per project and build configu
 
 By default, `build` optimizes the whole program. For cached projects with multiple source files, `run` automatically chooses a build strategy. Use `build --adaptive` for the same choice. The compiler compares recent median build times for local and broad edits separately. Measurements cover successful builds and end before the program runs. Without prior timings, the compiler starts from project size. Automatic selection falls back to whole-program compilation if `llvm-extract` is unavailable.
 
-Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with debug information, sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
+Use `--incremental` to request module splitting explicitly or `--no-incremental` to request whole-program optimization. Splitting starts more tools and can limit cross-module inlining. Both `--incremental` and `--adaptive` require a native executable and cannot be combined with sanitizers, memory reports or vectorization reports. Programs with required SIMD verification are compiled as a single unit and checked at the instruction level.
 
 ```sh
 eidosc check examples/inventory --offline --explain-cache
 eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
 eidosc run examples/inventory --offline --no-incremental
 ```
+
+### Debug builds and parallel compilation in 1.11.0
+
+Run `eidosc build . --debug --incremental --cache-stats` to check reuse in a debug build. If the compiler reuses all object files directly, the output may omit function counts. Debug and optimized builds have separate caches. Debug builds do not support `--adaptive`.
+
+When the compiler reuses a specialization plan, `plannedInstances` counts all instances in the plan and `reusedInstances` counts those it restored. The `reusedLlvmFunctions` and `generatedLlvmFunctions` fields count LLVM functions reused and regenerated. If you only move source lines, the compiler may reprocess the affected instances while reusing their LLVM function bodies.
+
+Appending a comment at the end of a file can reuse verified objects directly if code positions and other build inputs stay the same. Add `--explain-cache` to see why. If a comment changes line numbers, the compiler updates the affected debug information.
+
+For frequent edits, try `eidosc build . --opt-level 1 --timings`. The `--opt-level` option sets the level for both LLVM optimization and machine code generation. Choose `0`, `1`, `2` or `3`. The default remains `3`. Each level has a separate cache. Compare build time, runtime performance and executable size on your application.
+
+`--opt-level 0` disables regular optimization without generating debug information. Use `--debug` or `-g` alone for breakpoints. Debug builds and the Rust backend reject `--opt-level`. Parallel code generation requires level `1` or higher. Vectorization reports require level `2` or higher.
+
+Use `--timings` on whole-program executables to distinguish skipped work from later removal. `LLVM early` counts bodies and wrappers skipped before emission. `LLVM unreachable` counts emitted definitions and IR bytes removed later. `--function-report` disables early pruning to measure all definitions.
+
+Use `eidosc build . --codegen-units auto --timings` to generate machine code in parallel. At level `3`, with at least 8 MiB of LLVM IR and no required SIMD checks, the compiler performs global cleanup and inlining first. It then partitions the bitcode and runs optimization and code generation on the partitions in parallel. Timings separate `llvmPreOpt`, `llvmSplit` and `llvmOpt`. Other parallel builds complete optimization before splitting. Install `llvm-split` from the same LLVM toolchain or set `LLVM_SPLIT` to its path. The default is `1` for serial compilation. `auto` uses up to four workers and falls back to serial compilation if the tool is unavailable. You can also specify 2 to 16 workers. Reduce the count if memory is limited.
+
+Parallel code generation requires an optimized LLVM executable. It excludes `--incremental`, `--adaptive`, `--sanitize`, `--function-report` and `--vector-report`.
 
 ## Inspect generated instructions
 
@@ -498,6 +587,8 @@ In the Windows x86_64 reference run LLVM chose four lanes for the map on line 2.
 `build`, `emit` and `run` bypass the object cache when producing this report because cached objects omit optimizer diagnostics. The report requires the optimizing LLVM backend and is incompatible with `--scalar`, `--debug` and `--backend rust`.
 
 ## Share structures with C
+
+If you have a JSON description of a header, use the [binding generator](bindgen.md) to produce Eidos declarations and check structure layouts with your C compiler.
 
 Compile the [C implementation](../../examples/ffi/layout.c) and link it with the [Eidos declarations](../../examples/ffi/layout.eidos).
 

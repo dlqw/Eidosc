@@ -1,0 +1,73 @@
+Link :: union { Empty, Keep(Async.Slot(Link)) }
+
+seed :: () ->{IO.Shared} Result(Async.Error, bool) {
+    () => Ok(false),
+}
+
+// No external handle remains to break these cycles after the call.
+cycles :: i32 ->{IO.Shared} bool {
+    (_) => {
+        single := Async.withSlot(Empty, a => Async.modifySlot(a, _ => (Keep(a), true)));
+        pair   := Async.withSlot(
+            Empty,
+            a => Async.withSlot(
+                Empty,
+                b => {
+                    left  := Async.modifySlot(a, _ => (Keep(b), true));
+                    right := Async.modifySlot(b, _ => (Keep(a), true));
+                    left == Ok(true) && right == Ok(true)
+                }
+            )
+        );
+        (before, after) := Async.withSlot(
+            seed,
+            slot => {
+                callback := fn() { Async.modifySlot(slot, f => (f, true)) };
+                _        := Async.modifySlot(slot, _ => (callback, ()));
+                (callback(), callback)
+            }
+        );
+        single == Ok(true) && pair && before == Ok(true) && after() == Err(Async.Closed)
+    },
+}
+
+fail :: () -> Result(Text, ()) {
+    () => Err("early"),
+}
+
+main :: () {
+    escaped := Async.mutex(seed);
+    result  := Async.withSlot(
+        0,
+        slot => {
+            // The callback would divide by zero if a closed slot ran it.
+            late := fn() { Async.modifySlot(slot, n => (n, 1 / n == 0)) };
+            _    := Async.modify(escaped, _ => (late, ()));
+            _    := fail()?;
+            Ok(123)
+        }
+    );
+    saved := Async.modify(escaped, f => (seed, f));
+    // None is a valid payload, distinct from a closed slot.
+    (initial, updated, retained) := Async.withSlot(
+        None,
+        slot => {
+            first  := Async.modifySlot(slot, old => (Some([40, 2]), old));
+            second := Async.modifySlot(slot, old => (None, old));
+            (first, second, slot)
+        }
+    );
+    late := Async.modifySlot(retained, x => (x, ()));
+    // Ordinary mutexes keep their value across the scope.
+    shared := Async.withSlot(Async.mutex(42), slot => Async.modifySlot(slot, m => (m, m)));
+    usable := match (shared) {
+        (Ok(m)) => Async.modify(m, n => (n + 1, n)) == 42,
+        (_)     => false,
+    };
+    result == Err("early") && saved() == Err(Async.Closed) && saved() == Err(Async.Closed) && initial == Ok(
+        None
+    ) && updated == Ok(Some([40, 2])) && late == Err(Async.Closed) && !Async.closeSlot(retained) && usable && Array.all(
+        cycles,
+        range(0, 256)
+    )
+}

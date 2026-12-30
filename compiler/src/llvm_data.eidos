@@ -88,6 +88,8 @@ pub caseLayout :: Llvm.Context -> Ty.Type -> Text -> usize -> Result(Ir.Error, (
         payload := Storage.heapPayload(Llvm.storage(ctx), 0, t, index)?;
         Ok((ty(ctx, 0, payload)?, 1))
     },
+    (ctx, t, repr, index) if (NativeLayout.overlay(repr)) =>
+        Ok((NativeLayout.arm(Llvm.storage(ctx), 0, t, index)?, 2)),
     (_, _, repr, index) => Ok((repr, index + 1)),
 }
 
@@ -102,10 +104,156 @@ pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type)
     ),
 }
 
+// Private slots and new fields never overlap. Preserve packed layout
+// and use the target's allocation size, including any tail padding.
+copyBytes :: Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (code, repr, dst, src) => {
+        (declared, layout) := Llvm.addressType(code, repr);
+        next := Llvm.declare(declared, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        (tracked, tag) := RuntimeMetrics.site(next, "field");
+        line(tracked, [
+            RuntimeMetrics.copy(next, "field", layout, tag),
+            "call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src,
+            ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)"
+        ])
+    },
+}
+
+pub writeField :: Llvm.Frame -> Llvm.Code -> Text -> usize -> Llvm.Code {
+    (f, code, field, r) if (Llvm.values(f).addresses.contains(r)) =>
+        copyBytes(code, Llvm.repr(f, r), field, ValueAbi.address(Llvm.values(f), r)),
+    (f, code, field, r) => line(code, ["store ", param(f, r), ", ptr ", field, ", align 1"]),
+}
+
+// The destination is a fresh environment or a private slot whose
+// previous lifetime ended before this instruction. The surrounding flow
+// already applied the ownership mask, including retains on duplicated
+// inputs. Do not materialize nested aggregates merely to move their bytes.
+fill :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Text -> Array(Ir.Operand) -> Option(usize) -> Llvm.Code {
+    (f, code, prefix, repr, base, path, xs, owner) => {
+        (start, layout) := Llvm.addressType(code, repr);
+        fold(match {
+            (out, (i, _)) if (Option.map(r => ValueAbi.inPlace(Llvm.values(f), r, i), owner) == Some(true)) => out,
+            (out, (i, v)) => {
+                field := concat([prefix, ".init.", show(i)]);
+                ptr := line(out, [
+                    field, " = getelementptr ", layout, ", ptr ", base, ", i32 0", path, ", i32 ", show(i)
+                ]);
+                writeField(f, ptr, field, Ir.reg(v))
+            },
+        }, start, Items.indexed(xs))
+    },
+}
+
+pub populate :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Text -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, prefix, repr, base, path, xs) => fill(f, code, prefix, repr, base, path, xs, None),
+}
+
+pub populateLocal :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Text -> Text -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, d, repr, base, path, xs) => fill(f, code, reg(d), repr, base, path, xs, Some(d)),
+}
+
+// All words can be transported by value, including any unused tail.
+// Clear the whole destination once, before writing its first child.
+startCase :: Llvm.Code -> Text -> Text -> usize -> bool -> Llvm.Code {
+    (code, repr, base, tag, cleared) => {
+        (declared, layout) := Llvm.addressType(code, repr);
+        zero := match (cleared) {
+            (true) => declared,
+            (false) => RuntimeMetrics.clear(declared, base, layout),
+        };
+        line(zero, ["store i32 ", show(tag), ", ptr ", base, ", align 1"])
+    },
+}
+
+destination :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> bool ->
+    Result(Ir.Error, (Llvm.Code, Text, Text)) {
+    (f, code, at, d, key, initialize) => {
+        ctx := context(f);
+        t := physical(f, d);
+        repr := Llvm.repr(f, d);
+        base := ValueAbi.address(Llvm.values(f), d);
+        match (key == "" || LlvmFlow.record(ctx, t)) {
+            (true) => Ok((code, repr, "")),
+            (false) => {
+                tag := Storage.tag(Llvm.storage(ctx), at, t, key)?;
+                (arm, slot) := caseLayout(ctx, t, repr, tag)?;
+                next := match (initialize) {
+                    (true) => startCase(code, repr, base, tag, ValueAbi.cleared(f, d)),
+                    (false) => code,
+                };
+                Ok((next, arm, concat([", i32 ", show(slot)])))
+            },
+        }
+    },
+}
+
+pub prepareField :: Llvm.Frame -> Llvm.Code -> usize -> Text -> usize -> Text -> bool ->
+    Result(Ir.Error, Llvm.Code) {
+    (f, code, d, key, index, address, initialize) => {
+        (next, arm, path) := destination(f, code, Ir.start(Llvm.body(f)), d, key, initialize)?;
+        (declared, layout) := Llvm.addressType(next, arm);
+        Ok(line(declared, [
+            address, " = getelementptr ", layout, ", ptr ", ValueAbi.address(Llvm.values(f), d),
+            ", i32 0", path, ", i32 ", show(index)
+        ]))
+    },
+}
+
+pub materialize :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Array(Ir.Operand) -> Result(Ir.Error, Llvm.Code) {
+    (f, incoming, at, d, key, xs) => {
+        code := ValueAbi.prepare(f, incoming, d)?;
+        (start, arm, path) := destination(f, code, at, d, key, !ValueAbi.initialized(Llvm.values(f), d))?;
+        base := ValueAbi.address(Llvm.values(f), d);
+        Ok(ValueAbi.localLoad(f, populateLocal(f, start, d, arm, base, path, xs), d))
+    },
+}
+
+// Shared workers and adapters sometimes expose values purely through
+// registers. Use the active case's field layout only for the memory view.
+pub packedCase :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> usize -> Array(Text) ->
+    Result(Ir.Error, Llvm.Code) {
+    (ctx, code, dst, t, repr, tag, fields) => {
+        arm := NativeLayout.arm(Llvm.storage(ctx), 0, t, tag)?;
+        base := concat([dst, ".body"]);
+        (declared, layout) := Llvm.addressType(code, arm);
+        allocated := line(declared, [base, " = alloca ", repr]);
+        init := startCase(allocated, repr, base, tag, false);
+        done := fold(match {
+            (out, (i, operand)) => {
+                field := concat([dst, ".part.", show(i)]);
+                ptr := line(out, [field, " = getelementptr ", layout, ", ptr ", base, ", i32 0, i32 2, i32 ", show(i)]);
+                line(ptr, ["store ", operand, ", ptr ", field, ", align 1"])
+            },
+        }, init, Items.indexed(fields));
+        Ok(line(done, [dst, " = load ", repr, ", ptr ", base, ", align 1"]))
+    },
+}
+
+// Both direct and shared workers may revisit a temporary alloca. Shared
+// workers represent self transfers in their dispatch table, outside the
+// ordinary value plan. The temporary's lifetime ends at the load.
+scratch :: Llvm.Frame -> Llvm.Code -> Text -> (Llvm.Code, Option(Text)) {
+    (f, code, _) if (Set.isEmpty(Llvm.values(f).backs) &&
+        !Array.any(r => SharedCode.target(f, r) == Some((0, true)), Set.toArray(Ir.tails(Llvm.body(f))))
+    ) => (code, None),
+    (_, code, id) => {
+        saved := Llvm.declare(code, "llvm.stacksave.p0", "ptr", "");
+        ready := Llvm.declare(saved, "llvm.stackrestore.p0", "void", "ptr");
+        name := concat([id, ".scratch"]);
+        (line(ready, [name, " = call ptr @llvm.stacksave.p0()"]), Some(name))
+    },
+}
+
+closeScratch :: Option(Text) -> Llvm.Code -> Llvm.Code {
+    (None, code) => code,
+    (Some(name), code) => line(code, ["call void @llvm.stackrestore.p0(ptr ", name, ")"]),
+}
+
 pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.Operand) -> Array(
-    Text
+    Ir.Operand
 ) -> Result(Ir.Error, Llvm.Code) {
-    (f, code, at, dst, key, candidate, fields) => {
+    (f, code, at, dst, key, candidate, xs) => {
         ctx := context(f);
         t := physical(f, dst);
         storage := Llvm.storage(ctx);
@@ -116,7 +264,7 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
         id := reg(dst);
         repr := Llvm.repr(f, dst);
         (start, reuse) := match {
-            (Some(Ir.Take(r))) if (physical(f, r) == t && repr == "ptr" && isEmpty(fields) == false) => Ok(
+            (Some(Ir.Take(r))) if (physical(f, r) == t && repr == "ptr" && isEmpty(xs) == false) => Ok(
                 (code, reg(r))
             ),
             (Some(Ir.Take(r))) => Ok((NativeRefs.release(f, at, code, r)?, "null")),
@@ -124,10 +272,18 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
         }(candidate)?;
         match {
             ("ptr", Some(index)) => {
-                payload := Storage.heapPayload(storage, at, t, index)?;
-                abi := ty(ctx, at, payload)?;
+                (payload, abi) := NativeLayout.heap(storage, at, t, index)?;
                 match {
                     (true) => Ok(constant(f, start, dst, abi, index)),
+                    (false) if (Text.byteLength(abi) >= 128 ||
+                        Array.any(x => Llvm.values(f).addresses.contains(Ir.reg(x)), xs)) => {
+                        init := define(start, witness(t, index), "");
+                        (declared, layout) := Llvm.addressType(init, abi);
+                        cell := NativeRefs.reserveAs(declared, id, payload, layout, reuse);
+                        base := concat([id, ".base"]);
+                        tagged := line(cell, ["store i32 ", show(index), ", ptr ", base, ", align 1"]);
+                        Ok(populate(f, tagged, id, layout, base, ", i32 1", xs))
+                    },
                     (false) => {
                         (next, value) := product(
                             define(start, witness(t, index), ""),
@@ -135,13 +291,18 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
                             abi,
                             tag,
                             false,
-                            fields
+                            map(Llvm.operand(f), xs)
                         );
                         NativeRefs.allocate(ctx, at, next, id, payload, value, reuse)
                     },
-                }(isEmpty(fields))
+                }(isEmpty(xs))
             },
-            (_, _) => Ok(inline(start, id, repr, tag, false, fields)),
+            (_, Some(index)) if (NativeLayout.overlay(repr)) => {
+                (ready, saved) := scratch(f, start, id);
+                packed := packedCase(ctx, ready, id, t, repr, index, map(Llvm.operand(f), xs))?;
+                Ok(closeScratch(saved, packed))
+            },
+            (_, _) => Ok(inline(start, id, repr, tag, false, map(Llvm.operand(f), xs))),
         }(repr, tag)
     },
 }
@@ -161,26 +322,65 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
         match {
             ("ptr") => {
                 n := Option.toResult(Ir.Invalid(at, "missing heap projection tag"), index)?;
-                repr := ty(ctx, at, Storage.heapPayload(storage, at, t, n)?)?;
+                (_, repr) := NativeLayout.heap(storage, at, t, n)?;
                 addr := temp(dst, "addr");
-                field := temp(dst, "field");
+                p := Llvm.values(f);
+                field := match (p.slots.views.contains(dst)) {
+                    (true) => ValueAbi.address(p, dst),
+                    (false) => temp(dst, "field"),
+                };
                 base := line(
                     code,
                     [addr, " = getelementptr %header, ", param(f, parent), ", i64 1"]
                 );
+                (declared, layout) := Llvm.addressType(base, repr);
                 next := line(
-                    base,
+                    declared,
                     [
                         field,
                         " = getelementptr ",
-                        repr,
+                        layout,
                         ", ptr ",
                         addr,
                         ", i32 0, i32 1, i32 ",
                         show(i)
                     ]
                 );
-                Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"]))
+                match (p.stores.contains(dst)) {
+                    (_) if (p.slots.views.contains(dst)) => Ok(ValueAbi.localLoad(f, next, dst)),
+                    (true) => {
+                        saved := copyBytes(next, Llvm.repr(f, dst), ValueAbi.address(p, dst), field);
+                        Ok(ValueAbi.localLoad(f, saved, dst))
+                    },
+                    (false) => Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"])),
+                }
+            },
+            (abi) if (NativeLayout.overlay(abi)) => {
+                n := Option.toResult(Ir.Invalid(at, "missing inline projection tag"), index)?;
+                arm := NativeLayout.arm(storage, at, t, n)?;
+                (declared, layout) := Llvm.addressType(code, arm);
+                p := Llvm.values(f);
+                (start, base, saved) := match (p.addresses.contains(parent)) {
+                    (true) => (declared, ValueAbi.address(p, parent), None),
+                    (false) => {
+                        (ready, mark) := scratch(f, declared, reg(dst));
+                        slot := temp(dst, "body");
+                        allocated := line(ready, [slot, " = alloca ", abi]);
+                        (line(allocated, ["store ", param(f, parent), ", ptr ", slot]), slot, mark)
+                    },
+                };
+                view := p.slots.views.contains(dst);
+                addr := match (view) {
+                    (true) => ValueAbi.address(p, dst),
+                    (false) => temp(dst, "field"),
+                };
+                ptr := line(start, [addr, " = getelementptr ", layout, ", ptr ", base,
+                    ", i32 0, i32 2, i32 ", show(i)]);
+                next := match (view && !p.slots.whole.contains(dst)) {
+                    (true) => ptr,
+                    (false) => assign(ptr, dst, ["load ", Llvm.repr(f, dst), ", ptr ", addr, ", align 1"]),
+                };
+                Ok(closeScratch(saved, next))
             },
             (abi) if (Llvm.values(f).addresses.contains(parent)) => {
                 p := Llvm.values(f);
@@ -190,8 +390,9 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                     (true) => ValueAbi.address(p, dst),
                     (false) => temp(dst, "field"),
                 };
-                next := line(code, [
-                    addr, " = getelementptr ", abi, ", ptr ", ValueAbi.address(p, parent),
+                (declared, layout) := Llvm.addressType(code, abi);
+                next := line(declared, [
+                    addr, " = getelementptr ", layout, ", ptr ", ValueAbi.address(p, parent),
                     ", i32 0", path, ", i32 ", show(i)
                 ]);
                 match (view && !p.slots.whole.contains(dst)) {

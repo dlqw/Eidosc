@@ -4,7 +4,25 @@ use Tree.{form, value};
 
 pub Program :: union { Program(Names.Index, Array(Library.Decl), Expand.Pass) }
 
-Scope :: union { Scope(Names.Index, Library.Decl, Array(Text), bool) }
+// Resolution only tests whether a local name is bound. Preserve cheap
+// short scopes and share the indexed prefix when a long block branches.
+pub Locals :: opaque union { Short(Array(Text)), Indexed(Set.Set(Text)) }
+Scope :: union { Scope(Names.Index, Library.Decl, Locals, bool) }
+
+pub localNames :: Array(Text) -> Locals {
+    (names) if (size(names) <= 32) => Short(names),
+    (names) => Indexed(Items.set(names)),
+}
+
+pub addLocal :: Locals -> Text -> Locals {
+    (Short(names), name) => localNames(names.append(name)),
+    (Indexed(names), name) => Indexed(Set.insert(names, name)),
+}
+
+pub bound :: Locals -> Text -> bool {
+    (Short(names), name) => contains(name, names),
+    (Indexed(names), name) => Set.contains(names, name),
+}
 
 builtin :: Names.Space -> Text -> bool {
     (Names.Data, n) => contains(
@@ -54,6 +72,7 @@ builtin :: Names.Space -> Text -> bool {
             "Syntax.isLiteral",
             "Syntax.lambda",
             "Syntax.bindPattern",
+            "Syntax.matchPattern",
             "Syntax.parsePattern",
             "Syntax.parse",
             "Syntax.reflect",
@@ -110,14 +129,13 @@ resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failur
     (Scope(index, decl, locals, api), node, space, called) => {
         name := value(node);
         match {
-            (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) => {
-                (key, symbol) := Option.toResultElse(
-                    fn() { fault(decl, node, "E200", Text.concat(["unknown name ", name])) },
-                    Imports.macroSymbol(index, decl, name)
-                )?;
-                Names.access(decl, node, Names.Value, false, key, symbol)
-            },
-            (Names.Value) if (contains(name, locals)) => Ok(name),
+            (Names.Value) if (form(node) == Tree.MacroCall && !Expand.ordinary(name)) =>
+                match (Imports.macroSymbol(index, decl, name)) {
+                    (Some((key, symbol))) => Names.access(decl, node, Names.Value, false, key, symbol),
+                    (None) if (name == "tracked" || name == "trackedExplain") => Ok(Text.concat(["#", name])),
+                    (None) => Err(fault(decl, node, "E200", Text.concat(["unknown name ", name]))),
+                },
+            (Names.Value) if (bound(locals, name)) => Ok(name),
             (Names.Value) if (called && Associated.pending(name)) => Ok(name),
             (Names.Data) if (Tree.upper(name) == false) => Ok(name),
             (Names.Data) if (
@@ -188,8 +206,8 @@ reference :: Scope -> Tree.Node -> Result(Driver.Failure, Text) {
     }(form(node)),
 }
 
-bindings :: Array(Text) -> Tree.Node -> Array(Text) {
-    (vars, Tree.Node(Tree.Bind, _, _, name, _)) if (name != "_") => vars.append(name),
+bindings :: Locals -> Tree.Node -> Locals {
+    (vars, Tree.Node(Tree.Bind, _, _, name, _)) if (name != "_") => addLocal(vars, name),
     (vars, node) => fold(bindings, vars, Tree.parts(node)),
 }
 
@@ -216,6 +234,11 @@ statement :: (Scope, Array(Tree.Node)) -> Tree.Node -> Result(
 }
 
 macroArgs :: Scope -> Text -> Array(Tree.Node) -> Result(Driver.Failure, Array(Tree.Node)) {
+    (Scope(index, decl, locals, api), tag, [arg]) if ((tag == "#tracked" || tag == "#trackedExplain") && form(arg) == Tree.Variable &&
+        !bound(locals, value(arg))) => {
+        name := lookup(Scope(index, decl, locals, api), arg, Names.Value)?;
+        Ok([Quotes.rename(arg, Text.concat(["::", name]))])
+    },
     (scope, "pack", items) if (size(items) == 2) => {
         target := items.at(0) orelse Tree.Node(Tree.Variable, 0, 0, "", []);
         resolved := lookup(scope, target, Names.Protocol)?;
@@ -249,7 +272,40 @@ syntaxName :: Tree.Node -> Tree.Node {
     ),
 }
 
+// A visible function named _ takes precedence over the shorthand. Restore
+// that reference only for the parameters of this particular generated
+// lambda. Consume the marker before a later resolution pass or expansion.
+pub callHoles :: bool -> Tree.Node -> Tree.Node {
+    (false, n) => Quotes.rename(n, ""),
+    (true, n) => {
+        arm := first(n);
+        names := Items.set(map(value, Tree.parts(first(arm))));
+        call := Kind.child(arm, 1);
+        items := map(match {
+            (arg) if (form(arg) == Tree.Variable && names.contains(value(arg))) => Quotes.rename(arg, "_"),
+            (arg) => arg,
+        }, Tree.parts(call));
+        Quotes.children(call, items)
+    },
+}
+
 visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (_, node) if ((form(node) == Tree.Literal || form(node) == Tree.Bind || form(node) == Tree.Name) &&
+        isEmpty(Tree.parts(node))) => Ok(node),
+    (scope, node) if ((form(node) == Tree.Variable || form(node) == Tree.TypeName) && isEmpty(Tree.parts(node))) => {
+        name := reference(scope, node)?;
+        match (name == value(node)) {
+            (true) => Ok(node),
+            (false) => Ok(Quotes.rename(node, name)),
+        }
+    },
+    (Scope(index, d, locals, api), node) if (form(node) == Tree.Lambda && value(node) == "#callHoles") => {
+        visible := match (meta(index, d, Names.Value, "_")) {
+            (Some((key, symbol))) => Result.toOption(Names.access(d, node, Names.Value, false, key, symbol)) != None,
+            (None) => false,
+        };
+        visit(Scope(index, d, locals, api), callHoles(visible, node))
+    },
     (_, node) if (syntaxType(node)) => Ok(
         Tree.Node(
             Tree.Applied,
@@ -295,9 +351,11 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
             },
             (Tree.NamedPattern, Scope(index, d, _, _)) => RecordFields.normalize(index, d, result),
             (Tree.Let, Scope(index, d, _, _)) if (
+                (form(first(node)) != Tree.Bind || !isEmpty(Tree.parts(first(node)))) &&
                 Tree.anyWhere(
                     _ => true,
-                    x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern,
+                    x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern ||
+                        form(x) == Tree.AliasPattern || form(x) == Tree.Constructor || form(x) == Tree.PatternLiteral,
                     first(node)
                 )
             ) => {
@@ -355,7 +413,7 @@ inspect :: Scope -> Array(Driver.Failure) -> Tree.Node -> Array(Driver.Failure) 
 }
 
 pub missing :: Names.Index -> Library.Decl -> Array(Driver.Failure) {
-    (index, d) => inspect(Scope(index, d, [], Names.exported(d)), [], Library.node(d)),
+    (index, d) => inspect(Scope(index, d, Short([]), Names.exported(d)), [], Library.node(d)),
 }
 
 pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
@@ -364,15 +422,19 @@ pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Dec
     ),
     (index, Library.Decl(kind, unit, prefix, node)) => {
         decl := Library.Decl(kind, unit, prefix, node);
-        scope := Scope(index, decl, [], Names.exported(decl));
+        scope := Scope(index, decl, Short([]), Names.exported(decl));
         item := visit(scope, node)?;
         Ok(Library.Decl(kind, unit, prefix, Aliases.generated(index, decl, item)?))
     },
 }
 
+pub parse :: Array(Project.Unit) -> Result(Driver.Failure, Array(Library.Decl)) {
+    (files) => tryFold(Library.parse(Library.User), [], files),
+}
+
 load :: Project.Loaded ->{IO} Result(Driver.Failure, (Names.Index, Array(Library.Decl), Program)) {
     (project) => {
-        user := tryFold(Library.parse(Library.User), [], Project.files(project))?;
+        user := parse(Project.files(project))?;
         indexed(Library.load()?, user)
     },
 }
@@ -382,13 +444,24 @@ load :: Project.Loaded ->{IO} Result(Driver.Failure, (Names.Index, Array(Library
 pub raw :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     Driver.Failure, (Names.Index, Names.Index, Array(Library.Decl))
 ) {
-    (library, user) => {
+    (library, user) => rawWith(library, user, Dict.empty()),
+}
+
+pub rawWith :: Array(Library.Decl) -> Array(Library.Decl) -> Dict.Map(Text, Tree.Node) -> Result(
+    Driver.Failure, (Names.Index, Names.Index, Array(Library.Decl))
+) {
+    (library, user, saved) => {
         // Standard macros cannot capture declarations from the importing program.
         (isolated, _) := Names.build(library, [])?;
         (index, decls) := Names.extend(isolated, library, user)?;
         resolved := tryMap(
             d => match {
                 (Library.Meta) => resolve(isolated, d),
+                (Library.User) if (!isEmpty(saved) && form(Library.node(d)) == Tree.Function) =>
+                    match (Dict.get(saved, Library.key(d))) {
+                        (Some(n)) => Ok(Expand.body(d, n)),
+                        (None) => resolve(index, d),
+                    },
                 (_) => resolve(index, d),
             }(origin(d)),
             decls
@@ -438,5 +511,5 @@ pub expression :: Names.Index -> Library.Decl -> Array(Text) -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (index, d, locals, n) => Aliases.generated(index, d, visit(Scope(index, d, locals, false), n)?),
+    (index, d, locals, n) => Aliases.generated(index, d, visit(Scope(index, d, localNames(locals), false), n)?),
 }

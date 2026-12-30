@@ -8,15 +8,18 @@ artifact identities are rejected before installation.
 
 ## Components
 
-Published toolchains currently define:
+Check the selected toolchain's manifest for available components.
 
-- `eidosc-core`: the host compiler and compatibility metadata;
-- `eidos-std`: the independently versioned external Std source component;
-- `eidos-runtime@<rid>`: runtime sources for one host or cross target;
-- `eidos-docs`: version-matched offline Eidos/Eidosc documentation;
-- `eidos-bindgen`: the independently versioned bindgen executable.
+- `eidosc-core` contains the host compiler and compatibility metadata.
+- `eidos-std` provides the independently versioned standard library sources.
+- `eidos-runtime@<rid>` provides runtime sources for one host or cross target.
+- `eidos-docs` provides version-matched offline Eidos/Eidosc documentation.
+- `eidos-bindgen` provides an optional, independently versioned binding generator.
 
-List all published components or only the installed set:
+If the component list omits `eidos-bindgen`, follow the
+[C bindings guide](../en/bindgen.md) to run the generator from the source checkout.
+
+List the available components or only the installed set.
 
 ```powershell
 eidosup component list
@@ -24,10 +27,10 @@ eidosup component list --installed --toolchain preview
 eidosup component list --json
 ```
 
-Add and remove optional components with:
+When the manifest offers `eidos-docs` as an optional component, you can add or remove it.
 
 ```powershell
-eidosup component add eidos-docs eidos-bindgen
+eidosup component add eidos-docs
 eidosup component remove eidos-docs
 ```
 
@@ -45,12 +48,11 @@ composition variants after the active default has been cleared.
 
 ## Profiles
 
-`minimal`, `default`, and `complete` are monotonic manifest-defined
-component sets:
+`minimal`, `default`, and `complete` are nested sets of components in the manifest.
 
-- `minimal`: compiler plus Std;
-- `default`: minimal plus the host runtime;
-- `complete`: default plus docs and bindgen.
+- `minimal` includes the compiler and standard library.
+- `default` adds the host runtime.
+- `complete` adds the other components listed in the profile.
 
 ```powershell
 eidosup show profile

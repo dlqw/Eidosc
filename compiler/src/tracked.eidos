@@ -1,0 +1,570 @@
+use SyntaxValues.{node, branch, call};
+use Tree.{form, value, parts};
+use Text.concat;
+
+// A read belongs to the branch in which its projection executes. Each
+// validator closes over the selected values and the validators returned
+// by nested matches, never over the previous model.
+Mode :: union { Fast, Explain(Library.Decl, Text) }
+Reason :: union { Reason(Mode, Tree.Node, Text, Text) }
+Scope :: union { Scope(caller: Library.Decl, active: Array(Text), budget: usize, mode: Mode) }
+Context :: union { Context(Names.Index, Catalog.World, Text, Option(Ty.Type), Scope) }
+State :: union { State(Array(Tree.Node), Array(Tree.Node), Dict.Map(Text, Text)) }
+
+variable :: Tree.Node -> Text -> Tree.Node { (at, k) => node(at, Tree.Variable, k, []) }
+binder :: Tree.Node -> Text -> Tree.Node { (at, k) => node(at, Tree.Bind, k, []) }
+truth :: Tree.Node -> bool -> Tree.Node { (at, b) => node(at, Tree.Literal, show(b), []) }
+lambda :: Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (at, k, body) => node(at, Tree.Lambda, "", [branch(at, [binder(at, k)], body)]),
+}
+
+binding :: Tree.Node -> Tree.Node -> Tree.Node {
+    (pat, expr) => node(pat, Tree.Let, "", [pat, expr]),
+}
+
+block :: Array(Tree.Node) -> Tree.Node -> Tree.Node {
+    ([], expr) => expr,
+    (steps, expr) => node(expr, Tree.Block, "", steps.append(expr)),
+}
+
+empty :: () -> State { () => State([], [], Dict.empty()) }
+
+mode :: Context -> Mode { (Context(_, _, _, _, scope)) => scope.mode }
+
+failure :: Context -> Tree.Node -> Text -> Reason {
+    (ctx, n, why) => Reason(mode(ctx), n, "", why),
+}
+
+qualified :: Text -> Text -> Text {
+    ("", name) => name,
+    (prefix, "") => prefix,
+    (prefix, name) => concat([prefix, ".", name]),
+}
+
+// Only the diagnostic expansion generates strings and arrays. Source
+// locations are captured here before macro stamping resets their spans.
+resultType :: Mode -> Tree.Node -> Tree.Node {
+    (Fast, at) => node(at, Tree.TypeName, "bool", []),
+    (_, at) => {
+        text := node(at, Tree.TypeName, "Text", []);
+        pos := node(at, Tree.TypeName, "usize", []);
+        item := node(at, Tree.TupleType, "", [text, text, text, pos, pos]);
+        node(at, Tree.Applied, "", [node(at, Tree.TypeName, "Array", []), item])
+    },
+}
+
+report :: Mode -> Tree.Node -> Tree.Node {
+    (detail, value) => {
+        annotation := node(value, Tree.BindingType, "", [resultType(detail, value)]);
+        block([node(value, Tree.Let, "", [binder(value, "#changes"), annotation, value])],
+            variable(value, "#changes"))
+    },
+}
+
+textValue :: Tree.Node -> Text -> Tree.Node {
+    (at, s) => node(at, Tree.Literal, Reify.quoted(s), []),
+}
+
+record :: Mode -> Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (Explain(Library.Decl(_, Project.Unit(_, _, _, src, _), _, _), prefix), at, key, why) => {
+        (line, column) := Source.position(src, Tree.start(at));
+        fields := [textValue(at, qualified(prefix, key)), why, textValue(at, src.path),
+            node(at, Tree.Literal, show(line), []), node(at, Tree.Literal, show(column), [])];
+        node(at, Tree.ArrayLiteral, "", [node(at, Tree.Tuple, "", fields)])
+    },
+    (Fast, at, _, _) => truth(at, false),
+}
+
+choose :: Tree.Node -> Tree.Node -> Tree.Node -> Tree.Node {
+    (test, yes, no) => {
+        cases := node(test, Tree.Lambda, "", [
+            branch(test, [node(test, Tree.PatternLiteral, "true", [])], yes),
+            branch(test, [node(test, Tree.PatternLiteral, "false", [])], no)
+        ]);
+        node(test, Tree.Call, "match", [cases, test])
+    },
+}
+
+checkRead :: Mode -> Tree.Node -> Text -> Tree.Node -> Tree.Node {
+    (Fast, _, _, eq) => eq,
+    (detail, at, key, eq) => {
+        updated := textValue(at, "changed");
+        why := match (value(eq)) {
+            ("#trackedEq") => choose(Quotes.rename(eq, "#trackedComparable"), updated,
+                textValue(at, "field is not equatable")),
+            (_) => updated,
+        };
+        choose(eq, node(at, Tree.ArrayLiteral, "", []), record(detail, at, key, why))
+    },
+}
+
+finish :: Mode -> State -> Tree.Node -> Tree.Node {
+    (detail, State(steps, tests, _), expr) => {
+        check := match (detail) {
+            (Fast) => fold(fn(a, b) { node(expr, Tree.Infix, "&&", [a, b]) }, truth(expr, true), tests),
+            (_) => report(detail, fold(fn(a, b) { call(expr, variable(expr, "::Array.concat"), [a, b]) },
+                node(expr, Tree.ArrayLiteral, "", []), tests)),
+        };
+        block(steps, node(expr, Tree.Tuple, "", [expr, lambda(expr, "#next", check)]))
+    },
+}
+
+// Only an uninterrupted field path from the actual binder is a read.
+// Compiler-local names distinguish nested patterns that shadow it.
+path :: Text -> Tree.Node -> Option(Array(Tree.Node)) {
+    (model, Tree.Node(Tree.Variable, _, _, k, _)) if (model == k) => Some([]),
+    (model, n) if (form(n) == Tree.FieldRead) => Some(path(model, Kind.child(n, 0))?.append(Kind.child(n, 1))),
+    (_, _) => None,
+}
+
+comparable :: Catalog.World -> Ty.Type -> Array(Tree.Node) -> bool {
+    (world, ty, []) => match (Constraints.infer(world, Solve.isolated(ty), ty, [], [Ty.Bound("Equatable", ty)], true)) {
+        (Ok([])) => true,
+        (_) => false,
+    },
+    (world, ty, labels) => match (RecordFields.single(world, ty), labels.at(0)) {
+        (Some((d, _, v)), Some(label)) => match (RecordFields.field(v, value(label))) {
+            (Some((i, _))) => match (Constraints.fields(d, ty, v).at(i)) {
+                (Some(field)) => comparable(world, field, Array.drop(1, labels)),
+                (None) => false,
+            },
+            (None) => false,
+        },
+        (_, _) => false,
+    },
+}
+
+pub equality :: Catalog.World -> Ty.Type -> Tree.Node -> Tree.Node {
+    (world, t, n) if (value(n) == "#trackedComparable") =>
+        truth(n, !Ty.hasVariables(t) && comparable(world, t, [])),
+    (world, t, n) if (!Ty.hasVariables(t) && comparable(world, t, [])) => Quotes.rename(n, "=="),
+    (_, _, n) => truth(n, false),
+}
+
+read :: Context -> State -> Tree.Node -> Array(Tree.Node) -> Result(Reason, (State, Tree.Node)) {
+    (Context(_, world, _, input, scope), State(steps, tests, saved), n, labels) => {
+        key := Text.join(".", map(value, labels));
+        match (Dict.get(saved, key), input) {
+            (Some(name), _) => Ok((State(steps, tests, saved), variable(n, name))),
+            (_, Some(ty)) if (!comparable(world, ty, labels)) =>
+                Err(Reason(scope.mode, Kind.child(n, 1), key, "field is not equatable")),
+            (_, _) => {
+                name := concat(["#read", show(size(tests))]);
+                local := variable(n, name);
+                after := fold(fn(base, field) { node(n, Tree.FieldRead, value(field), [base, field]) },
+                    variable(n, "#next"), labels);
+                op := match (input) { (Some(_)) => "==", (None) => "#trackedEq" };
+                test := checkRead(scope.mode, Kind.child(n, 1), key, node(n, Tree.Infix, op, [local, after]));
+                next := State(steps.append(binding(binder(n, name), n)), tests.append(test), Dict.insert(saved, key, name));
+                Ok((next, local))
+            },
+        }
+    },
+}
+
+nested :: State -> Tree.Node -> Array(Tree.Node) -> (State, Tree.Node) {
+    (State(steps, tests, saved), pair, labels) => {
+        k := show(size(tests));
+        item := concat(["#result", k]);
+        valid := concat(["#valid", k]);
+        pat := node(pair, Tree.TuplePattern, "", [binder(pair, item), binder(pair, valid)]);
+        input := fold(fn(base, field) { node(pair, Tree.FieldRead, value(field), [base, field]) },
+            variable(pair, "#next"), labels);
+        check := call(pair, variable(pair, valid), [input]);
+        (State(steps.append(binding(pat, pair)), tests.append(check), saved), variable(pair, item))
+    },
+}
+
+// A later nested match introduces a let before its containing expression.
+// Materialize earlier operands first, preserving left-to-right calls and
+// failures. A constructor or polymorphic callee must stay in call position.
+order :: (Array(Tree.Node), Array(Tree.Node)) -> Tree.Node -> (Array(Tree.Node), Array(Tree.Node)) {
+    ((steps, out), n) if (form(n) == Tree.Assignment) => {
+        (after, items) := order((steps, []), Kind.child(n, 0));
+        (after, out.append(Quotes.children(n, items)))
+    },
+    ((steps, out), n) if (form(n) == Tree.Call || form(n) == Tree.MethodCall || form(n) == Tree.Infix ||
+        form(n) == Tree.Negate || form(n) == Tree.Update || form(n) == Tree.FieldRead ||
+        form(n) == Tree.NamedBuild || form(n) == Tree.ArrayLiteral || form(n) == Tree.Tuple) => {
+        key := concat(["#operand", show(Tree.start(n)), "_", show(Tree.end(n)), "_", show(size(steps))]);
+        (steps.append(binding(binder(n, key), n)), out.append(variable(n, key)))
+    },
+    ((steps, out), n) => (steps, out.append(n)),
+}
+
+// In f(x, y), f(x) can itself execute before y when it returns a
+// closure. Only lift a later match past a known, single application.
+singleCall :: Context -> Tree.Node -> bool {
+    (_, n) if (form(n) == Tree.MethodCall) => false,
+    (_, n) if (form(n) != Tree.Call || form(Kind.child(n, 0)) == Tree.Lambda) => true,
+    (Context(index, _, _, _, _), n) => {
+        callee := Kind.child(n, 0);
+        match (form(callee) == Tree.Variable && Text.startsWith("::", value(callee))) {
+            (false) => false,
+            (true) => match (Names.find(index, Names.Value, Expand.key(value(callee)))) {
+                (Some(Names.Symbol(_, def, _))) if (form(def) == Tree.Variant) => true,
+                (Some(Names.Symbol(_, def, _))) if (form(def) == Tree.Function) =>
+                    Catalog.arity(def) >= size(parts(n)) - 1,
+                (_) => false,
+            },
+        }
+    },
+}
+
+argument :: Context -> Tree.Node -> (State, Array(Tree.Node)) -> Tree.Node -> Result(Reason, (State, Array(Tree.Node))) {
+    (ctx, parent, (State(steps, tests, saved), out), n) => {
+        (next, expr) := rewrite(ctx, State(steps, tests, saved), n)?;
+        match (next) {
+            (State(after, checks, reads)) if (!isEmpty(out) && size(after) > size(steps)) => {
+                added := Array.drop(size(steps), after);
+                match (Array.any(s => form(Kind.child(s, 0)) == Tree.TuplePattern, added)) {
+                    (true) if (size(out) > 1 && !singleCall(ctx, parent)) =>
+                        Err(failure(ctx, parent, "unknown argument evaluation order")),
+                    (true) => {
+                        (before, args) := fold(order, (steps, []), out);
+                        Ok((State(Items.concat(before, added), checks, reads), args.append(expr)))
+                    },
+                    (false) => Ok((next, out.append(expr))),
+                }
+            },
+            (_) => Ok((next, out.append(expr))),
+        }
+    },
+}
+
+arm :: Context -> Tree.Node -> Result(Reason, Tree.Node) {
+    (ctx, Tree.Node(Tree.Branch, i, j, k, [params, body])) =>
+        Ok(Tree.Node(Tree.Branch, i, j, k, [params, sample(ctx, body)?])),
+    (ctx, n) => Err(failure(ctx, n, "guarded branch")),
+}
+
+select :: Context -> State -> Tree.Node -> Tree.Node -> Array(Tree.Node) -> Result(Reason, (State, Tree.Node)) {
+    (ctx, st, n, choices, subjects) => {
+        (next, args) := Array.tryFold(argument(ctx, choices), (st, []), subjects)?;
+        branches := Quotes.children(choices, Array.tryMap(arm(ctx), parts(choices))?);
+        Ok(nested(next, Quotes.children(n, Items.concat([branches], args)), []))
+    },
+}
+
+uses :: Context -> Tree.Node -> bool {
+    (Context(_, _, model, _, _), n) => Tree.anyWhere(Tree.unquoted,
+        x => form(x) == Tree.Variable && value(x) == model, n),
+}
+
+// Split the caller's expansion allowance between potential helper calls.
+// The depth bound protects a long chain, the allowance protects a branching
+// graph even when none of its edges form a cycle.
+context :: Names.Index -> Catalog.World -> Text -> Option(Ty.Type) -> Scope -> Tree.Node -> Context {
+    (index, world, model, ty, scope, body) => {
+        calls := Tree.foldPost(Tree.unquoted, match {
+            (count, n) if ((form(n) == Tree.Call || form(n) == Tree.MethodCall) &&
+                Array.any(x => path(model, x) != None, parts(n))) => count + 1,
+            (count, _) => count,
+        }, 0, body);
+        room := match (calls) { (0) => scope.budget, (_) => scope.budget / calls };
+        Context(index, world, model, ty, scope with { budget = room })
+    },
+}
+
+Target :: union {
+    Target(key: Text, source: Library.Decl, params: Array(Tree.Node), inputs: Array(Tree.Node), output: Tree.Node,
+        body: Tree.Node, args: Array(Tree.Node), slot: usize, labels: Array(Tree.Node))
+}
+
+signature :: Tree.Node -> usize -> Array(Tree.Node) -> Option((Array(Tree.Node), Tree.Node)) {
+    (t, 0, inputs) => Some((inputs, t)),
+    (Tree.Node(Tree.Arrow, _, _, _, [input, effects, output]), left, inputs) if (isEmpty(parts(effects))) =>
+        signature(output, left - 1, inputs.append(input)),
+    (_, _, _) => None,
+}
+
+// Method receivers are evaluated first but occupy the last formal slot.
+ordered :: bool -> Array(Tree.Node) -> Array(Tree.Node) {
+    (false, items) => items,
+    (true, items) => Items.concat(Array.drop(size(items) - 1, items), Array.take(size(items) - 1, items)),
+}
+
+// Named views have already been resolved. In a literal lambda the name
+// may instead denote a captured function. Never assume that is a global.
+calleeKey :: Context -> Tree.Node -> Option(Text) {
+    (_, n) if (Text.startsWith("::", value(n))) => Some(Expand.key(value(n))),
+    (_, n) if (Text.startsWith("#", value(n))) => None,
+    (Context(_, _, _, Some(_), _), n) => Some(value(n)),
+    (Context(index, _, _, None, scope), n) => {
+        shadowed := Tree.anyWhere(Tree.unquoted,
+            x => form(x) == Tree.Bind && value(x) == value(n), Library.node(scope.caller));
+        match (shadowed) {
+            (true) => None,
+            (false) => Some(value(Result.toOption(Resolve.expression(index, scope.caller, [], n))?)),
+        }
+    },
+}
+
+helper :: Context -> Tree.Node -> Option(Target) {
+    (_, n) if (form(n) != Tree.Call && form(n) != Tree.MethodCall) => None,
+    (ctx, n) if (form(n) == Tree.MethodCall) => target(ctx, variable(n, value(n)), parts(n), true),
+    (ctx, n) if (form(Kind.child(n, 0)) == Tree.Variable) =>
+        target(ctx, Kind.child(n, 0), Array.drop(1, parts(n)), false),
+    (_, _) => None,
+}
+
+target :: Context -> Tree.Node -> Array(Tree.Node) -> bool -> Option(Target) {
+    (Context(index, world, model, ty, scope), callee, args, method) => {
+        routes := Array.mapIndexed(fn(i, arg) { (i, path(model, arg)) }, args);
+        direct := Array.filterMap(match {
+            ((i, Some(labels))) => Some((i, labels)),
+            (_) => None,
+        }, routes);
+        _ := direct.at(0)?;
+        key := calleeKey(Context(index, world, model, ty, scope), callee)?;
+        entry := Names.find(index, Names.Value, key)?;
+        d := match (entry) {
+            (Names.Symbol(source, def, _)) if (Library.origin(source) == Library.User &&
+                form(def) == Tree.Function && Catalog.arity(def) == size(args)) => Some(source),
+            (_) => None,
+        }?;
+        _ := Result.toOption(Names.access(scope.caller, callee, Names.Value, false, key, entry))?;
+        decl := Library.node(Result.toOption(Resolve.resolve(index, d))?);
+        sig := Kinds.head(decl, Tree.Arrow)?;
+        (raw, output) := signature(sig, size(args), [])?;
+        inputs := ordered(method, raw);
+        (slot, labels) := Array.find(match {
+            ((i, _)) => RecordFields.single(world, Ty.fromNode(inputs.at(i) orelse sig)) != None,
+        }, direct)?;
+        local := prepare(decl, decl)?;
+        match (Catalog.branches(absolute(local))) {
+            ([Tree.Node(Tree.Branch, _, _, _, [params, body])]) if (
+                isEmpty(Ty.requires(decl)) && isEmpty(Ty.parameters(Ty.fromNode(sig))) &&
+                Array.all(p => form(p) == Tree.Bind, parts(params))
+            ) => Some(Target(key, d, ordered(method, parts(params)), inputs, output, body, args, slot, labels)),
+            (_) => None,
+        }
+    },
+}
+
+// A typed local function keeps argument order, type constraints and lexical
+// scopes intact. Only the model argument is passed through unchanged. Its
+// validator receives the corresponding field of the next model.
+delegate :: Context -> State -> Tree.Node -> Target -> Result(Reason, (State, Tree.Node)) {
+    (Context(index, world, model, ty, scope), st, n, t) => {
+        bad := Reason(scope.mode, n, "", "unsupported helper parameter");
+        param := Option.toResult(bad, t.params.at(t.slot))?;
+        input := Option.toResult(bad, t.inputs.at(t.slot))?;
+        match {
+            (_) if (contains(t.key, scope.active)) => Err(Reason(scope.mode, n, "", "recursive helper")),
+            (_) if (scope.budget == 0 || size(scope.active) >= 12) =>
+                Err(Reason(scope.mode, n, "", "helper expansion limit")),
+            ("_") => Err(bad),
+            (_) => {
+                detail := match (scope.mode) {
+                    (Fast) => Fast,
+                    (Explain(_, prefix)) => Explain(t.source, qualified(prefix, Text.join(".", map(value, t.labels)))),
+                };
+                inner := Scope(scope.caller, scope.active.append(t.key), scope.budget - 1, detail);
+                ctx := context(index, world, value(param), Some(Ty.fromNode(input)), inner, t.body);
+                body := sample(ctx, t.body)?;
+                fnNode := node(n, Tree.Lambda, "", [branch(n, t.params, body)]);
+                pure := node(n, Tree.Effects, "", []);
+                guard := node(n, Tree.Arrow, "", [input, pure, resultType(detail, n)]);
+                output := node(n, Tree.TupleType, "", [t.output, guard]);
+                sig := fold(fn(out, arg) { node(n, Tree.Arrow, "", [arg, pure, out]) }, output, reverse(t.inputs));
+                annotation := node(n, Tree.BindingType, "", [sig]);
+                local := node(n, Tree.Let, "", [binder(n, "#helper"), annotation, fnNode]);
+                // A literal view may capture unknown caller locals, so
+                // validate just the closed helper and its signature. Named
+                // views validate their entire generated expression below.
+                _ := match (ty) {
+                    (None) => {
+                        closed := block([local], variable(n, "#helper"));
+                        _ := Result.mapError(_ => Reason(scope.mode, n, "", "inaccessible helper dependency"),
+                            Resolve.expression(index, scope.caller, [], closed))?;
+                        Ok(())
+                    },
+                    (_) => Ok(()),
+                }?;
+                outer := Context(index, world, model, ty, scope);
+                (next, args) := Array.tryFold(match {
+                    ((s, xs), x) if (size(xs) == t.slot) => Ok((s, xs.append(x))),
+                    (prev, x) => argument(outer, fnNode, prev, x),
+                }, (st, []), t.args)?;
+                pair := block([local], call(n, variable(n, "#helper"), args));
+                Ok(nested(next, pair, t.labels))
+            },
+        }(value(param))
+    },
+}
+
+rewrite :: Context -> State -> Tree.Node -> Result(Reason, (State, Tree.Node)) {
+    (ctx, _, n) if (form(n) == Tree.MacroCall || form(n) == Tree.TypedCall ||
+        form(n) == Tree.Unsafe || form(n) == Tree.Quote || form(n) == Tree.Try) =>
+        Err(failure(ctx, n, concat(["unsupported expression ", show(form(n))]))),
+    (ctx, st, n) if (form(n) == Tree.Variable && uses(ctx, n)) => Err(failure(ctx, n, "unknown model use")),
+    // Keep delayed expressions intact. Pulling a match out of the default
+    // of an orelse would evaluate it even when the option contains a value.
+    (ctx, st, n) if (form(n) == Tree.Lambda ||
+        (form(n) == Tree.Infix && value(n) == "orelse")) => match (uses(ctx, n)) {
+        (true) => Err(failure(ctx, n, "delayed model use")),
+        (false) => Ok((st, n)),
+    },
+    (ctx, st, n) if (form(n) == Tree.Block) => Ok(nested(st, sample(ctx, n)?, [])),
+    (ctx, st, n) if (form(n) == Tree.Call && form(Kind.child(n, 0)) == Tree.Lambda) =>
+        match (Catalog.arity(Kind.child(n, 0)) == size(parts(n)) - 1) {
+            (true) => select(ctx, st, n, Kind.child(n, 0), Array.drop(1, parts(n))),
+            (false) => Err(failure(ctx, n, "partial lambda application")),
+        },
+    (ctx, st, n) if (form(n) == Tree.Infix && (value(n) == "&&" || value(n) == "||")) => {
+        first := value(n) == "&&";
+        choice := node(n, Tree.Lambda, "", [
+            branch(n, [node(n, Tree.PatternLiteral, show(first), [])], Kind.child(n, 1)),
+            branch(n, [node(n, Tree.PatternLiteral, show(!first), [])], truth(n, !first))
+        ]);
+        select(ctx, st, node(n, Tree.Call, "match", []), choice, [Kind.child(n, 0)])
+    },
+    (Context(index, w, model, ty, scope), st, n) => {
+        ctx := Context(index, w, model, ty, scope);
+        route := match (form(n)) {
+            (Tree.FieldRead) => path(model, n),
+            (_) => None,
+        };
+        match (route, helper(ctx, n)) {
+            (Some(labels), _) => read(ctx, st, n, labels),
+            (_, Some(target)) => delegate(ctx, st, n, target),
+            (_, _) => {
+                (next, xs) := Array.tryFold(argument(ctx, n), (st, []), parts(n))?;
+                Ok((next, Quotes.children(n, xs)))
+            },
+        }
+    },
+}
+
+statement :: Context -> State -> Tree.Node -> Result(Reason, State) {
+    (ctx, st, n) if (form(n) == Tree.Let) => {
+        at := size(parts(n)) - 1;
+        (next, rhs) := rewrite(ctx, st, Kind.child(n, at))?;
+        match (next) {
+            (State(steps, tests, saved)) =>
+                Ok(State(steps.append(Quotes.children(n, Array.take(at, parts(n)).append(rhs))), tests, saved)),
+        }
+    },
+    (ctx, _, n) => Err(failure(ctx, n, "unsupported statement")),
+}
+
+sample :: Context -> Tree.Node -> Result(Reason, Tree.Node) {
+    (ctx, n) => {
+        (st, body) := match (form(n)) {
+            (Tree.Block) if (!isEmpty(parts(n))) => {
+                at := size(parts(n)) - 1;
+                prior := Array.tryFold(statement(ctx), empty(), Array.take(at, parts(n)))?;
+                Ok((prior, Kind.child(n, at)))
+            },
+            (_) => Ok((empty(), n)),
+        }?;
+        (last, expr) := rewrite(ctx, st, body)?;
+        Ok(finish(mode(ctx), last, expr))
+    },
+}
+
+// A dynamic function value or an unprovable use still evaluates once.
+// A false validator asks the consumer to render again on every update.
+fallback :: Tree.Node -> Reason -> Tree.Node {
+    (view, Reason(detail, at, key, why)) => {
+        render := variable(view, "#render");
+        output := call(view, render, [variable(view, "#model")]);
+        invalid := match (detail) {
+            (Fast) => truth(view, false),
+            (_) => report(detail, record(detail, at, key, textValue(at, why))),
+        };
+        pair := node(view, Tree.Tuple, "", [output, lambda(view, "_", invalid)]);
+        block([binding(binder(view, "#render"), view)], lambda(view, "#model", pair))
+    },
+}
+
+absolute :: Tree.Node -> Tree.Node {
+    (n) if (form(n) == Tree.Variable && !Text.startsWith("#", value(n))) =>
+        Quotes.rename(n, concat(["::", value(n)])),
+    (n) if (form(n) == Tree.MethodCall && !Text.startsWith("#", value(n))) =>
+        Quotes.update(n, concat(["::", value(n)]), map(absolute, parts(n))),
+    (n) => Quotes.children(n, map(absolute, parts(n))),
+}
+
+// Method names live on MethodCall, not on a Variable renamed by locals().
+// A local method can therefore have the same spelling as a global helper.
+// Preserve the original call whenever its receiver could select a local.
+prepare :: Tree.Node -> Tree.Node -> Option(Tree.Node) {
+    (owner, n) => {
+        methods := Tree.foldPost(Tree.unquoted, match {
+            (names, x) if (form(x) == Tree.MethodCall) => Set.insert(names, value(x)),
+            (names, _) => names,
+        }, Set.empty(), n);
+        match (size(methods) > 0 && Tree.anyWhere(Tree.unquoted,
+            x => form(x) == Tree.Bind && methods.contains(value(x)), owner)) {
+            (true) => None,
+            (false) => Some(Hygiene.locals(n)),
+        }
+    },
+}
+
+convert :: Names.Index -> Catalog.World -> Option(Ty.Type) -> Scope -> Tree.Node -> Result(Reason, Tree.Node) {
+    (index, world, ty, scope, fnNode) => match (Catalog.branches(fnNode)) {
+        ([Tree.Node(Tree.Branch, _, _, _, [Tree.Node(Tree.ArgumentList, _, _, _,
+            [Tree.Node(Tree.Bind, _, _, model, _)]), body])]) if (model != "_") => {
+            out := sample(context(index, world, model, ty, scope, body), body)?;
+            Ok(lambda(fnNode, model, out))
+        },
+        (_) => Err(Reason(scope.mode, fnNode, "", "unsupported view parameters")),
+    },
+}
+
+named :: Names.Index -> Catalog.World -> Library.Decl -> Tree.Node -> Mode -> Result(Reason, Tree.Node) {
+    (index, world, caller, view, origin) => {
+        missing := Reason(origin, view, "", "unresolved view");
+        entry := Option.toResult(missing, Names.find(index, Names.Value, Expand.key(value(view))))?;
+        d := match (entry) { (Names.Symbol(source, _, _)) => source };
+        detail := match (origin) { (Fast) => Fast, (_) => Explain(d, "") };
+        decl := Result.mapError(_ => missing, Resolve.resolve(index, d))?;
+        original := Library.node(decl);
+        sig := Option.toResult(Reason(detail, original, "", "missing view signature"),
+            Kinds.head(original, Tree.Arrow))?;
+        input := Kind.child(sig, 0);
+        effects := Kind.child(sig, 1);
+        output := Kind.child(sig, 2);
+        match (form(original) == Tree.Function && isEmpty(parts(effects)) && isEmpty(Ty.requires(original))) {
+            (false) => Err(Reason(detail, original, "", "effectful or constrained view")),
+            (true) => {
+                scope := Scope(caller, [Library.key(d)], 128, detail);
+                resolved := Option.toResult(Reason(detail, original, "", "shadowed method"), prepare(original, original))?;
+                body := convert(index, world, Some(Ty.fromNode(input)), scope, absolute(resolved))?;
+                valid := node(sig, Tree.Arrow, "", [input, effects, resultType(detail, sig)]);
+                result := node(sig, Tree.TupleType, "", [output, valid]);
+                annotation := node(sig, Tree.BindingType, "", [Quotes.children(sig, [input, effects, result])]);
+                expr := block([node(view, Tree.Let, "", [binder(view, "#tracked"), annotation, body])],
+                    variable(view, "#tracked"));
+                // A public function may use private helpers that cannot be
+                // referenced at the call site. Keep its original boundary.
+                _ := Result.mapError(_ => Reason(detail, original, "", "inaccessible view dependency"),
+                    Resolve.expression(index, caller, [], expr))?;
+                Ok(expr)
+            },
+        }
+    },
+}
+
+pub expand :: Names.Index -> Catalog.World -> Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (index, world, d, site) => match (parts(site)) {
+        ([view]) => {
+            detail := match (value(site)) { ("#trackedExplain") => Explain(d, ""), (_) => Fast };
+            compiled := match (form(view)) {
+                (Tree.Variable) if (Text.startsWith("::", value(view))) => named(index, world, d, view, detail),
+                (Tree.Lambda) => match (prepare(Library.node(d), view)) {
+                    (Some(local)) => convert(index, world, None, Scope(d, [], 128, detail), local),
+                    (None) => Err(Reason(detail, view, "", "shadowed method")),
+                },
+                (_) => Err(Reason(detail, view, "", "dynamic view")),
+            };
+            Ok(match (compiled) { (Ok(expr)) => expr, (Err(reason)) => fallback(view, reason) })
+        },
+        (_) if (value(site) == "#trackedExplain") =>
+            Err(Library.fault(d, site, "E502", "@trackedExplain expects one function or lambda")),
+        (_) => Err(Library.fault(d, site, "E502", "@tracked expects one function or lambda")),
+    },
+}

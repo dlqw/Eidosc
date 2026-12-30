@@ -23,8 +23,16 @@ def checked(args, folder, target, name, count):
     llvm = folder / (name + ".ll")
     run([args.compiler, "build", ROOT / "tests/fixtures" / (name + ".eidos"),
          "--offline", "--no-cache", "--target", target, "--emit", "llvm", "-o", llvm])
+    return instrument(llvm, target, args.runtime, count)
+
+
+def instrument(llvm, target, runtime, count):
+    folder, name = llvm.parent, llvm.stem
     text = llvm.read_text(encoding="utf8")
-    for key in ["host_alloc", "host_free", "host_realloc", "launch", "join", "main"]:
+    hooks = ["host_alloc", "host_free", "host_realloc", "main"]
+    if count:
+        hooks.extend(["launch", "join"])
+    for key in hooks:
         old = "@eidos_" + key + "("
         if old not in text:
             raise ValueError("missing instrumentation point " + old)
@@ -43,14 +51,15 @@ def checked(args, folder, target, name, count):
                  "-fno-stack-protector", "-DEXPECTED=" + str(count), *flags, "-c", src, "-o", obj])
         objects.append(obj)
     return link_probe(target, folder / (name + (".exe" if target == WINDOWS else "")),
-                      args.runtime, *objects)
+                      runtime, *objects)
 
 
 def exercise(args, folder):
     arch = args.arch
     target = WINDOWS if arch == "win64" else arch + "-unknown-linux-gnu"
     programs = {}
-    for name, count in [("async_generations", 3), ("async_race", 64)]:
+    for name, count in [("async_generations", 3), ("async_race", 64),
+                        ("async_slots", 0), ("async_slot_race", 66)]:
         programs[name] = checked(args, folder, target, name, count)
     if target == WINDOWS:
         for name, binary in programs.items():
@@ -108,7 +117,7 @@ mount -t proc proc /proc
 mkdir -p /dev
 if [ ! -c /dev/null ]; then mknod /dev/null c 1 3; fi
 ulimit -s 65536
-for name in async_generations async_race; do
+for name in async_generations async_race async_slots async_slot_race; do
     for i in 1 2 3 4 5 6 7 8; do
         echo RUN-$name-$i
         timeout 60 "/probe/$name" >/out 2>/err || { echo exit-$?; exit 1; }

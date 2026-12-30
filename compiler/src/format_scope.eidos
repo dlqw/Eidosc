@@ -1,0 +1,209 @@
+// A blank line between complete declarations ends every alignment group.
+// Use the lexer's delimiters so a comment, string or interpolation cannot
+// introduce a false boundary. Keep the surrounding declaration intact for
+// decisions about wrapping, hanging indentation and nearby alignment.
+pub Region :: union {
+    Region(base: usize, source: Source.Buffer, layout: Format.Verified, first: usize, last: usize)
+}
+
+pub containsRange :: Region -> usize -> usize -> bool {
+    (region, first, last) => region.first <= first && last <= region.last,
+}
+
+part :: Source.Buffer -> usize -> usize -> Source.Buffer {
+    (src, 0, end) if (end == size(src.bytes)) => src,
+    (src, start, end) => Source.fromText(src.path, Text.slice(src.text, start, end) orelse ""),
+}
+
+prepare :: Source.Buffer -> Format.Options -> usize -> usize -> Option(Region) {
+    (src, opts, start, end) => {
+        source := part(src, start, end);
+        Some(Region(start, source, Result.toOption(Format.verify(source, opts))?, start, end))
+    },
+}
+
+pub entire :: Source.Buffer -> Format.Options -> Option(Region) {
+    (src, opts) => prepare(src, opts, 0, size(src.bytes)),
+}
+
+@tailrec
+scan :: Source.Buffer -> Array(Lexer.Token) -> usize -> usize -> usize -> usize -> usize -> (usize, usize) {
+    (src, tokens, first, last, i, depth, start) => match (tokens.at(i)) {
+        (None) => (start, size(src.bytes)),
+        (Some(Lexer.Token(Lexer.Symbol, pos, stop))) if (pos + 1 == stop) => {
+            c := src.bytes.at(pos) orelse 0;
+            // Braces, parentheses and brackets all nest. The parser checks
+            // the matching kind when it validates the candidate region.
+            level := match (c) {
+                (123 | 40 | 91) => depth + 1,
+                (125 | 41 | 93) if (depth > 0) => depth - 1,
+                (_) => depth,
+            };
+            // Only a semicolon or a closing brace can end a declaration.
+            cut := match (tokens.at(i + 1)) {
+                (Some(next)) if (level == 0 && (c == 59 || c == 125) && next.kind != Lexer.End) => {
+                    row := Source.lineIndex(src.starts, next.start);
+                    match (row > Source.lineIndex(src.starts, pos) + 1) {
+                        (true) => src.starts.at(row) orelse 0,
+                        (false) => 0,
+                    }
+                },
+                (_) => 0,
+            };
+            match {
+                (_) if (cut >= last && cut > 0) => (start, cut),
+                (_) if (cut > 0 && cut <= first) =>
+                    scan(src, tokens, first, last, i + 1, level, cut),
+                (_) => scan(src, tokens, first, last, i + 1, level, start),
+            }(cut)
+        },
+        (_) => scan(src, tokens, first, last, i + 1, depth, start),
+    },
+}
+
+// Both endpoints are line starts between tokens or the end of the file.
+// Local token coordinates keep validation independent of the prefix.
+localTokens :: Array(Lexer.Token) -> usize -> usize -> usize -> Array(Lexer.Token) {
+    (tokens, 0, end, sizeOfFile) if (end == sizeOfFile) => tokens,
+    (tokens, start, end, _) => {
+        i := Array.partitionPoint(t => t.start < start, tokens);
+        j := Array.partitionPoint(t => t.start < end, tokens);
+        items := map(t => Lexer.Token(t.kind, t.start - start, t.end - start), Array.slice(tokens, i, j) orelse []);
+        items.append(Lexer.Token(Lexer.End, end - start, end - start))
+    },
+}
+
+// A missing brace, a lexical error or a malformed adjacent declaration
+// can defeat the cheap scan. Repaired nodes may only suggest a smaller
+// span. Reparse the actual selected source strictly before editing it.
+recover :: Source.Buffer -> Format.Options -> usize -> usize -> Option(Region) {
+    (src, opts, first, last) => {
+        root := LspParse.root(LspParse.recover(src));
+        items := filter(n => Tree.start(n) < last && Tree.end(n) > first, Tree.parts(root));
+        head := items.at(0)?;
+        tail := items.at(size(items) - 1)?;
+        begin := src.starts.at(Source.lineIndex(src.starts, Tree.start(head)))?;
+        end := src.starts.at(Source.lineIndex(src.starts, Tree.end(tail)) + 1) orelse size(src.bytes);
+        match (begin <= first && last <= end && (begin > 0 || end < size(src.bytes))) {
+            (true) => prepare(src, opts, begin, end),
+            (false) => None,
+        }
+    },
+}
+
+// A flat binding has one alignment anchor. Repeating the same column
+// and formatted width cannot change a run's target or padding limit.
+// Keep one representative, each change of width, and all selected rows.
+// A comment or another statement form interrupts the sequence.
+Binding :: union { Binding(name: usize, value: usize, end: usize) }
+Projection :: union { Projection(parts: Array(Text), resume: usize, shift: usize, skipped: usize) }
+
+// "forall" affects dot spacing beyond the current statement.
+ordinary :: Text -> Lexer.Token -> bool {
+    (_, Lexer.Token(Lexer.Number, _, _)) => true,
+    (text, Lexer.Token(Lexer.Id, a, b)) => b - a != 6 || Text.slice(text, a, b) != Some("forall"),
+    (_, _) => false,
+}
+
+binding :: Source.Buffer -> Array(Lexer.Token) -> usize -> Option(Binding) {
+    (src, tokens, i) => {
+        name := tokens.at(i)?;
+        match (name.kind) {
+            (Lexer.Id) => {
+                bytes := src.bytes;
+                op := tokens.at(i + 1)?;
+                rhs := tokens.at(i + 2)?;
+                semi := tokens.at(i + 3)?;
+                before := tokens.at(i - 1)?;
+                match (op.kind == Lexer.Symbol && op.end == op.start + 2 &&
+                    bytes.at(op.start) == Some(58) && bytes.at(op.start + 1) == Some(61) &&
+                    ordinary(src.text, name) && ordinary(src.text, rhs) &&
+                    semi.kind == Lexer.Symbol && bytes.at(semi.start) == Some(59) &&
+                    before.kind == Lexer.Symbol && before.start + 1 == before.end &&
+                    (bytes.at(before.start) == Some(59) || bytes.at(before.start) == Some(123))) {
+                    (true) => Some(Binding(name.end - name.start, rhs.end - rhs.start, semi.end)),
+                    (false) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+}
+
+omit :: Text -> Projection -> usize -> usize -> usize -> Projection {
+    (text, Projection(parts, resume, shift, count), start, stop, first) => {
+        next := match (resume == start) {
+            (true) => parts,
+            (false) => parts.append(Text.slice(text, resume, start) orelse ""),
+        };
+        skipped := match (stop <= first) { (true) => stop - start, (false) => 0 };
+        Projection(next, stop, shift + skipped, count + 4)
+    },
+}
+
+@tailrec
+project :: Source.Buffer -> Array(Lexer.Token) -> usize -> usize -> usize -> Option(Binding) ->
+    Projection -> Projection {
+    (_, tokens, _, _, i, _, out) if (i + 4 >= size(tokens)) => out,
+    (src, tokens, first, last, i, prior, out) => match (binding(src, tokens, i)) {
+        (None) => project(src, tokens, first, last, i + 1, None, out),
+        (Some(row)) => {
+            // Remove from one semicolon to the next. Keep blank lines,
+            // which break a run, and any row with a trailing comment.
+            next := match (prior, tokens.at(i), tokens.at(i + 4)) {
+                (Some(prev), Some(name), Some(after)) if (
+                    prev.name == row.name && prev.value == row.value && after.kind == Lexer.Id &&
+                    (row.end <= first || prev.end >= last) &&
+                    Text.splitCount("\n", Text.slice(src.text, prev.end, name.start) orelse "") <= 2
+                ) => omit(src.text, out, prev.end, row.end, first),
+                (_, _, _) => out,
+            };
+            project(src, tokens, first, last, i + 4, Some(row), next)
+        },
+    },
+}
+
+// The projected text is for layout only. Validate the actual declaration
+// strictly before dropping anything and never cache the projected offsets
+// outside the continuous, unchanged span requested by the editor.
+compact :: Source.Buffer -> Array(Lexer.Token) -> Format.Options -> usize -> usize -> usize -> Option(Region) {
+    (_, tokens, _, _, _, _) if (size(tokens) < 256) => None,
+    (src, tokens, opts, base, first, last) => {
+        plan := project(src, tokens, first - base, last - base, 1, None, Projection([], 0, 0, 0));
+        // Re-lexing a small reduction costs more than it saves.
+        match (plan.skipped >= size(tokens) / 4) {
+            (false) => None,
+            (true) => {
+                Result.toOption(Format.validate(src, tokens))?;
+                tail := Text.slice(src.text, plan.resume, size(src.bytes))?;
+                local := Source.fromText(src.path, Text.concat(plan.parts.append(tail)));
+                layout := Result.toOption(Format.verify(local, opts))?;
+                Some(Region(base + plan.shift, local, layout, first, last))
+            },
+        }
+    },
+}
+
+pub select :: Source.Buffer -> Format.Options -> usize -> usize -> Option(Region) {
+    (src, opts, first, last) => {
+        result := match (Lexer.withComments(src)) {
+            (Err(_)) => None,
+            (Ok(tokens)) => {
+                (start, end) := scan(src, tokens, first, last, 0, 0, 0);
+                source := part(src, start, end);
+                local := localTokens(tokens, start, end, size(src.bytes));
+                match (compact(source, local, opts, start, first, last)) {
+                    (Some(region)) => Some(region),
+                    (None) => match (Format.verifyTokens(source, opts, local)) {
+                        (Ok(layout)) => Some(Region(start, source, layout, start, end)),
+                        (Err(_)) => None,
+                    },
+                }
+            },
+        };
+        match (result) {
+            (Some(region)) => Some(region),
+            (None) => recover(src, opts, first, last),
+        }
+    },
+}

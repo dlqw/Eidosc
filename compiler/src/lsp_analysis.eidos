@@ -99,7 +99,7 @@ lexical :: Array(Library.Decl) -> LspFile.File -> LspBindings.Bindings {
     (decls, file) => fold(
         LspBindings.lexical(file),
         LspBindings.raw(file),
-        filter(d => belongs(d, file), decls)
+        filter(d => LspFile.belongs(d, file), decls)
     ),
 }
 
@@ -113,35 +113,58 @@ prelude :: Array(Library.Decl) -> Result(Driver.Failure, Editor.Analysis) {
     },
 }
 
-pub belongs :: Library.Decl -> LspFile.File -> bool {
-    (Library.Decl(Library.User, Project.Unit(prefix, _, base, _, _), _, _), file) => match {
-        (Project.Unit(name, _, i, _, _)) => prefix == name && base == i,
-    }(LspFile.unit(file)),
-    (Library.Decl(_, unit, _, _), file) => Editor.file(unit) == LspFile.name(file),
+// Project.rebase assigns a distinct page to every module, even when
+// multiple modules point to one path. Standard declarations instead
+// belong to the editor file for the corresponding library path.
+page :: Project.Unit -> usize {
+    (Project.Unit(_, _, base, _, _)) => base,
+}
+
+buckets :: (a -> Library.Decl) -> Array(a) -> Dict.Map(usize, Array(a)) {
+    (decl, items) => {
+        key := fn(item) {
+            match (decl(item)) {
+                (Library.Decl(_, unit, _, _)) => page(unit),
+            }
+        };
+        fold(match {
+            (m, (k, group)) => Dict.insert(m, k, group),
+        }, Dict.empty(), Array.groupBy(key, items))
+    },
 }
 
 bindings :: Array(Typed.Definition) -> LspFile.File -> LspBindings.Bindings {
     (defs, file) => {
-        selected := filter(d => belongs(Typed.decl(d), file), defs);
+        selected := filter(d => LspFile.belongs(Typed.decl(d), file), defs);
         fold(LspBindings.collect(file), LspBindings.raw(file), selected)
     },
 }
 
 view :: Array(LspFile.File) -> bool -> Editor.Analysis -> View {
     (files, ok, Editor.Analysis(index, Groups.Checked(w, definitions), sdk)) => {
-        defs := filter(
-            d => Library.origin(Typed.decl(d)) == Library.User || (
-                sdk && Array.any(belongs(Typed.decl(d)), files)
-            ),
-            Dict.values(definitions)
-        );
-        View(
-            files,
-            ok,
-            Editor.Analysis(index, Groups.Checked(w, definitions), sdk),
-            map(bindings(defs), files),
-            map(LspFields.index(w, defs), files)
-        )
+        checked := Editor.Analysis(index, Groups.Checked(w, definitions), sdk);
+        types := match (w) {
+            (Catalog.World(_, all, _, _)) => Dict.values(all),
+        };
+        defs := Dict.values(definitions);
+        match (sdk || size(files) <= 1) {
+            (true) => {
+                selected := filter(d => sdk || Library.origin(Typed.decl(d)) == Library.User, defs);
+                View(files, ok, checked, map(bindings(selected), files), map(LspFields.index(w, types, selected), files))
+            },
+            (false) => {
+                local := fn(d) { Library.origin(d) == Library.User };
+                data := buckets(d => d, filter(local, types));
+                bodies := buckets(Typed.decl, filter(d => local(Typed.decl(d)), defs));
+                inFile := fn(file) { Dict.get(bodies, page(LspFile.unit(file))) orelse [] };
+                locals := map(file => bindings(inFile(file), file), files);
+                fields := map(fn(file) {
+                    declared := Dict.get(data, page(LspFile.unit(file))) orelse [];
+                    LspFields.index(w, declared, inFile(file), file)
+                }, files);
+                View(files, ok, checked, locals, fields)
+            },
+        }
     },
 }
 

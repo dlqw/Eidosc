@@ -20,6 +20,126 @@ New-Item -ItemType Directory -Force -Path target | Out-Null
 
 我们使用工具包构建独立的可执行文件时，编译器会按目标三元组选择运行时。单独生成目标文件时，调用方还需要在链接时提供程序引用的运行时符号。[交叉编译指南](cross-linux.md)已经给出了为两个 Linux 目标构建程序的方法。
 
+## 怎样忽略连续的参数
+
+从本节到[根据原值更新字段](#怎样根据原值更新字段)的六个示例都需要使用 [1.11.0 编译器](compiler.md#我们怎样使用独立工具包)。如果我们正在使用 1.10.0，就需要为每个要忽略的位置写一个 `_`。
+
+位置模式中的 `2..` 会忽略两个位置，效果与 `_, _` 相同。我们可以在同一个参数列表里多次使用这种写法。
+
+```text
+keep :: (2.., value, 3..) => value;
+
+later :: i32 -> bool -> Text -> Text {
+    (2..) => fn(text) { text },
+}
+
+main :: () {
+    read := later(1, true);
+    (keep(1, 2, "song", 3, 4, 5), read("title"))
+}
+```
+
+程序会返回 `("song", "title")`。`keep` 会接收六个参数，并且只返回第三个参数。`later` 会先接收两个参数，然后返回一个函数。因为函数可以返回另一个函数，所以编译器不会根据箭头的数量推断要忽略几个参数。即使参数被忽略，程序仍然会按原来的顺序计算实参。
+
+函数参数、匹配分支、构造器、元组和数组的位置模式都可以使用正整数加 `..`。例如，`Line(2.., text, 1..)` 会保留第三个字段。单独的 `_` 仍然会忽略一个位置。为了限制语法展开时的内存占用，编译器会拒绝展开后越过当前列表第 1,024 个位置的数字弃元。
+
+调用函数时，调用方仍然需要提供实参。数组模式中的 `[first, ..tail]` 和具名字段模式中的 `Line { text, .. }` 仍然会保留原有的含义。
+
+## 怎样用字段生成回调
+
+开发者可以用 `.artist.name` 表示 `t => t.artist.name`。同一个表达式中的多个字段会读取同一个参数。
+
+```eidos
+Artist :: union { Artist(name: Text) }
+Track :: union { Track(artist: Artist, available: bool, duration: i32) }
+
+main :: () {
+    tracks := [Track(Artist("Ada"), true, 30), Track(Artist("Lin"), false, 60)];
+    tracks.filter((.available && .duration > 0)).map(.artist.name)
+}
+```
+
+程序会返回 `["Ada"]`。筛选条件中的 `.available` 和 `.duration` 会读取同一首曲目的字段。`map` 会为自己的回调接收一个新参数。算术表达式中的括号不会改变参数的归属，因此 `(.x * (.x + .y))` 只会接收一个参数。
+
+如果编译器无法推断记录类型，开发者可以给回调加上类型，例如 `name: Track -> Text = .artist.name;`。
+
+如果开发者在多处对同一种曲目类型使用 `.artist.name`，编译器就可以让这些回调共用一个函数。使用 `--debug` 时，编译器会为每处回调保留独立的函数，方便开发者分别设置断点。
+
+## 怎样在调用中预留参数
+
+调用中的每个独立 `_` 都会预留一个参数。新函数会按照这些位置从左到右的顺序接收参数。
+
+```eidos
+divide :: i32 -> i32 -> i32 { (x, y) => x / y }
+digits :: (a, b, c) => a * 100 + b * 10 + c;
+
+main :: () {
+    half := divide(_, 2);
+    middle := digits(_, 5, _);
+    (half(18), middle(2)(7))
+}
+```
+
+程序会返回 `(9, 257)`。`digits(_, 5, _)` 相当于 `fn(a, c) { digits(a, 5, c) }`。内层调用会单独处理自己的占位符。如果当前作用域中已经有名为 `_` 的可见函数，编译器仍然会引用这个函数。
+
+程序会在补齐所有占位符后才执行调用，包括计算被调用的函数、方法接收者和其他实参。例如，`divide(_, trace(2))` 会在每次调用新函数时输出一次 `2`。如果只需要计算一次，开发者可以先写 `n := trace(2);`，再写 `divide(_, n)`。
+
+## 怎样判断一个值是否匹配模式
+
+`is` 会对左侧表达式求值一次，并且返回布尔值。右侧可以使用构造器、备选模式和计数弃元。
+
+```eidos
+State :: union { Ready, Loading(i32, Text), Retry }
+
+main :: () {
+    state := Loading(1, "cover");
+    (state is (Loading(2..) | Retry), state is Ready)
+}
+```
+
+程序会返回 `(true, false)`。`is` 具有与 `==` 相同的优先级。因为判断结果只包含布尔值，所以编译器会拒绝 `value is Some(x)` 中的变量绑定。开发者需要读取 `x` 时可以使用 `match`。
+
+## 怎样保留匹配到的原值
+
+开发者可以在模式后写 `as 名字`。例如，`Receiving(key, pipe, 2..) as flow` 会把前两个字段分别绑定到 `key` 和 `pipe`，并且会用 `flow` 表示整个值。别名不会增加函数的参数个数。
+
+```eidos
+Flow :: union { Empty, Receiving(key: i32, pipe: Text, declared: i64, written: i64) }
+
+advance :: Flow -> i64 -> Flow {
+    (Receiving(4..) as flow, bytes) => flow with { written += bytes },
+    (flow, _) => flow
+}
+
+main :: () {
+    old := Receiving(7, "audio", 100, 20);
+    (advance(old, 5), old, advance(Empty, 5))
+}
+```
+
+程序会返回 `(Receiving(7, "audio", 100, 25), Receiving(7, "audio", 100, 20), Empty)`。因为第一个分支已经确认了构造器，所以它可以读取 `flow.written`，也可以用 `with` 更新这个字段。原值会保持不变。
+
+至于守卫，`(f) if (f is Receiving(4..) && f.written < f.declared)` 会让程序在 `&&` 的右侧和该分支的函数体中访问 `Receiving` 的字段。编译器只会对已经绑定的局部变量保留这个判断。重复调用同一个函数可能会得到不同的值。
+
+如果多个候选模式用 `|` 连接，那么每个候选模式都需要绑定相同的名字和类型。只有所有候选模式都为同一个别名确定了相同的构造器，分支才能通过这个别名访问构造器的字段。
+
+## 怎样根据原值更新字段
+
+开发者可以在 `with` 中使用 `+=`、`-=`、`*=` 和 `/=` 更新数值字段。程序会保留原记录。
+
+```eidos
+Player :: union { Player(position: i32, volume: i32) }
+Model :: union { Model(player: Player) }
+
+main :: () {
+    m := Model(Player(20, 80));
+    next := m with { player.position += 5, player.volume /= 2 };
+    (m.player.position, next.player.position, next.player.volume)
+}
+```
+
+程序会返回 `(20, 25, 40)`。程序只会计算一次原记录，并且会按书写顺序计算每个右侧表达式。每项运算都会读取原记录中的字段。开发者不能在同一次更新中重复指定同一路径，也不能同时更新 `player` 和 `player.position`。
+
 ## 多个回调的效果怎样合并
 
 如果两个回调的效果分别是 `a` 和 `b`，那么 `->{..a, ..b}` 会允许两者的并集。程序也可以在这些变量前面写出固定的效果标签。例如，`->{IO, ..a, ..b}` 会额外允许输入输出。因为[解析器](../compiler/src/types.eidos)和[推断器](../compiler/src/infer.eidos)都按集合处理效果，所以调换变量顺序或重复同一个标签不会改变效果。

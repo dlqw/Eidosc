@@ -92,10 +92,14 @@ reuse :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Candidates -> I
         Candidates(fresh, xs.append(Ir.Instruction(at, d, action, operands, unused)))
     },
 }
+usedRegister :: Set.Set(usize) -> Ir.Operand -> Set.Set(usize) {
+    (seen, v) => Set.insert(seen, Ir.reg(v)),
+}
+
 use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
     (seen, Ir.Instruction(_, _, Ir.Construct(_, Some(v)), args, _)) =>
-        fold(Set.insert, Set.insert(seen, Ir.reg(v)), map(Ir.reg, args)),
-    (seen, Ir.Instruction(_, _, _, args, _)) => fold(Set.insert, seen, map(Ir.reg, args)),
+        fold(usedRegister, usedRegister(seen, v), args),
+    (seen, Ir.Instruction(_, _, _, args, _)) => fold(usedRegister, seen, args),
 }
 
 allocates :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
@@ -106,19 +110,21 @@ allocates :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
 
 block :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set.Set(usize)) -> usize -> Ir.Block -> Ir.Block {
     (helpers, layout, b, roots, live, id, Ir.Block(ps, drops, ops, end)) => {
-        used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
-        ready := fold(
-            match {
-                ((seen, pool), r) if (seen.contains(r) == false) => (
-                    Set.insert(seen, r),
-                    add(b, pool, r)
-                ),
-                (pair, _) => pair,
+        pool := match (Dict.get(roots, id)) {
+            (Some(candidates)) if (!isEmpty(candidates)) => {
+                used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
+                (_, available) := fold(
+                    match {
+                        ((seen, ready), r) if (!seen.contains(r)) => (Set.insert(seen, r), add(b, ready, r)),
+                        (pair, _) => pair,
+                    },
+                    (used, empty()),
+                    candidates
+                );
+                available
             },
-            (used, empty()),
-            Dict.get(roots, id) orelse []
-        );
-        (_, pool) := ready;
+            (_) => empty(),
+        };
         match {
             (Candidates(_, code)) => Ir.Block(ps, drops, code, end),
         }(fold(reuse(helpers, layout, b), Candidates(pool, []), ops))
@@ -131,11 +137,32 @@ pub schedule :: Layout.Context -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
 
 select :: Dict.Map(Text, Ir.Body) -> Layout.Context -> Ir.Body -> Array(usize) -> Array(Ir.Block) {
     (helpers, layout, b, order) => {
-        links := Array.flatMap(part => Ir.successors(Ir.end(part)), blocks(b));
-        counts := fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, empty(), links);
+        counts := fold(fn(out, part) {
+            fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, out, Ir.successors(Ir.end(part)))
+        }, empty(), blocks(b));
         roots := fold(chain(layout, b, counts), empty(), order);
-        live := Ownership.liveOut(b, order);
-        Array.mapIndexed(block(helpers, layout, b, roots, live), blocks(b))
+        // Pools never cross a block boundary. A helper pass can only
+        // change a direct call, and a local pass only a constructor.
+        relevant := match (Dict.isEmpty(helpers)) {
+            (true) => allocates(layout, b),
+            (false) => needs(helpers),
+        };
+        active := map(part => Array.any(relevant, Ir.code(part)), blocks(b));
+        // A local projection supplies its own last-use proof. Compute
+        // liveness only for candidates inherited from a branch.
+        inherited := Array.any(fn(id) {
+            (active.at(id) orelse false) && !isEmpty(Dict.get(roots, id) orelse [])
+        }, Dict.keys(roots));
+        live := match (inherited) {
+            (true) => Ownership.liveOut(b, order),
+            (false) => [],
+        };
+        Array.mapIndexed(fn(id, part) {
+            match (active.at(id) orelse false) {
+                (true) => block(helpers, layout, b, roots, live, id, part),
+                (false) => part,
+            }
+        }, blocks(b))
     },
 }
 
@@ -190,8 +217,8 @@ install :: Catalog.World -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) -
 }
 
 forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) ->
-    (Text, Ir.Body) -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
-    (layout, helpers, bs, (key, b)) if (
+    Text -> Ir.Body -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (layout, helpers, bs, key, b) if (
         Array.any(possible(layout, b), blocks(b)) && Ir.anyInstruction(needs(helpers), b)
     ) => {
         parts := select(helpers, layout, b, Flow.order(b)?);
@@ -206,18 +233,25 @@ forward :: Layout.Context -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) 
             },
         }
     },
-    (_, _, bs, _) => Ok(bs),
+    (_, _, bs, _, _) => Ok(bs),
 }
 
 pub optimize :: bool -> bool -> Ir.Module -> Result(Ir.Error, Ir.Module) {
-    (false, false, m) => Ok(m),
+    (reuse, narrow, original) => map(match { ((m, _)) => m }, prepared(reuse, narrow, original)),
+}
+
+// Projection, record and move rewriting preserve the module's world.
+// Sparse ownership checks can use its computed layout directly.
+pub prepared :: bool -> bool -> Ir.Module -> Result(Ir.Error, (Ir.Module, Option(Layout.Context))) {
+    (false, false, m) => Ok((m, None)),
     (reuse, narrow, original) => {
         layout := Layout.prepare(Ir.world(original));
         m := match (narrow) {
-            (true) => RecordDemand.optimize(layout, original),
+            // Debug builds keep each projection's own subprogram and line table.
+            (true) => RecordDemand.optimize(layout, ProjectionReuse.optimize(original)),
             (false) => Ok(original),
         }?;
-        reuseNodes(reuse, layout, m)
+        Ok((reuseNodes(reuse, layout, m)?, Some(layout)))
     },
 }
 
@@ -226,7 +260,10 @@ reuseNodes :: bool -> Layout.Context -> Ir.Module -> Result(Ir.Error, Ir.Module)
     (true, layout, m) => {
         helpers := Rebuilders.helpers(layout, m);
         bs := Ir.bodies(m);
-        next := Array.tryFold(forward(layout, helpers), bs, Dict.entries(bs))?;
+        next := match (Dict.isEmpty(helpers)) {
+            (true) => Ok(bs),
+            (false) => Dict.tryFold(forward(layout, helpers), bs, bs),
+        }?;
         Ok(Ir.Module(Ir.world(m), next))
     },
 }
@@ -270,9 +307,15 @@ project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool
                     }(last);
                     Scan(Plan(Set.insert(moved, d), masks), next)
                 },
-            }(unused || seen.contains(i) || Text.contains("ptr", Llvm.repr(f, d)) == false)
+            }(unused || seen.contains(i) || Text.contains("ptr", Llvm.repr(f, d)) == false ||
+                (NativeLayout.overlay(Llvm.repr(f, parent)) && !Llvm.values(f).addresses.contains(parent)))
         },
     }(Dict.get(pool, parent)),
+}
+
+forget :: Dict.Map(usize, Group) -> Array(Ir.Operand) -> Dict.Map(usize, Group) {
+    (pool, _) if (Dict.isEmpty(pool)) => pool,
+    (pool, args) => fold(fn(out, v) { remove(out, Ir.reg(v)) }, pool, args),
 }
 
 scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
@@ -291,7 +334,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
     },
     (_, borrowed, Scan(plan, pool), Ir.Instruction(_, _, Ir.Invoke(name, _), args, _))
         if (Rebuilders.supplied(name)) => {
-        fresh := fold(remove, pool, map(Ir.reg, args));
+        fresh := forget(pool, args);
         match (args.at(0)) {
             (Some(Ir.Take(r))) if (!borrowed.contains(r)) =>
                 Scan(plan, insert(fresh, r, Group(None, None, Set.empty()))),
@@ -303,7 +346,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
             (Ir.Construct(_, Some(Ir.Take(r)))) => insert(pool, r, Group(None, None, Set.empty())),
             (_) => pool,
         }(op);
-        Scan(plan, fold(remove, fresh, map(Ir.reg, args)))
+        Scan(plan, forget(fresh, args))
     },
 }
 
@@ -312,7 +355,7 @@ pub analyze :: Llvm.Frame -> Set.Set(usize) -> Plan {
         fn(plan, b) {
             match {
                 (Scan(next, _)) => next,
-            }(fold(scan(f, borrowed), Scan(plan, empty()), reverse(Ir.code(b))))
+            }(Array.foldRight(fn(op, state) { scan(f, borrowed, state, op) }, Scan(plan, empty()), Ir.code(b)))
         },
         Plan(Set.empty(), empty()),
         Ir.blocks(Llvm.body(f))
@@ -327,29 +370,25 @@ pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize
 ) {
     (ctx, code, key, parent, child, slot, i) => {
         Shape.ensure(0, "missing heap transfer tag", slot > 0)?;
-        payload := Llvm.ty(ctx, 0, Storage.heapPayload(Llvm.storage(ctx), 0, parent, slot - 1)?)?;
+        (_, abi) := NativeLayout.heap(Llvm.storage(ctx), 0, parent, slot - 1)?;
+        (declared, payload) := Llvm.addressType(code, abi);
         repr := Llvm.ty(ctx, 0, child)?;
-        start := Llvm.emit(
-            code,
-            [
-                "define internal void @",
-                key,
-                "(ptr %p, ",
-                repr,
-                " %v) {\n",
-                "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %share\n",
-                "move:\n  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
-                payload,
-                ", ptr %base, i32 0, i32 1, i32 ",
-                show(i),
-                "\n",
-                "  store ",
-                repr,
-                " zeroinitializer, ptr %field, align 1\n  ret void\nshare:\n"
-            ]
-        );
-        copied := NativeRefs.reference(ctx, 0, true, child, "%v", start)?;
-        Ok(Llvm.emit(copied, ["  ret void\n}\n"]))
+        // The field remains valid until this helper returns. Reading it
+        // here avoids flattening another copy of the child into arguments.
+        (ready, retain) := Llvm.require(declared, Llvm.SlotRefs(child, true, 0, []));
+        (defined, layout) := Llvm.addressType(ready, repr);
+        init := Llvm.declare(defined, "llvm.memset.p0.i64", "void", "ptr, i8, i64, i1 immarg");
+        Ok(Llvm.emit(init, [
+            "define internal void @", key, "(ptr %p", RuntimeMetrics.parameter(init), ") {\n",
+            "  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
+            payload, ", ptr %base, i32 0, i32 1, i32 ", show(i), "\n",
+            "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n",
+            "  br i1 %unique, label %move, label %share\nmove:\n",
+            RuntimeMetrics.zero(init, layout, RuntimeMetrics.parameter(init)),
+            "  call void @llvm.memset.p0.i64(ptr %field, i8 0, i64 ptrtoint (ptr getelementptr (",
+            layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void\nshare:\n",
+            "  call void @", retain, "(ptr %field)\n  ret void\n}\n"
+        ]))
     },
 }
 
@@ -406,10 +445,11 @@ pub after :: Llvm.Frame -> Plan -> Llvm.Code -> usize -> usize -> Ir.Operand -> 
                     code,
                     Llvm.Transfer(owner, Llvm.physical(f, d), slot, i)
                 );
+                (tracked, source) := RuntimeMetrics.site(next, "zero");
                 Ok(
                     Llvm.line(
-                        next,
-                        ["call void @", key, "(", Llvm.param(f, r), ", ", Llvm.param(f, d), ")"]
+                        tracked,
+                        ["call void @", key, "(", Llvm.param(f, r), source, ")"]
                     )
                 )
             },

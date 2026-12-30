@@ -1,6 +1,6 @@
 [package]
 name = "eidos-runtime-win64"
-version = "1.10.0"
+version = "1.11.0"
 entry = "../windows_entry.eidos"
 
 [modules]

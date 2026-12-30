@@ -9,6 +9,10 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
     (ctx, no, (s, env), (p, r)) => match {
         (Tree.Bind) if (value(p) == "_") => (s, env),
         (Tree.Bind) => (Emit.bind(s, value(p), r, start(p)), Dict.insert(env, value(p), r)),
+        (Tree.AliasPattern) => {
+            matched := bind(ctx, no, (s, env), (Kind.child(p, 0), r));
+            bind(ctx, no, matched, (Kind.child(p, 1), r))
+        },
         (Tree.Alternatives) => alternatives(ctx, no, s, env, p, r),
         (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(value(p)), r, no), env),
         (Tree.ArrayPattern) => array(ctx, no, s, env, p, r),
@@ -150,6 +154,7 @@ project :: Emit.Context -> usize -> usize -> Option(Text) -> (Emit.State, Dict.M
 }
 
 irrefutable :: Tree.Node -> bool {
+    (node) if (Tree.form(node) == Tree.AliasPattern) => irrefutable(Kind.child(node, 0)),
     (node) => Tree.form(node) == Tree.Bind || (
         Tree.form(node) == Tree.TuplePattern && Array.all(irrefutable, parts(node))
     ),

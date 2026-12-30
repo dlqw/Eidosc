@@ -16,9 +16,17 @@ pub code :: Ir.Body -> Array(Ir.Instruction) {
 }
 
 edges :: Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Array(Text) {
-    (bs, _, body) => Items.sortedUnique(
-        filter(Dict.contains(bs), Array.filterMap(target, code(body)))
-    ),
+    (bs, _, body) => {
+        names := fold(fn(out, block) {
+            fold(fn(xs, op) {
+                match (target(op)) {
+                    (Some(name)) if (bs.contains(name)) => xs.append(name),
+                    (_) => xs,
+                }
+            }, out, Ir.code(block))
+        }, [], blocks(body));
+        Items.sortedUnique(names)
+    },
 }
 
 pub owner :: Dict.Map(Text, Typed.Definition) -> Text -> Option(Typed.Definition) {
@@ -38,9 +46,10 @@ pub fail :: Dict.Map(Text, Typed.Definition) -> Text -> usize -> Text -> Text ->
 }
 
 pub roots :: Dict.Map(Text, Typed.Definition) -> Text -> Set.Set(Text) {
-    (defs, attr) => Items.set(
-        Dict.keys(Dict.filter(fn(_, d) { Catalog.has(Typed.node(d), attr) }, defs))
-    ),
+    (defs, attr) => Dict.foldLeft(match {
+        (found, name, d) if (Catalog.has(Typed.node(d), attr)) => Set.insert(found, name),
+        (found, _, _) => found,
+    }, Set.empty(), defs),
 }
 
 compatible :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {

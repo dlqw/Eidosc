@@ -1,0 +1,242 @@
+// The formatter verifies the token stream, including comments. Match each
+// pair by index and edit only the whitespace between them. This keeps a
+// selection in the context of its enclosing declaration and indentation.
+Window :: union { Entire, Selection(usize, usize) }
+Input :: union {
+    Input(doc: LspText.Doc, before: Source.Buffer, after: Source.Buffer, window: Window, eol: Text, base: usize)
+}
+Change :: union { Change(first: usize, last: usize, pieces: Array(Text)) }
+Edits :: union { Edits(Array(Text), Option(Change)) }
+
+// Retain only the last verified layout. Document changes clear it. Project
+// settings and per-request overrides are resolved again on every request.
+pub Cache :: opaque union { Empty, Ready(Text, i64, Format.Options, FormatScope.Region) }
+
+pub empty :: () -> Cache { () => Empty }
+
+pub handles :: Text -> bool {
+    ("textDocument/formatting" | "textDocument/rangeFormatting" | "textDocument/onTypeFormatting") => true,
+    (_) => false,
+}
+
+number :: Json.Value -> Text -> Result(Text, Option(usize)) {
+    (obj, key) => match (Json.field(key, obj)) {
+        (Err(_)) => Ok(None),
+        (Ok(_)) => Ok(Some(Rpc.number(obj, key)?)),
+    },
+}
+
+settings :: Format.Options -> Json.Value -> Result(Text, Format.Options) {
+    (base, params) => match (Array.tryFold(Rpc.field, params, ["options", "eidos"])) {
+        (Err(_)) => Ok(base),
+        (Ok(obj)) if (Json.kind(obj) != Json.Object) => Err("expected an options.eidos object"),
+        (Ok(obj)) => {
+            align := match (Json.field("align", obj)) {
+                (Err(_)) => Ok(None),
+                (Ok(v)) => Ok(Some(Result.mapError(_ => "expected boolean field align", Json.asBool(v))?)),
+            }?;
+            FormatConfig.override(base, align, number(obj, "maxPadding")?,
+                number(obj, "lineWidth")?, number(obj, "indentWidth")?)
+        },
+    },
+}
+
+ending :: Source.Buffer -> Text {
+    (src) => match (src.starts.at(1)) {
+        (Some(i)) if (i >= 2 && src.bytes.at(i - 2) == Some(13)) => "\r\n",
+        (Some(i)) if (i > 0 && src.bytes.at(i - 1) == Some(13)) => "\r",
+        (_) => "\n",
+    },
+}
+
+rowStart :: Source.Buffer -> usize -> usize {
+    (src, offset) => src.starts.at(Source.lineIndex(src.starts, offset)) orelse 0,
+}
+
+// Do not join a selected line to its predecessor, or reindent the first
+// unselected line when the selection ends at column zero. The synthetic
+// end token supplies a final newline only for whole-document formatting.
+gap :: Input -> Lexer.Token -> Lexer.Token -> Lexer.Token -> Lexer.Token -> Option((usize, usize)) {
+    (Input(_, _, _, Entire, _, _), left, _, old, _) => Some((left.end, old.end)),
+    (Input(_, _, _, Selection(a, b), _, _), _, right, _, _) if (
+        right.kind == Lexer.End || right.start < a || right.end > b
+    ) => None,
+    (Input(_, _, _, Selection(a, _), _, _), left, _, old, _) if (left.start >= a) =>
+        Some((left.end, old.end)),
+    (Input(_, src, dst, Selection(a, _), _, _), left, right, old, next) => {
+        first := rowStart(src, right.start);
+        start := rowStart(dst, next.start);
+        match (first >= a && first >= left.end && start >= old.end) {
+            (true) => Some((first, start)),
+            (false) => None,
+        }
+    },
+}
+
+@tailrec
+prefix :: Array(u8) -> Array(u8) -> usize -> usize {
+    (a, b, i) if (i < size(a) && i < size(b) && a.at(i) == b.at(i)) => prefix(a, b, i + 1),
+    (_, _, i) => i,
+}
+
+@tailrec
+suffix :: Array(u8) -> Array(u8) -> usize -> usize -> usize {
+    (a, b, head, n) if (n < size(a) - head && n < size(b) - head &&
+        a.at(size(a) - n - 1) == b.at(size(b) - n - 1)) => suffix(a, b, head, n + 1),
+    (_, _, _, n) => n,
+}
+
+// Both bytes of a CRLF map to the same LSP position.
+splitBreak :: Array(u8) -> usize -> bool {
+    (bytes, i) => i > 0 && bytes.at(i - 1) == Some(13) && bytes.at(i) == Some(10),
+}
+
+trim :: usize -> Text -> Text -> Change {
+    (start, old, next) => {
+        a := Text.bytes(old);
+        b := Text.bytes(next);
+        common := prefix(a, b, 0);
+        head := match (splitBreak(a, common)) { (true) => common - 1, (false) => common };
+        end := suffix(a, b, head, 0);
+        tail := match (splitBreak(a, size(a) - end)) { (true) => end - 1, (false) => end };
+        value := Text.slice(next, head, size(b) - tail) orelse "";
+        Change(start + head, start + size(a) - tail, [value])
+    },
+}
+
+flush :: Input -> Edits -> Array(Text) {
+    (_, Edits(items, None)) => items,
+    (input, Edits(items, Some(c))) => items.append(
+        LspText.edit(input.doc, input.base + c.first, input.base + c.last, Text.concat(c.pieces))
+    ),
+}
+
+// Coalesce edits on a line before converting to UTF-16. This avoids
+// scanning a long line from the beginning for every space on that line.
+push :: Input -> Edits -> Change -> Edits {
+    (input, Edits(out, Some(prev)), next) if (
+        Source.lineIndex(input.before.starts, prev.last) == Source.lineIndex(input.before.starts, next.first)
+    ) => {
+        middle := Text.slice(input.before.text, prev.last, next.first) orelse "";
+        chunks := Array.concat(prev.pieces.append(middle), next.pieces);
+        Edits(out, Some(Change(prev.first, next.last, chunks)))
+    },
+    (input, state, next) => Edits(flush(input, state), Some(next)),
+}
+
+step :: Input -> Edits -> Lexer.Token -> Lexer.Token -> Lexer.Token -> Lexer.Token -> Edits {
+    (input, state, left, old, right, next) => match (gap(input, left, right, old, next)) {
+        (None) => state,
+        (Some((a, b))) => {
+            before := Text.slice(input.before.text, a, right.start) orelse "";
+            raw := Text.slice(input.after.text, b, next.start) orelse "";
+            after := match (Text.contains("\n", raw)) {
+                (false) => raw,
+                (true) => Text.replace("\n", input.eol, Text.replace("\r\n", "\n", raw)),
+            };
+            match (before == after) {
+                (true) => state,
+                (false) => push(input, state, trim(a, before, after)),
+            }
+        },
+    },
+}
+
+previous :: Array(Lexer.Token) -> usize -> Lexer.Token {
+    (_, 0) => Lexer.Token(Lexer.End, 0, 0),
+    (xs, i) => xs.at(i - 1) orelse Lexer.Token(Lexer.End, 0, 0),
+}
+
+@tailrec
+collect :: Input -> Format.Verified -> usize -> usize -> Edits -> Text {
+    (input, _, i, stop, state) if (i >= stop) => Rpc.array(flush(input, state)),
+    (input, layout, i, stop, state) => {
+        next := step(input, state, previous(layout.original, i), previous(layout.output, i),
+            previous(layout.original, i + 1), previous(layout.output, i + 1));
+        collect(input, layout, i + 1, stop, next)
+    },
+}
+
+// A semicolon in a comment or a brace inside an interpolated string does
+// not trigger formatting. The position must follow the exact typed token.
+trigger :: Source.Buffer -> Array(Lexer.Token) -> usize -> usize -> Option(Text) -> bool {
+    (_, _, _, _, None) => true,
+    (src, items, i, end, Some(ch)) if (i > 0 && (ch == ";" || ch == "}")) => {
+        t := previous(items, i);
+        t.kind == Lexer.Symbol && t.start + 1 == end && t.end == end &&
+            Text.slice(src.text, t.start, t.end) == Some(ch)
+    },
+    (_, _, _, _, _) => false,
+}
+
+edits :: LspText.Doc -> Text -> Window -> Option(Text) -> FormatScope.Region -> Text {
+    (_, _, _, _, region) if (region.layout.after.text == region.source.text) => "[]",
+    (doc, eol, window, ch, FormatScope.Region(base, src, layout, _, _)) => {
+        (span, begin, end) := match (window) {
+            (Entire) => (Entire, 0, size(layout.original)),
+            (Selection(a, b)) => {
+                first := a - base;
+                last := b - base;
+                i := Array.partitionPoint(t => t.start < first, layout.original);
+                j := Array.partitionPoint(t => t.start < last, layout.original);
+                (Selection(first, last), i, j)
+            },
+        };
+        input := Input(doc, src, layout.after, span, eol, base);
+        match (span) {
+            (Selection(_, b)) if (!trigger(src, layout.original, end, b, ch)) => "[]",
+            (_) => collect(input, layout, begin, end, Edits([], None)),
+        }
+    },
+}
+
+lookup :: Cache -> Text -> i64 -> Format.Options -> Window -> usize -> Option(FormatScope.Region) {
+    (Ready(key, n, opts, region), id, version, settings, window, length) if (
+        key == id && version == n && opts == settings
+    ) => {
+        (a, b) := match (window) { (Entire) => (0, length), (Selection(i, j)) => (i, j) };
+        match (FormatScope.containsRange(region, a, b)) {
+            (true) => Some(region),
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+pub request :: Editor.Documents -> Cache -> Text -> Json.Value ->{IO} Result(Text, (Cache, Text)) {
+    (docs, cache, method, params) => {
+        id := Editor.id(params)?;
+        match (Editor.buffer(docs, id)) {
+            (None) => Err("file not open"),
+            (Some(Editor.Buffer(_, version, LspText.Doc(text, bytes, starts)))) => {
+                doc := LspText.Doc(text, bytes, starts);
+                src := Source.Buffer(id, text, bytes, starts);
+                (window, ch) := match (method) {
+                    ("textDocument/rangeFormatting") => {
+                        (first, last) := LspText.bounds(doc, Rpc.field(params, "range")?)?;
+                        Ok((Selection(first, last), None))
+                    },
+                    ("textDocument/onTypeFormatting") => {
+                        last := LspText.offset(doc, Rpc.field(params, "position")?)?;
+                        Ok((Selection(rowStart(src, last), last), Some(Rpc.string(params, "ch")?)))
+                    },
+                    (_) => Ok((Entire, None)),
+                }?;
+                base := match (LspPath.virtual(id)) {
+                    (true) => Ok(Format.defaults()),
+                    (false) => FormatConfig.forDocument(id),
+                }?;
+                opts := settings(base, params)?;
+                found := match (lookup(cache, id, version, opts, window, size(bytes)), window) {
+                    (Some(region), _) => Some(region),
+                    (None, Entire) => FormatScope.entire(src, opts),
+                    (None, Selection(a, b)) => FormatScope.select(src, opts, a, b),
+                };
+                match (found) {
+                    (None) => Ok((cache, "[]")),
+                    (Some(region)) => Ok((Ready(id, version, opts, region), edits(doc, ending(src), window, ch, region))),
+                }
+            },
+        }
+    },
+}

@@ -69,6 +69,7 @@ quotedEnd :: Array(u8) -> usize -> Option(usize) {
 pair :: u8 -> u8 -> bool {
     (58, b) => b == 58 || b == 61,
     (45, 62) => true,
+    (43 | 45 | 42 | 47, 61) => true,
     (61, b) => b == 62 || b == 61,
     (60, b) => b == 45 || b == 61,
     (33, 61) => true,
@@ -80,7 +81,11 @@ pair :: u8 -> u8 -> bool {
 }
 
 single :: u8 -> bool {
-    (c) => Items.has(c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
+    // Single-character symbols, grouped in ASCII order. Pair recognition
+    // still runs first and a lone ampersand remains invalid.
+    (33 | 36 | 37 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 58 | 59 | 60 | 61 | 62 | 63 | 64 |
+        91 | 93 | 123 | 124 | 125) => true,
+    (_) => false,
 }
 
 pub tokenKind :: Text -> Kind {

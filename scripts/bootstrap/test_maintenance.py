@@ -56,8 +56,9 @@ class Maintenance(unittest.TestCase):
         # Compare against the production matcher, including invalid UTF-8.
         source = (ROOT / "compiler/src/lexer.eidos").read_text(encoding="utf8")
         actual = source[source.index("pair :: u8"):source.index("single :: u8")]
+        single = source[source.index("single :: u8"):source.index("pub tokenKind ::")]
         candidate = (ROOT / "tests/fixtures/lexer_pairs.eidos").read_text(encoding="utf8")
-        program = actual.replace("pair ::", "original ::") + candidate + """
+        program = actual.replace("pair ::", "original ::") + single + candidate + """
 @tailrec
 verify :: i32 -> bool {
     (65536) => true,
@@ -67,13 +68,28 @@ verify :: i32 -> bool {
         match {
             (true) => verify(i + 1),
             (false) => false,
-        }(pair(a, b) == original(a, b))
+        }(pair(a, b) == original(a, b) &&
+          (b != 0 || single(a) == contains(a, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|"))))
     },
 }
 main :: () => verify(0);
 """
         self.assertEqual(self.invoke("run", self.source_text(program), "--offline",
                                      "--standalone", "--no-cache"), ("true\n", ""))
+
+    def test_reserved_identifier_diagnostics(self):
+        reserved = ("fn match union module pub unsafe extern opaque impl protocol "
+                    "forall dyn where if orelse quote macro").split()
+        for word in reserved:
+            with self.subTest(word=word):
+                source = self.source_text(f"use Array.size as {word};\nmain :: () => missing();\n")
+                _, err = self.invoke("check", source, "--offline", "--no-cache", status=1)
+                self.assertIn(":1:19 [E001] reserved word cannot be an identifier", err)
+                self.assertIn(":2:15 [E200] unknown name missing", err)
+                self.assertLess(err.index("[E001]"), err.index("[E200]"))
+        names = ", ".join(f"{word}Value" for word in reserved)
+        source = self.source_text(f"keep :: ({names}) => ({names});\nmain :: () => 1;\n")
+        self.invoke("check", source, "--offline", "--no-cache")
 
     def test_deeply_nested_standard_macro(self):
         src = "main :: () => @do{ n <- Some(0); " + "n <- Some(n+1);" * 96 + " Some(n) };"
@@ -145,6 +161,18 @@ main :: () => @number(0);
             shutil.copyfile(ROOT / "compiler" / name, self.root / name)
         shutil.copytree(ROOT / "compiler/src", self.root / "src")
         shutil.copyfile(entry, self.root / "src/main.eidos")
+
+    def test_local_name_resolution_and_dependencies(self):
+        self.compiler_fixture("local_names.eidos")
+        out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 6)
+
+    def test_cached_type_references(self):
+        self.compiler_fixture("cache_codecs.eidos")
+        out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 10)
 
     def test_compiler_items(self):
         self.compiler_fixture("items.eidos")
@@ -274,6 +302,8 @@ main :: () => (sample(120,10), sample(-120,10), fma(2.0,3.0,4.0) == 10.0);
             "exposed": ("check", 1, "E003 1:5"),
             "pure": ("check", 1, "E304 1:30"),
             "nested": ("check", 1, "E202 1:15"),
+            # Constructor bindings parse in 1.11. The arity check points at the pattern.
+            "missing": ("check", 1, "E101 2:14"),
             "dot": ("interpret", 0, "40"),
             "default": ("interpret", 0, "Some(1)"),
             "directRead": ("interpret", 0, "Some(Some(42))"),
@@ -449,8 +479,9 @@ main :: () ->{IO} Result(Text, ()) {
 
     def test_commands(self):
         path = self.source_text("main :: () => 42;")
-        _, err = self.invoke("check", path, "--no-cache", status=2)
-        self.assertIn("--no-cache", err)
+        self.assertEqual(self.invoke("check", path, "--no-cache"), ("", ""))
+        _, err = self.invoke("check", path, "--not-an-option", status=2)
+        self.assertIn("unknown check option", err)
         self.assertEqual(self.invoke("check", path), ("", ""))
         _, log = self.invoke("check", path, "--timings")
         for phase in ("project", "parse", "library", "resolve", "expand", "solve", "ir"):

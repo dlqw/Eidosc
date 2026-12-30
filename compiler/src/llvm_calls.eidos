@@ -105,7 +105,7 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
         end := match {
             (1) => Ok(
                 line(
-                    next,
+                    Llvm.refer(next, target, true),
                     [
                         "%result = tail call fastcc ",
                         out,
@@ -151,9 +151,11 @@ invoke :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> bool 
             (Some(slot)) => SharedCode.call(f, code, d, args, slot),
             (None) => {
                 (next, name) := borrowed(code, target, NativeLoans.call(info(f), d));
-                match (Llvm.values(f).calls.contains(d)) {
-                    (true) => ValueAbi.call(f, next, d, name, xs),
-                    (false) => call(f, next, d, name, args, tail),
+                indirect := Llvm.values(f).calls.contains(d);
+                marked := Llvm.refer(next, name, !indirect);
+                match (indirect) {
+                    (true) => ValueAbi.call(f, marked, d, name, xs),
+                    (false) => call(f, marked, d, name, args, tail),
                 }
             },
         }(SharedCode.target(f, d))
@@ -192,9 +194,10 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                     ((i, x)) => Text.concat([", ", Llvm.repr(f, x), " ", RecordPatch.lane(value, i)]),
                 }, updates);
                 (ready, append) := require(code, Llvm.AppendSlot(Llvm.physical(f, value), fields));
-                Ok(Llvm.assign(ready, d, [
+                (tracked, tag) := RuntimeMetrics.site(ready, "arraySpan");
+                Ok(Llvm.assign(tracked, d, [
                     "call fastcc ptr @", append, "(", Llvm.param(f, array),
-                    ", ptr ", ValueAbi.address(Llvm.values(f), value), Text.concat(values), ")"
+                    ", ptr ", ValueAbi.address(Llvm.values(f), value), Text.concat(values), tag, ")"
                 ]))
             },
             (Ir.Direct(c)) if (LlvmFlow.borrow(op)) => {
@@ -247,7 +250,21 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                     Dict.get(Ir.bodies(moduleOf(ctx)), local)
                 )?;
                 name := NativePlan.symbol(plan(ctx), at, NativePlan.closure(body, local, d, xs))?;
-                capture(ctx, at, code, reg(d), name, result, held, args, Ir.arity(inner))
+                match (Array.any(v => Llvm.values(f).addresses.contains(Ir.reg(v)), xs)) {
+                    (false) => capture(ctx, at, code, reg(d), name, result, held, args, Ir.arity(inner)),
+                    (true) => {
+                        Shape.ensure(at, "invalid closure", Ir.arity(inner) > 0 && isArrow(result))?;
+                        (init, entry) := require(code, Llvm.Adapter(name, result, held, Ir.arity(inner)));
+                        dst := reg(d);
+                        env := Text.concat([dst, ".env"]);
+                        data := Ty.Tuple(held);
+                        allocated := NativeRefs.reserve(ctx, at, init, env, data, "null")?;
+                        saved := LlvmData.populate(f, allocated, dst, ty(ctx, at, data)?,
+                            Text.concat([env, ".base"]), "", xs);
+                        fnPtr := line(saved, [dst, ".fn = insertvalue {ptr, ptr} zeroinitializer, ptr @", entry, ", 0"]);
+                        Ok(line(fnPtr, [dst, " = insertvalue {ptr, ptr} ", dst, ".fn, ptr ", env, ", 1"]))
+                    },
+                }
             },
             (_) => Err(failure(at, show(op))),
         }(op)

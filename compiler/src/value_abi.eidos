@@ -5,6 +5,7 @@ use Text.{concat, join};
 // corresponding C ABI would use a pointer. Keep small products in SSA.
 // Count scalar lanes, not members of the outermost record or source bytes.
 lanes :: Layout.Kind -> usize {
+    (Layout.Overlay(words)) => words + 1,
     (Layout.Product(xs) | Layout.Packed(xs)) => fold(fn(n, x) {
         match (n > 6) { (true) => n, (false) => n + lanes(x) }
     }, 0, xs),
@@ -14,6 +15,7 @@ lanes :: Layout.Kind -> usize {
 }
 
 pub indirect :: Layout.Kind -> bool {
+    (Layout.Overlay(words)) => words + 1 > 6,
     (Layout.Product(xs)) => lanes(Layout.Product(xs)) > 6,
     (Layout.Packed(xs)) => lanes(Layout.Packed(xs)) > 6,
     (_) => false,
@@ -34,13 +36,109 @@ pub Plan :: union {
         stores: Set.Set(usize),
         forwarded: Set.Set(usize),
         slots: ValueSlots.Plan,
-        patches: Dict.Map(usize, RecordPatch.Update)
+        patches: Dict.Map(usize, RecordPatch.Update),
+        nested: Nested
     )
 }
 
 empty :: () -> Plan {
     () => Plan(Set.empty(), false, Set.empty(), None, Set.empty(), Dict.empty(),
-        Set.empty(), Set.empty(), Set.empty(), ValueSlots.empty(), Dict.empty()),
+        Set.empty(), Set.empty(), Set.empty(), ValueSlots.empty(), Dict.empty(), separate()),
+}
+
+// A run of adjacent constructors in a single block can build a tree in
+// one private slot. Keep independent siblings in evaluation order. Only
+// the first child initializes the parent tag and its inactive fields.
+pub Nested :: opaque union {
+    Nested(
+        parents: Dict.Map(usize, (usize, Text, usize)),
+        first: Dict.Map(usize, usize),
+        fields: Dict.Map(usize, Set.Set(usize))
+    )
+}
+
+separate :: () -> Nested { () => Nested(Dict.empty(), Dict.empty(), Dict.empty()) }
+
+@tailrec
+attach :: usize -> Text -> Array(Ir.Operand) -> Nested -> List(usize) -> (Nested, List(usize)) {
+    (d, key, vs, tree, Cons(r, rest)) => match (Array.filterMap(match {
+        ((i, v)) if (Ir.reg(v) == r) => Some((i, v)),
+        (_) => None,
+    }, Items.indexed(vs))) {
+        ([(i, Ir.Take(_))]) => attach(d, key, vs, Nested(
+            Dict.insert(tree.parents, r, (d, key, i)),
+            Dict.insert(tree.first, d, r),
+            Dict.insert(tree.fields, d, Set.insert(Dict.get(tree.fields, d) orelse Set.empty(), i))
+        ), rest),
+        (_) => (tree, Cons(r, rest)),
+    },
+    (_, _, _, tree, Nil) => (tree, Nil),
+}
+
+nest :: Set.Set(usize) -> Nested -> Ir.Block -> Nested {
+    (locals, initial, Ir.Block(_, _, ops, _)) => {
+        (result, _) := fold(match {
+            ((tree, stack), Ir.Instruction(_, d, op, vs, false)) if (locals.contains(d)) => match (op) {
+                (Ir.Construct(_, None) | Ir.Tuple) => {
+                    key := match (op) { (Ir.Construct(k, _)) => k, (_) => "" };
+                    (next, rest) := attach(d, key, vs, tree, stack);
+                    (next, Cons(d, rest))
+                },
+                (_) => (tree, Nil),
+            },
+            ((tree, _), _) => (tree, Nil),
+        }, (initial, Nil), ops);
+        result
+    },
+}
+
+pub initialized :: Plan -> usize -> bool { (p, r) => p.nested.first.contains(r) }
+
+pub inPlace :: Plan -> usize -> usize -> bool {
+    (p, r, i) => match (Dict.get(p.nested.fields, r)) {
+        (Some(indices)) => indices.contains(i),
+        (None) => false,
+    },
+}
+
+@tailrec
+pub cleared :: Llvm.Frame -> usize -> bool {
+    (f, r) => match (Dict.get(Llvm.values(f).nested.parents, r)) {
+        (Some((d, key, _))) if (key != "" && !LlvmFlow.record(Llvm.context(f), Llvm.physical(f, d))) => true,
+        (Some((d, _, _))) => cleared(f, d),
+        (None) => false,
+    },
+}
+
+// Emit the outermost address first, before the first leaf writes into it.
+// The parent will be visited later by the normal instruction emitter.
+prepareChild :: Llvm.Frame -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
+    (f, code, r) => {
+        p := Llvm.values(f);
+        match (Dict.get(p.nested.parents, r)) {
+            (None) => Ok(code),
+            (Some((d, key, i))) => {
+                first := Dict.get(p.nested.first, d) == Some(r);
+                start := match (first) {
+                    (true) => prepareChild(f, code, d),
+                    (false) => Ok(code),
+                }?;
+                // Attribute an early parent clear to its own expression.
+                saved := Llvm.trace(start);
+                current := match (first) {
+                    (true) => RuntimeMetrics.expression(f, start, d),
+                    (false) => start,
+                };
+                next := LlvmData.prepareField(f, current, d, key, i, address(p, r), first)?;
+                Ok(Llvm.withTrace(next, saved))
+            },
+        }
+    },
+}
+
+pub prepare :: Llvm.Frame -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
+    (f, code, r) if (initialized(Llvm.values(f), r)) => Ok(code),
+    (f, code, r) => prepareChild(f, code, r),
 }
 
 // Workers using the dictionary ABI, target variants and library functions
@@ -192,6 +290,53 @@ forward :: Set.Set(usize) -> Ir.Block -> Option(usize) {
     (_, _) => None,
 }
 
+// The caller may reuse a taken input for the result, including through a
+// forwarding call that passes a view of that input. From the first write
+// (which may clear the entire output), every field must already be in SSA
+// or be a child constructed in place. Check the whole constructor suffix.
+@tailrec
+firstWrite :: Nested -> usize -> usize {
+    (tree, r) => match (Dict.get(tree.first, r)) {
+        (Some(child)) => firstWrite(tree, child),
+        (None) => r,
+    },
+}
+
+ready :: Set.Set(usize) -> Nested -> usize -> Array(Ir.Instruction) -> bool {
+    (large, tree, r, ops) => {
+        first := firstWrite(tree, r);
+        writes := Array.dropWhile(match {
+            (Ir.Instruction(_, d, _, _, _)) => d != first,
+        }, ops);
+        Array.all(match {
+            (Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, vs, false)) => Array.all(match {
+                (Ir.Take(x)) if (large.contains(x)) => match (Dict.get(tree.parents, x)) {
+                    (Some((parent, _, _))) => parent == d,
+                    (None) => false,
+                },
+                (v) => !large.contains(Ir.reg(v)),
+            }, vs),
+            (_) => false,
+        }, writes)
+    },
+}
+
+terminal :: Set.Set(usize) -> Array(Text) -> bool -> Set.Set(usize) -> Nested -> Set.Set(usize) ->
+    Ir.Block -> Set.Set(usize) {
+    (locals, abi, private, large, tree, rs, Ir.Block(_, _, ops, Ir.Return(Ir.Take(r)))) if (
+        locals.contains(r) && !isEmpty(ops)
+    ) => match (ops.at(size(ops) - 1)) {
+        (Some(Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, false))) if (
+            d == r && (private || ready(large, tree, r, ops))
+        ) => Set.insert(rs, r),
+        (Some(Ir.Instruction(_, d, Ir.Project(_, _), [v], false))) if (
+            private && d == r && abi.at(Ir.reg(v)) == Some("ptr")
+        ) => Set.insert(rs, r),
+        (_) => rs,
+    },
+    (_, _, _, _, _, rs, _) => rs,
+}
+
 pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text -> Ir.Body -> Dict.Map(usize, Ir.Instruction) ->
     Array(Layout.Kind) -> Layout.Kind -> Array(Text) -> bool -> Plan {
     (ctx, loans, mask, symbol, key, b, reducers, types, out, abi, debug) if (
@@ -218,24 +363,72 @@ pub plan :: Llvm.Context -> NativeLoans.Frame -> Array(usize) -> Text -> Text ->
         };
         first := empty() with { inputs = params, output = indirect(out), addresses = params, backs = backs };
         p := fold(callSite(ctx, loans, sites, reducers, large), first, TailCalls.code(b));
-        direct := match (p.output) {
+        forwarded := match (p.output) {
             (true) => Items.set(Array.filterMap(forward(p.calls), Ir.blocks(b))),
             (false) => Set.empty(),
         };
-        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, direct, p.calls, p.addresses);
+        patches := match (p.output && !Set.isEmpty(params)) {
+            (true) if (debug) => fold(match {
+                (xs, Ir.Binding(_, _, _, name, _)) if (Text.startsWith("#", name)) => xs,
+                (xs, Ir.Binding(_, _, r, _, _)) => Dict.remove(xs, r),
+            }, RecordPatch.plan(ctx, b, params), Ir.bindings(b)),
+            (true) => RecordPatch.plan(ctx, b, params),
+            (false) => Dict.empty(),
+        };
+        // Materialize wide aggregates directly into their selected slots.
+        locals := fold(match {
+            (rs, Ir.Instruction(_, d, Ir.Construct(_, None) | Ir.Tuple, _, _)) if (
+                large.contains(d) && !patches.contains(d) && (
+                    Text.byteLength(abi.at(d) orelse "") >= 128 || Text.contains("[0 x ptr]", abi.at(d) orelse "")
+                )
+            ) => Set.insert(rs, d),
+            // A projected value normally needs its own slot because the
+            // following drop or move may clear or free the parent.
+            (rs, Ir.Instruction(_, d, Ir.Project(_, _), [v], false)) if (
+                large.contains(d) && abi.at(Ir.reg(v)) == Some("ptr") &&
+                Text.byteLength(abi.at(d) orelse "") >= 128
+            ) => Set.insert(rs, d),
+            (rs, _) => rs,
+        }, p.addresses, TailCalls.code(b));
+        tree := match (!debug && Set.isEmpty(backs) && Set.size(locals) >= 2) {
+            (true) => fold(nest(locals), separate(), Ir.blocks(b)),
+            (false) => separate(),
+        };
+        direct := match (p.output && !debug && Set.isEmpty(backs)) {
+            (true) => fold(terminal(locals, abi, Set.isEmpty(params), large, tree), forwarded, Ir.blocks(b)),
+            (false) => forwarded,
+        };
+        // Only formal heap loans keep the entire allocation alive for
+        // this call. An owned temporary can die at its last projection.
+        views := match (!debug && !isEmpty(mask) && Set.isEmpty(backs)) {
+            (true) => {
+                args := Ir.params(Ir.block(b, 0));
+                roots := Items.set(Array.filterMap(i => args.at(i), mask));
+                fold(match {
+                    (rs, Ir.Instruction(_, d, Ir.Project(_, _), [v], false)) if (
+                        locals.contains(d) && !direct.contains(d) && roots.contains(Ir.reg(v)) &&
+                        abi.at(Ir.reg(v)) == Some("ptr")
+                    ) => Set.insert(rs, d),
+                    (rs, _) => rs,
+                }, Set.empty(), TailCalls.code(b))
+            },
+            (false) => Set.empty(),
+        };
+        // A parent becomes live before its defining instruction. Keep its
+        // storage and all subobjects out of ordinary slot reuse. Back edges
+        // and named debug variables retain their original private locations.
+        pinned := fold(Set.insert, fold(Set.insert, direct, Dict.keys(tree.first)), Dict.keys(tree.parents));
+        (places, slots) := ValueSlots.plan(b, order, abi, debug, large, params, pinned, p.calls, locals, views,
+            patches, reducers);
         pending := match (debug || Set.isEmpty(backs)) {
             (true) => None,
             (false) => RecordPatch.pending(ctx, b, params, backs, slots, p.appends),
         };
         stores := filter(r => !RecordPatch.deferred(pending, r) && !params.contains(r) && !p.calls.contains(r) &&
             !slots.views.contains(r) && !slots.joins.contains(r), Set.toArray(places));
-        patches := match (p.output && !debug && !Set.isEmpty(params)) {
-            (true) => RecordPatch.plan(ctx, b, params),
-            (false) => Dict.empty(),
-        };
         p with {
             addresses = places, stores = Items.set(stores), forwarded = direct, slots = slots,
-            patches = patches, pending = pending
+            patches = patches, pending = pending, nested = tree
         }
     },
     (_, _, _, _, _, _, _, _, _, _, _) => empty(),
@@ -261,7 +454,7 @@ pub store :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
     (_, code, _) => code,
 }
 
-localLoad :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
+pub localLoad :: Llvm.Frame -> Llvm.Code -> usize -> Llvm.Code {
     (f, code, r) if (Llvm.values(f).slots.whole.contains(r)) =>
         Llvm.assign(code, r, ["load ", repr(f, r), ", ptr ", address(Llvm.values(f), r), ", align 1"]),
     (_, code, _) => code,
@@ -285,7 +478,7 @@ allocate :: Llvm.Frame -> Set.Set(usize) -> Llvm.Code -> usize -> Llvm.Code {
         place := address(p, r);
         match {
             (Some(RecordPatch.Pending(d, _, true))) if (d == r) => code,
-            (_) if (p.forwarded.contains(r) || p.slots.views.contains(r) ||
+            (_) if (p.nested.parents.contains(r) || p.forwarded.contains(r) || p.slots.views.contains(r) ||
                 p.slots.joins.contains(r) || p.slots.reuse.contains(r) || p.inputs.contains(r)) => code,
             (_) if (rotating.contains(r)) => line(code, [
                 place, ".a = alloca ", repr(f, r), "\n  ", place, ".b = alloca ", repr(f, r)
@@ -415,6 +608,18 @@ pub call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llv
 
 pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
     (f, code, v) if (Llvm.values(f).forwarded.contains(Ir.reg(v))) => line(code, ["ret void"]),
+    (f, code, v) if (Llvm.values(f).addresses.contains(Ir.reg(v))) => {
+        // A caller can reuse a consumed argument as its output. The source
+        // can also be a field or a pointer phi, so memcpy is not sufficient.
+        (declared, layout) := Llvm.addressType(code, Llvm.result(f));
+        start := Llvm.declare(declared, "llvm.memmove.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        (tracked, tag) := RuntimeMetrics.origin(f, start, "result", Ir.reg(v));
+        line(tracked, [
+            RuntimeMetrics.result(start, address(Llvm.values(f), Ir.reg(v)), layout, tag),
+            "call void @llvm.memmove.p0.p0.i64(ptr %out.value, ptr ", address(Llvm.values(f), Ir.reg(v)),
+            ", i64 ptrtoint (ptr getelementptr (", layout, ", ptr null, i64 1) to i64), i1 false)\n  ret void"
+        ])
+    },
     (f, code, v) => match (Dict.get(Llvm.values(f).patches, Ir.reg(v))) {
         (Some(edit)) => RecordPatch.result(f, code, Ir.reg(v), edit),
         (None) => line(code, ["store ", Llvm.operand(f, v), ", ptr %out.value\n  ret void"]),
@@ -423,24 +628,46 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
 
 // Only the public or address-taken entry needs to materialize incoming
 // register values. Direct Eidos calls target the pointer entry itself.
-pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
-    (f, code, linkage, params, suffix) if (worker(Llvm.values(f))) => {
-        p := Llvm.values(f);
-        rs := Ir.params(Ir.block(body(f), 0));
-        out := Llvm.result(f);
-        start := emit(code, [linkage, out, " @", Llvm.name(f), "(", params, ") {\n"]);
-        saved := fold(fn(c, r) {
-            place := address(p, r);
-            line(c, [place, " = alloca ", repr(f, r), "\n  store ", param(f, r), ", ptr ", place])
-        }, start, Set.toArray(p.inputs));
-        (ready, slot) := match (p.output) {
+pub wrapper :: Llvm.Code -> Text -> Text -> Text -> Array((usize, Text, Text)) -> bool -> Llvm.Code {
+    (code, linkage, name, out, fields, output) => {
+        params := map(match { ((r, t, _)) => concat([t, " ", reg(r)]) }, fields);
+        start := emit(code, [linkage, out, " @", name, "(", join(", ", params), ") {\n"]);
+        saved := fold(match {
+            (c, (_, _, "")) => c,
+            (c, (r, t, place)) => line(c, [
+                place, " = alloca ", t, "\n  store ", t, " ", reg(r), ", ptr ", place
+            ]),
+        }, start, fields);
+        (ready, slot) := match (output) {
             (true) => (line(saved, ["%out.value = alloca ", out]), "%out.value"),
             (false) => (saved, ""),
         };
-        called := invoke(ready, Llvm.name(f), out, "%result", slot, args(f, p.inputs, rs));
-        done := match (p.output) {
+        actual := map(match {
+            ((param, (_, _, ""))) => param,
+            ((_, (_, _, address))) => concat(["ptr ", address]),
+        }, Array.zip(params, fields));
+        called := invoke(ready, name, out, "%result", slot, actual);
+        done := match (output) {
             (true) => line(called, ["%result = load ", out, ", ptr %out.value"]),
             (false) => called,
+        };
+        emit(done, ["  ret ", out, " %result\n}\n"])
+    },
+}
+
+pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (f, code, linkage, _, suffix) if (worker(Llvm.values(f))) => {
+        p := Llvm.values(f);
+        rs := Ir.params(Ir.block(body(f), 0));
+        name := Llvm.name(f);
+        out := Llvm.result(f);
+        fields := map(fn(r) {
+            slot := match (p.inputs.contains(r)) { (true) => address(p, r), (false) => "" };
+            (r, repr(f, r), slot)
+        }, rs);
+        done := match (Llvm.deferred(code, name)) {
+            (true) => Llvm.postpone(code, name, EmitLog.Value(name, out, fields, p.output)),
+            (false) => wrapper(code, linkage, name, out, fields, p.output),
         };
         // A worker with both large inputs and a large result can receive
         // overlapping pointers. It writes only at return, or delegates
@@ -464,7 +691,7 @@ pub open :: Llvm.Frame -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
             (false) => (out, inputs),
         };
         emit(done, [
-            "  ret ", out, " %result\n}\ndefine internal fastcc ", t, " @", symbol(f), "(",
+            "define internal fastcc ", t, " @", symbol(f), "(",
             join(", ", entries), ")", suffix, " {\n"
         ])
     },

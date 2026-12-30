@@ -1,0 +1,296 @@
+use Result.mapError;
+use Text.concat;
+
+// Small programs and explicit SIMD checks use the whole pipeline before
+// splitting. Large O3 executables get global cleanup and inlining before
+// running the expensive function passes in parallel. Preserve link order.
+Plan :: union { Serial, Split(Text, Text, i32) }
+
+available :: Text -> i32 {
+    (text) => {
+        line := Array.find(s => Text.startsWith("MemAvailable:", s), Text.lines(text)) orelse "";
+        kib := parseInt(SimdOp.words(line).at(1) orelse "") orelse 0;
+        match (kib) {
+            (0) => 4,
+            (_) => kib / 1048576,
+        }
+    },
+}
+
+automatic :: () ->{IO} i32 {
+    () => {
+        logical := parseInt(Result.unwrapOr("", Targets.setting("NUMBER_OF_PROCESSORS", ""))) orelse 0;
+        (cores, memory) := match (Location.current()) {
+            (Ok(Location.Root(Path.Windows, _))) => (logical, 4),
+            (_) => {
+                cpu := Result.unwrapOr("", File.readAllText("/proc/cpuinfo"));
+                mem := Result.unwrapOr("", File.readAllText("/proc/meminfo"));
+                lines := filter(s => Text.startsWith("processor", s), Text.lines(cpu));
+                (Int.wrapCast(size(lines)), available(mem))
+            },
+        };
+        match {
+            (_) if (cores < 2 || memory < 2) => 1,
+            (_) if (cores >= 4 && memory >= 4) => 4,
+            (_) => 2,
+        }(cores)
+    },
+}
+
+plan :: Dict.Map(Text, Text) -> Text ->{IO} Result(Driver.Failure, Plan) {
+    (flags, dir) => {
+        request := Dict.get(flags, "--codegen-units") orelse "1";
+        count := match (request) {
+            ("auto") => automatic(),
+            (_) => parseInt(request) orelse 1,
+        };
+        match (count) {
+            (1) => Ok(Serial),
+            (_) => {
+                split := Targets.setting("LLVM_SPLIT", "llvm-split")?;
+                match (Driver.capture(split, ["--version"], concat([dir, "/version"]))) {
+                    (Ok(version)) => Ok(Split(split, version, count)),
+                    (Err(_)) if (request == "auto") => Ok(Serial),
+                    (Err(e)) => Err(e),
+                }
+            },
+        }
+    },
+}
+
+options :: Plan -> Array(Text) ->{IO} Result(Driver.Failure, Array(Text)) {
+    (Serial, args) => Ok(args),
+    (Split(split, version, count), args) => {
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        absolute := match (cwd) {
+            (Location.Root(style, _)) => Result.unwrapOr(false, Path.isAbsolute(style, split)),
+        };
+        search := match (absolute) {
+            (true) => Ok(""),
+            (false) => Targets.setting("PATH", ""),
+        }?;
+        Ok(Items.concat(args, ["llvm-split-v1", split, version, show(count), search]))
+    },
+}
+
+// Do not short-circuit an outstanding await on failure. Every task owns
+// its own input and output, and all tasks must finish before cleanup.
+parallel :: Text -> Array(Text) -> Array((Text, Text)) ->{IO} Result(Driver.Failure, ()) {
+    (_, _, []) => Ok(()),
+    (llc, args, [(input, obj)]) => Driver.tool(llc, Items.concat(args, [input, "-o", obj])),
+    (llc, args, jobs) => {
+        mid := size(jobs) / 2;
+        first := Array.take(mid, jobs);
+        last := Array.drop(mid, jobs);
+        result := Async.withTask(
+            fn(_) { parallel(llc, args, first) },
+            fn(task) {
+                right := parallel(llc, args, last);
+                left := mapError(e => Driver.Failure(1, show(e)), Async.await(task, Async.Forever))?;
+                left?;
+                right
+            }
+        );
+        mapError(e => Driver.Failure(1, show(e)), result)?
+    },
+}
+
+// Limit the instruction window considered by SLP in very large basic
+// blocks, without disabling loop or straight-line vectorization. Probe
+// the installed tool: the scheduling knob is not part of the stable CLI.
+budget :: Text -> Text -> Array(Text) ->{IO} Array(Text) {
+    (dir, opt, switches) => match (Driver.capture(opt, ["--help-hidden"], concat([dir, "/version"]))) {
+        (Ok(help)) if (Text.contains("--slp-schedule-budget=", help)) =>
+            switches.append("-slp-schedule-budget=512"),
+        (_) => switches,
+    },
+}
+
+prepass :: Text -> Text {
+    ("-passes=default<O3>") => Text.concat([
+        "-passes=globaldce,function(sroa,early-cse,simplifycfg),",
+        "ipsccp,globalopt,always-inline,cgscc(inline),globaldce"
+    ]),
+    (other) => other,
+}
+
+compile :: ModuleBuild.Tools -> Plan -> Array(Text) -> Text -> bool -> bool -> bool -> Option(u64) ->{IO}
+    Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), mode, outputs, source, vector, skip, eligible, before) => {
+        mapError(e => Driver.Failure(1, Location.error(ll, show(e))), File.writeAllText(ll, source))?;
+        written := BuildTime.phase(before, "llvmWrite");
+        large := eligible && Text.byteLength(source) >= 8388608 && contains("-passes=default<O3>", switches);
+        staged := large && size(outputs) > 1;
+        local := match (large) {
+            (true) => budget(dir, opt, switches),
+            (false) => switches,
+        };
+        whole := match (staged) {
+            (true) => map(prepass, switches),
+            (false) => local,
+        };
+        Driver.tool(opt, Items.concat(whole, [ll, "-o", bc]))?;
+        optimized := BuildTime.phase(written, match (staged) {
+            (true) => "llvmPreOpt",
+            (false) => "llvmOpt",
+        });
+        match (vector) {
+            (true) => Remarks.write(concat([bc, ".yaml"])),
+            (false) => Ok(()),
+        }?;
+        match (mode, skip) {
+            (_, true) => Ok(()),
+            (Serial, _) => {
+                parallel(llc, args, Array.zip([bc], outputs))?;
+                _ := BuildTime.phase(optimized, "llc");
+                Ok(())
+            },
+            (Split(split, _, count), _) => {
+                prefix := concat([dir, "/part."]);
+                Driver.tool(split, ["-j", show(count), "-o", prefix, bc])?;
+                ready := BuildTime.phase(optimized, "llvmSplit");
+                inputs := map(i => concat([prefix, show(i)]), Items.indices(outputs));
+                (modules, start) := match (staged) {
+                    (false) => Ok((inputs, ready)),
+                    (true) => {
+                        paths := map(p => concat([p, ".bc"]), inputs);
+                        parallel(opt, local, Array.zip(inputs, paths))?;
+                        Ok((paths, BuildTime.phase(ready, "llvmOpt")))
+                    },
+                }?;
+                parallel(llc, args, Array.zip(modules, outputs))?;
+                _ := BuildTime.phase(start, "llc");
+                Ok(())
+            },
+        }
+    },
+}
+
+// Verify requested SIMD instructions against the complete disassembly.
+// A symbol can be defined in any partition, even if it was inlined elsewhere.
+check :: Text -> Array(Text) -> bool -> bool -> Array(SimdSource.Need) ->{IO} Result(Driver.Failure, ()) {
+    (_, _, _, _, []) => Ok(()),
+    (dir, [obj], assembly, scalar, needs) => SimdMachine.check(obj, dir, assembly, scalar, needs),
+    (dir, objects, _, scalar, needs) => {
+        tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
+        path := concat([dir, "/listing"]);
+        args := Items.concat(["-d", "--no-show-raw-insn"], objects);
+        result := match (Process.captureToFile(tool, args, path)) {
+            (Ok(Process.Exited(0))) => SimdMachine.check(path, dir, true, scalar, needs),
+            (Ok(other)) => Err(Driver.Failure(1, Location.error(tool, show(other)))),
+            (Err(e)) => Err(Driver.Failure(1, Location.error(tool, show(e)))),
+        };
+        _ := File.remove(path);
+        result
+    },
+}
+
+// Count references in the generated application objects, before linking in
+// the runtime. Relocations do not include inlined transfers or execution
+// frequencies. Keep a missing optional reporting tool distinct from zero.
+references :: (usize, usize, usize) -> Text -> (usize, usize, usize) {
+    ((copies, moves, fills), line) => match (SimdOp.words(line)) {
+        ([_, kind, symbol]) if (Text.startsWith("IMAGE_REL_", kind) || Text.startsWith("R_", kind)) =>
+            match (SimdOp.first("+", SimdOp.first("-", symbol))) {
+                ("memcpy") => (copies + 1, moves, fills),
+                ("memmove") => (copies, moves + 1, fills),
+                ("memset") => (copies, moves, fills + 1),
+                (_) => (copies, moves, fills),
+            },
+        (_) => (copies, moves, fills),
+    },
+}
+
+relocations :: Text -> Array(Text) ->{IO} Result(Driver.Failure, Text) {
+    (path, objects) => {
+        tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
+        status := mapError(e => Driver.Failure(1, show(e)), Process.captureToFile(
+            tool, Items.concat(["-r"], objects), path
+        ))?;
+        match (status) {
+            (Process.Exited(0)) => {
+                text := mapError(e => Driver.Failure(1, show(e)), File.readAllText(path))?;
+                (copies, moves, fills) := fold(references, (0, 0, 0), Text.lines(text));
+                Ok(concat(["memcpy=", show(copies), " memmove=", show(moves), " memset=", show(fills)]))
+            },
+            (_) => Err(Driver.Failure(1, show(status))),
+        }
+    },
+}
+
+memoryReport :: Text -> Array(Text) ->{IO} () {
+    (dir, objects) => {
+        path := concat([dir, "/memory-relocations"]);
+        counts := Result.unwrapOr("unavailable", relocations(path, objects));
+        _ := File.remove(path);
+        _ := Console.errorText(concat(["object memory relocations ", counts, "\n"]));
+        ()
+    },
+}
+
+build :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> Plan -> Array(Text) -> bool -> bool ->
+    (Array(Text) -> Text ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs, output, mode, objects, assembly, llvm, link) => {
+        identity := options(mode, Items.concat(switches, args))?;
+        (caches, restored, source, needs, update) := Artifact.prepare(
+            flags, dir, opt, llc, identity, unit, inputs.append(output), objects
+        )?;
+        before := BuildTime.start(flags.contains("--timings"));
+        match (restored) {
+            (Some(_)) => Ok(()),
+            (None) => compile(
+                ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
+                mode, objects, source, flags.contains("--vector-report"), llvm && isEmpty(needs),
+                isEmpty(needs) && !llvm && !assembly && !flags.contains("--vector-report") &&
+                    !flags.contains("--sanitize") && (Dict.get(flags, "--emit") orelse "exe") == "exe",
+                before
+            ),
+        }?;
+        linking := BuildTime.phase(before, "objects");
+        check(dir, objects, assembly, flags.contains("--scalar"), needs)?;
+        match (flags.contains("--function-report") && !assembly && !llvm) {
+            (true) => memoryReport(dir, objects),
+            (false) => (),
+        };
+        link(objects, source)?;
+        _ := BuildTime.phase(linking, "finish");
+        Artifact.finish(caches, objects, restored, flags.contains("--cache-stats"), update, output)
+    },
+}
+
+pub run :: ModuleBuild.Tools -> Dict.Map(Text, Text) -> Artifact.Input -> Array(Text) -> Text -> Text -> bool -> bool ->
+    (Array(Text) -> Text ->{IO} Result(Driver.Failure, ())) ->{IO} Result(Driver.Failure, ()) {
+    (ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs, output, obj, assembly, llvm, link) => {
+        mode := plan(flags, dir)?;
+        objects := match (mode) {
+            (Serial) => [obj],
+            (Split(_, _, count)) => Items.concat([obj], map(i => concat([dir, "/part.", show(i), ".o"]), range(1, count))),
+        };
+        match (flags.contains("--timings") && flags.contains("--codegen-units")) {
+            (true) => {
+                _ := Console.errorText(concat(["codegen units=", show(size(objects)), "\n"]));
+                ()
+            },
+            (false) => (),
+        };
+        result := build(
+            ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args), flags, unit, inputs,
+            output, mode, objects, assembly, llvm, link
+        );
+        match (mode) {
+            (Serial) => (),
+            (Split(_, _, _)) => {
+                _ := Array.tryMap(match {
+                    ((i, path)) => {
+                        _ := File.remove(concat([dir, "/part.", show(i)]));
+                        _ := File.remove(concat([dir, "/part.", show(i), ".bc"]));
+                        _ := File.remove(path);
+                        Ok(())
+                    },
+                }, Items.indexed(objects));
+                ()
+            },
+        };
+        result
+    },
+}

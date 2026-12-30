@@ -23,6 +23,7 @@ operations :: () => [
     "Syntax.isIdentifier: Syntax(Expr) -> bool",
     "Syntax.isLiteral: Syntax(Expr) -> bool",
     "Syntax.lambda: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)",
+    "Syntax.matchPattern: (Syntax(Pattern), Syntax(Expr)) -> Syntax(Expr) -> Syntax(Expr)",
     "Syntax.parsePattern: Syntax(Tokens) -> Syntax(Pattern)",
     "Syntax.bindPattern: Syntax(Pattern) -> Syntax(Expr) -> Syntax(Expr)",
     "Syntax.parse: Syntax(Tokens) -> Syntax(Expr)",

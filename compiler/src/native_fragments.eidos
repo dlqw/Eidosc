@@ -10,6 +10,8 @@ pub Update :: opaque union {
     Save(Text, Text, Text, Array((Text, Text)), usize)
 }
 
+pub empty :: () -> Update { () => Skip }
+
 pub hits :: Update -> usize {
     (Save(_, _, _, _, n)) => n,
     (Skip) => 0,

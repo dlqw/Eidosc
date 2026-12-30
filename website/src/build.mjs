@@ -10,8 +10,16 @@ const read = (path) => fs.readFileSync(join(root, path), 'utf8').replaceAll('\r\
 // Keep repository-only material out of the offline user manual.
 const release = process.argv.includes('--release')
 const output = join(root, 'website', release ? 'dist-release' : 'dist')
-const publicSource = /^(?:examples\/|packages\/|stdlib\/|runtime\/|editors\/vscode\/README\.md$)/
+const editorGuide = (en) => (en ? 'editors/vscode/README.md' : 'editors/vscode/README.zh-CN.md')
+const isEditorGuide = (file) => file === editorGuide(true) || file === editorGuide(false)
+const publicSource = /^(?:examples|packages|stdlib|runtime)\//
+const repositorySource =
+  /^(?:(?:src|compiler|scripts\/bootstrap|tests|benchmarks)\/|design\/(?:language|sugar|experience\/language-1\.3)\.md$|CONTRIBUTING\.md$)/
 const version = read('compiler/Eidos.toml').match(/^version = "([^"]+)"/m)[1]
+// The website package tracks the published SDK, even on a development branch.
+const siteVersion = JSON.parse(read('website/package.json')).version
+const versionLabel = (en) =>
+  version === siteVersion ? version : version + (en ? ' development' : ' 开发版')
 const playgroundVersion = JSON.parse(read('website/data/interpreter.json')).version
 const siteRoot = 'https://rdququ.top/Eidosc/'
 const canonical = (path) => new URL(path.replace(/(^|\/)index\.html$/, '$1'), siteRoot).href
@@ -109,7 +117,7 @@ ${alternate ? `<link rel="alternate" hreflang="zh-CN" href="${esc(en ? otherUrl 
   </div>
 </div></header>
 ${body}
-<footer><div class="wrap">${brand}<span>eidosc ${version}</span><a href="${github}/issues">${t('反馈问题', 'Report an issue')}${icon('out')}</a><a href="#main">${t('回到顶部', 'Back to top')}</a></div></footer>
+<footer><div class="wrap">${brand}<span>eidosc ${versionLabel(en)}</span><a href="${github}/issues">${t('反馈问题', 'Report an issue')}${icon('out')}</a><a href="#main">${t('回到顶部', 'Back to top')}</a></div></footer>
 <div id="notice" role="status" aria-live="polite"></div>
 </body></html>`
 }
@@ -451,6 +459,7 @@ const chineseTopics = {
   },
   原生开发: {
     'control-flow': 'LLVM 后端',
+    bindgen: '生成 C 绑定',
     callbacks: 'C 回调',
     freestanding: '独立环境',
     'cross-linux': '交叉编译',
@@ -461,6 +470,7 @@ const englishTopics = {
   'Getting started': {
     compiler: 'Compiler guide',
     projects: 'Projects and dependencies',
+    bindgen: 'Generate C bindings',
     'cross-linux': 'Cross-compile for Linux',
   },
   Language: {
@@ -524,17 +534,14 @@ function article(id, manual) {
         child.attrSet('href', slug + '.html' + (anchor ? '#' + anchor : ''))
         continue
       }
-      if (release && !publicSource.test(src)) {
-        child.hidden = true
-        skipLink = true
-        continue
+      if (!publicSource.test(src) && !isEditorGuide(src)) {
+        if (release) {
+          child.hidden = true
+          skipLink = true
+          continue
+        }
+        if (!repositorySource.test(src)) throw Error('Unknown source ' + src)
       }
-      if (
-        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks)\/|design\/(?:language|sugar|experience\/language-1\.3)\.md$|(?:CONTRIBUTING\.md|editors\/vscode\/README\.md)$)/.test(
-          src,
-        )
-      )
-        throw Error('Unknown source ' + src)
       if (fs.statSync(join(root, src)).isDirectory()) {
         child.attrSet('href', github + '/tree/main/' + src)
         continue
@@ -578,7 +585,7 @@ function article(id, manual) {
   const body = `<main class="wrap manual" id="main">
       <aside><button id="contents" aria-expanded="false" aria-controls="sidenav">${icon('book')}${contents}${icon('angle')}</button>
       <nav id="sidenav" aria-label="${contents}">${nav}</nav></aside>
-      <article><div class="crumb">Eidos ${version} ${icon('angle')} ${titles[id]}</div>${content}</article>
+      <article><div class="crumb">Eidos ${versionLabel(en)} ${icon('angle')} ${titles[id]}</div>${content}</article>
       <aside class="outline"><strong>${en ? 'On this page' : '本页目录'}</strong>${toc.join('')}</aside>
     </main>`
   return page({
@@ -617,7 +624,10 @@ function pruneListings(prefix, sources, folder = '') {
 function sourcePage(file, en) {
   const base = '../'.repeat(file.split('/').length + Number(en))
   const other = en ? manuals.zh : manuals.en
-  const alternate = other.sources.has(file) ? base + other.prefix + 'source/' + file + '.html' : undefined
+  const translated = isEditorGuide(file) ? editorGuide(!en) : file
+  const alternate = other.sources.has(translated)
+    ? base + other.prefix + 'source/' + translated + '.html'
+    : undefined
   const lines = esc(read(file))
     .split('\n')
     .map((s, i) => `<span id="L${i + 1}">${s}</span>`)

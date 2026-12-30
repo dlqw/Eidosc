@@ -15,7 +15,7 @@ pairCase :: Text -> (List(Syntax(Expr)), Syntax(Expr)) {
 
 paired :: macro Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
     (a, b) => {
-        symbols := ["::", ":=", "->", "=>", "==", "<-", "<=", "!=", ">=", "&&", "||", ".."];
+        symbols := ["::", ":=", "->", "=>", "==", "<-", "<=", "!=", ">=", "&&", "||", "..", "+=", "-=", "*=", "/="];
         other := (Cons(Syntax.fresh(), Cons(Syntax.fresh(), Nil)), quote { false });
         arms := List.foldRight(fn(s, rest) { Cons(pairCase(s), rest) }, Cons(other, Nil), List.fromArray(symbols));
         Syntax.call(Syntax.cases(arms), Cons(a, Cons(b, Nil)))

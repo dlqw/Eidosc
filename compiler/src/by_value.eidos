@@ -158,17 +158,45 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
     },
 }
 
-replace :: Dict.Map(usize, Tree.Node) -> Dict.Map(usize, Text) -> Tree.Node -> Tree.Node {
-    (items, names, n) if (form(n) == Tree.TypedCall || form(n) == Tree.Update) => match {
-        (Some(block)) => replace(items, names, block),
+// Keep the resolved tag on the typed field read, including in cached
+// definitions. Projections and surrounding updates can start at one byte.
+Slots :: union {
+    Slots(reads: Dict.Map(usize, (usize, Text, Tree.Node)), fields: Dict.Map(usize, Dict.Map(usize, Tree.Node)))
+}
+
+attach :: Dict.Map(usize, Tree.Node) -> usize -> Tree.Node -> Tree.Node {
+    (fields, i, child) => match (Dict.get(fields, i)) {
+        (Some(alias)) => Quotes.children(alias, [child, Kind.child(alias, 1)]),
+        (_) => child,
+    },
+}
+
+replace :: Dict.Map(usize, Tree.Node) -> Dict.Map(usize, Text) -> Slots -> Tree.Node -> Tree.Node {
+    (items, names, tags, n) if (form(n) == Tree.TypedCall || form(n) == Tree.Update ||
+        (form(n) == Tree.Infix && (value(n) == "#trackedEq" || value(n) == "#trackedComparable"))) => match {
+        (Some(block)) => replace(items, names, tags, block),
         (None) => n,
     }(Dict.get(items, start(n))),
-    (items, names, n) => {
+    (items, names, tags, n) => {
         label := match {
             (true) => Dict.get(names, Tree.end(n)) orelse value(n),
             (false) => value(n),
         }(Associated.pending(value(n)));
-        Quotes.update(n, label, map(replace(items, names), parts(n)))
+        children := map(replace(items, names, tags), parts(n));
+        match (form(n), tags) {
+            (Tree.Constructor, Slots(_, fields)) => match (Dict.get(fields, start(n))) {
+                (Some(slots)) => Quotes.update(n, label, Array.mapIndexed(attach(slots), children)),
+                (_) => Quotes.update(n, label, children),
+            },
+            (Tree.FieldRead, Slots(reads, _)) => match (Dict.get(reads, Tree.end(n))) {
+                (Some((at, tag, ref))) if (at == start(n)) => {
+                    proof := Tree.Node(Tree.Name, start(n), Tree.end(n), tag, []);
+                    Quotes.update(n, label, children.append(proof).append(ref))
+                },
+                (_) => Quotes.update(n, label, children),
+            },
+            (_, _) => Quotes.update(n, label, children),
+        }
     },
 }
 
@@ -185,24 +213,34 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (world, d, Typing.State(_, _, _, _, facts, _), n) => {
-        (items, names) := fold(
+    (world, d, Typing.State(solver, _, _, _, facts, _), n) => {
+        (items, names, tags) := fold(
             match {
-                ((m, ns), Typing.Expansion(at, x, _)) => (Dict.insert(m, at, x), ns),
-                ((m, ns), Typing.Rewrite(at, x)) => (Dict.insert(m, at, x), ns),
-                ((m, ns), Typing.Selected(end, key)) => (m, Dict.insert(ns, end, key)),
+                ((m, ns, ts), Typing.Expansion(at, x, _)) => (Dict.insert(m, at, x), ns, ts),
+                ((m, ns, ts), Typing.Rewrite(at, x)) => (Dict.insert(m, at, x), ns, ts),
+                ((m, ns, ts), Typing.TrackedEquality(expr, ty)) =>
+                    (Dict.insert(m, start(expr), Tracked.equality(world, Solve.resolve(solver, ty), expr)), ns, ts),
+                ((m, ns, ts), Typing.Selected(end, key)) => (m, Dict.insert(ns, end, key), ts),
+                ((m, ns, Slots(reads, fields)), Typing.Projection(at, last, tag, ref)) => (
+                    m, ns, Slots(Dict.insert(reads, last, (at, tag, ref)), fields)
+                ),
+                ((m, ns, Slots(reads, fields)), Typing.FieldBinding(at, i, alias)) => {
+                    slots := Dict.insert(Dict.get(fields, at) orelse Dict.empty(), i, alias);
+                    (m, ns, Slots(reads, Dict.insert(fields, at, slots)))
+                },
                 (m, _) => m,
             },
-            (Dict.empty(), Dict.empty()),
+            (Dict.empty(), Dict.empty(), Slots(Dict.empty(), Dict.empty())),
             facts
         );
+        Slots { reads, fields } := tags;
         match {
             (0) => Ok(n),
             (_) => {
-                out := replace(items, names, n);
+                out := replace(items, names, tags, n);
                 Regions.validate(world, Expand.body(d, out))?;
                 Ok(out)
             },
-        }(size(items) + size(names))
+        }(size(items) + size(names) + size(reads) + size(fields))
     },
 }

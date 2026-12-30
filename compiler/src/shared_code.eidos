@@ -98,9 +98,10 @@ slot :: Llvm.Frame -> (Llvm.Code, Dict.Map(usize, (usize, bool)), Array(Text)) -
             (false) => "ptr @",
         }(tail);
         entry := concat([prefix, target]);
+        marked := Llvm.refer(next, target, !tail);
         match {
-            (true) => (next, Dict.insert(slots, r, (0, true)), values),
-            (false) => (next, Dict.insert(slots, r, (size(values) + 1, tail)), values.append(entry)),
+            (true) => (marked, Dict.insert(slots, r, (0, true)), values),
+            (false) => (marked, Dict.insert(slots, r, (size(values) + 1, tail)), values.append(entry)),
         }(tail && target == Llvm.name(f))
     },
 }
@@ -209,6 +210,48 @@ intern :: Text -> Text -> Text -> Llvm.Unit -> (Llvm.Unit, Text, Text) {
     }(Dict.get(names, shape)),
 }
 
+// Keep direct calls direct, including musttail transfers. Only a single
+// private definition can become an alias. Compare the full emitted body
+// and physical signature, including every referenced symbol. Modular
+// output must remain independently extractable, and debug/trace builds
+// need separate source identities.
+directUnit :: EmitLog.Log -> bool {
+    (EmitLog.Off) => true,
+    (EmitLog.Live(_)) => true,
+    (_) => false,
+}
+
+pub identical :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Llvm.Code {
+    (f, NativePlan.Definition(name, NativePlan.Instance(key, _, _), _),
+        Llvm.Code(Llvm.Unit(defs, names, todo, debug, MemoryTrace.Off, log), parts)) if (
+        name == Llvm.name(f) && Text.startsWith("native.", name) &&
+        directUnit(log) && !DebugMeta.enabled(debug) && dispatch(f) == Direct &&
+        !ValueAbi.worker(Llvm.values(f)) && generic(Llvm.moduleOf(context(f)), key)
+    ) => {
+        unit := Llvm.Unit(defs, names, todo, debug, MemoryTrace.Off, log);
+        inputs := Ir.params(Ir.block(Llvm.body(f), 0));
+        t := Llvm.result(f);
+        head := concat(["define internal fastcc ", t, " @", name, "(",
+            join(", ", map(Llvm.param(f), inputs)), ") {\n"]);
+        text := concat(parts);
+        match (Text.startsWith(head, text) && !Text.contains("\ndefine ", text)) {
+            (false) => Llvm.Code(unit, [text]),
+            (true) => {
+                args := join(", ", map(repr(f), inputs));
+                body := Text.slice(text, Text.byteLength(head), Text.byteLength(text)) orelse text;
+                shape := join("\0", ["direct-instance", key, t, args, body]);
+                match (Dict.get(names, shape)) {
+                    (Some(first)) => Llvm.Code(unit, [concat(["@", name, " = internal alias ",
+                        t, " (", args, "), ptr @", first, "\n"])]),
+                    (None) => Llvm.Code(Llvm.Unit(defs, Dict.insert(names, shape, name),
+                        todo, debug, MemoryTrace.Off, log), [text]),
+                }
+            },
+        }
+    },
+    (_, _, code) => code,
+}
+
 pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> DebugFlow.Plan -> Llvm.Code {
     (f, Llvm.Code(_, saved), body, linkage, params, plan) => match {
         (Direct) => body,
@@ -236,42 +279,25 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> DebugFlow.
             );
             (next, worker, implText) := intern(shape, wanted, definition, unit);
             values := Items.concat([concat(["ptr @", worker])], targets);
-            emit(
-                Llvm.Code(next, saved),
-                [
-                    implText,
-                    "@dict.",
-                    name,
-                    " = private constant [",
-                    show(size(values)),
-                    " x ptr] [",
-                    join(", ", values),
-                    "]\n",
-                    linkage,
-                    result,
-                    " @",
-                    name,
-                    "(",
-                    params,
-                    ") {\n",
-                    "  %output = alloca ",
-                    result,
-                    "\n  call void @",
-                    worker,
-                    "(ptr @dict.",
-                    name,
-                    ", ptr %output, ",
-                    params,
-                    ")\n",
-                    "  %value = load ",
-                    result,
-                    ", ptr %output\n  ret ",
-                    result,
-                    " %value\n}\n"
-                ]
-            )
+            table := emit(Llvm.Code(next, saved), [
+                implText, "@dict.", name, " = private constant [", show(size(values)),
+                " x ptr] [", join(", ", values), "]\n"
+            ]);
+            match (Llvm.deferred(table, name)) {
+                (true) => Llvm.postpone(table, name, EmitLog.Shared(name, worker, result, params)),
+                (false) => wrapper(table, linkage, name, worker, result, params),
+            }
         },
     }(dispatch(f)),
+}
+
+pub wrapper :: Llvm.Code -> Text -> Text -> Text -> Text -> Text -> Llvm.Code {
+    (code, linkage, name, worker, result, params) => emit(code, [
+        linkage, result, " @", name, "(", params, ") {\n",
+        "  %output = alloca ", result, "\n  call void @", worker,
+        "(ptr @dict.", name, ", ptr %output, ", params, ")\n",
+        "  %value = load ", result, ", ptr %output\n  ret ", result, " %value\n}\n"
+    ]),
 }
 
 // Stack slots for aggregate debug values must dominate every iteration.

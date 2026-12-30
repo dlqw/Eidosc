@@ -131,13 +131,15 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
         triple := concat(["-mtriple=", Targets.triple(target)]);
         (passes, level) := match {
             (true) => ("-passes=verify", "-O0"),
-            (false) => ("-passes=default<O3>", "-O3"),
+            (false) => {
+                n := Dict.get(flags, "--opt-level") orelse "3";
+                (concat(["-passes=default<O", n, ">"]), concat(["-O", n]))
+            },
         }(debug);
         cpu := match {
             (true) => ["-mcpu=native"],
             (false) => [],
         }(flags.contains("--native"));
-        stats := flags.contains("--cache-stats");
         report := concat([bc, ".yaml"]);
         tune := match {
             (true) => [
@@ -172,10 +174,14 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
             Items.concat(Items.concat([triple, level, mode], cpu), features),
             sections
         );
-        args := match {
+        machine := match {
             (true) => base.append("-relocation-model=pic"),
             (false) => base,
         }(target != Targets.Windows && (kind == RuntimeObject || flags.contains("--sanitize")));
+        args := match (flags.contains("--function-report")) {
+            (true) => machine.append("-pass-remarks-analysis=prologepilog"),
+            (false) => machine,
+        };
         match (flags.contains("--incremental")) {
             (true) => ModuleBuild.run(
                 ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
@@ -189,46 +195,17 @@ build :: Options -> Files -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Res
                     )
                 }
             ),
-            (false) => {
-                (cache, restored, source, needs, update) := Artifact.prepare(
-                    flags,
-                    dir,
-                    opt,
-                    llc,
-                    Items.concat(switches, args),
-                    unit,
-                    inputs.append(output),
-                    obj
-                )?;
-                before := BuildTime.start(flags.contains("--timings"));
-                match {
-                    (true) => Ok(()),
-                    (false) => {
-                        write(ll, source)?;
-                        Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
-                        match {
-                            (true) => Remarks.write(report),
-                            (false) => Ok(()),
-                        }(vector)?;
-                        match {
-                            (Llvm) if (isEmpty(needs)) => Ok(()),
-                            (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
-                        }(kind)
-                    },
-                }(restored != None)?;
-                linking := BuildTime.phase(before, "objects");
-                SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
-                finish(
-                    Options(target, kind, output, links, flags, inputs),
-                    Files(dir, ll, bc, obj, rt),
-                    source,
-                    bundle,
-                    debug,
-                    []
-                )?;
-                _ := BuildTime.phase(linking, "finish");
-                Artifact.finish(cache, obj, restored, stats, update, output)
-            },
+            (false) => ParallelCodegen.run(
+                ModuleBuild.Tools(dir, ll, bc, opt, llc, switches, args),
+                flags, unit, inputs, output, obj, kind == Assembly, kind == Llvm,
+                fn(objects, source) {
+                    finish(
+                        Options(target, kind, output, links, flags, inputs),
+                        Files(dir, ll, bc, obj, rt),
+                        source, bundle, debug, Array.drop(1, objects)
+                    )
+                }
+            ),
         }
     },
 }
@@ -319,7 +296,7 @@ pub writeUnit :: Options -> Artifact.Input -> Option(Targets.Bundle) ->{IO} Resu
         isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
         write(path, source)?;
-        Artifact.finish(Artifact.Disabled("disabled"), "", None, flags.contains("--cache-stats"), Artifact.Skip, path)
+        Artifact.finish([Artifact.Disabled("disabled")], [""], None, flags.contains("--cache-stats"), Artifact.Skip, path)
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
         dest := absolute(path)?;

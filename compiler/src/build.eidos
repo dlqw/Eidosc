@@ -3,49 +3,12 @@ use Text.{byteLength, concat, slice};
 
 Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
 
-// The parser and help share one list. An empty operand denotes a switch.
-pub spec :: () -> Array((Text, Text)) {
-    () => [
-        ("--backend", "llvm|rust"),
-        ("--standalone", ""),
-        ("--freestanding", ""),
-        ("--target", "TRIPLE"),
-        ("--emit", "rust|llvm|asm|obj|lib|runtime|exe"),
-        ("-o", "OUTPUT"),
-        ("--runtime-object", "FILE"),
-        ("--link", "FILE"),
-        ("--sanitize", "address|thread"),
-        ("--entry", "NAME"),
-        ("--entry-only", ""),
-        ("--specialization-budget", "N"),
-        ("--cache-dir", "DIRECTORY"),
-        ("--incremental", ""),
-        ("--no-incremental", ""),
-        ("--adaptive", ""),
-        ("--locked", ""),
-        ("--offline", ""),
-        ("--no-cache", ""),
-        ("--no-node-reuse", ""),
-        ("--vector-report", ""),
-        ("--scalar", ""),
-        ("--cache-stats", ""),
-        ("--explain-cache", ""),
-        ("--timings", ""),
-        ("--memory-report", ""),
-        ("--performance-report", ""),
-        ("--performance-json", ""),
-        ("--native", ""),
-        ("-g", ""),
-        ("--debug", "")
-    ],
-}
-
 accepts :: Text -> bool -> bool {
     (s, value) => Array.any(
         match {
             ((key, arg)) => s == key && (arg != "") == value,
         },
-        spec()
+        BuildFlags.spec()
     ),
 }
 
@@ -76,6 +39,12 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
                 ),
                 ("--sanitize") if ((Dict.get(flags, s) orelse value) != value) => Err(
                     bad("address and thread sanitizers cannot be combined")
+                ),
+                ("--opt-level") if (!contains(value, ["0", "1", "2", "3"])) => Err(
+                    bad("--opt-level expects 0, 1, 2 or 3")
+                ),
+                ("--codegen-units") if (value != "auto" && !contains(value, map(show, range(1, 17)))) => Err(
+                    bad("--codegen-units expects auto or an integer from 1 to 16")
                 ),
                 ("--cache-dir") => options(
                     xs,
@@ -130,6 +99,16 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
     },
 }
 
+// Library inputs and debug locations already use the host's path separators.
+// Match that spelling in the build key without changing the root used for
+// file access, folding case, or resolving any directory segments.
+cacheRoot :: CheckStore.Store -> Text -> Text {
+    (CheckStore.Slot(Location.Root(Path.Windows, _), _, _, _), root) if (
+        Text.contains("/", root) && Result.unwrapOr(false, Path.isAbsolute(Path.Windows, root))
+    ) => Text.replace("/", "\\", root),
+    (_, root) => root,
+}
+
 pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
     (project, output, debug) => protectFiles(Project.protected(project)?, output, debug),
 }
@@ -173,16 +152,25 @@ pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.
     },
 }
 
-resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> bool ->{IO} Result(
-    Driver.Failure, Resolve.Program
-) {
-    (project, None, _, _) => Resolve.project(project),
-    (project, Some(sources), store, explain) => {
-        user := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
+resolve :: Project.Loaded -> Option(Array((Text, Text))) -> CheckStore.Store -> BuildStore.Store ->
+    Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Resolve.Program, SyntaxStore.Update)) {
+    (project, None, _, _, _) => Ok((Resolve.project(project)?, SyntaxStore.skip())),
+    (project, Some(sources), store, native, flags) => {
+        slot := match (native) {
+            (BuildStore.Off) => CheckStore.Off,
+            (_) => store,
+        };
+        timed := flags.contains("--timings");
+        before := BuildTime.start(timed);
+        (user, known, syntax) := SyntaxStore.load(slot, Project.files(project))?;
+        after := BuildTime.phase(before, "syntax");
         library := Library.loadWith(Library.snapshot(sources))?;
-        (isolated, base, program) := Resolve.indexed(library, user)?;
-        (expanded, _) := Schedule.stored(store, explain, isolated, base, program, None)?;
-        Ok(expanded)
+        (isolated, index, resolved) := Resolve.rawWith(library, user, known)?;
+        program := Aliases.expand(index, resolved)?;
+        update := SyntaxStore.prepare(syntax, resolved, flags.contains("--cache-stats"), size(known));
+        _ := BuildTime.phase(after, "names");
+        (expanded, _) := Schedule.stored(store, flags.contains("--explain-cache"), isolated, library, program, None)?;
+        Ok((expanded, update))
     },
 }
 
@@ -190,20 +178,25 @@ Prepared :: union {
     Prepared(Project.Loaded, Array((Text, Text)), Incremental.Image, Array(Text), NativeProof.Input)
 }
 
-pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
-    (run, xs) => Result.map(match { ((status, _)) => status }, execute(None, run, xs)),
+pub command :: Option(Targets.Target) -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (runner, xs) => Result.map(match { ((status, _)) => status }, execute(None, runner, xs)),
 }
 
 pub service :: Project.Loaded -> Array((Text, Text)) -> Incremental.Image -> Array(Text) ->
     Array(Text) -> NativeProof.Input ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
     (project, sources, image, open, xs, prior) => {
         protected := Items.concat(open, map(match { ((path, _)) => path }, sources));
-        execute(Some(Prepared(project, sources, image, protected, prior)), false, xs)
+        execute(Some(Prepared(project, sources, image, protected, prior)), None, xs)
     },
 }
 
-execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
-    (ready, run, xs) => match {
+checkTarget :: Option(Targets.Target) -> Targets.Target -> Result(Driver.Failure, Targets.Target) {
+    (Some(host), target) if (target != host) => Err(bad("cannot run a cross-compiled executable")),
+    (_, target) => Ok(target),
+}
+
+execute :: Option(Prepared) -> Option(Targets.Target) -> Array(Text) ->{IO} Result(Driver.Failure, (u8, Option(NativeProof.Hint))) {
+    (ready, runner, xs) => match {
         (Options(_, flags, _, _)) if (
             Option.isSome(ready) && (Dict.get(flags, "--backend") == Some("rust") ||
                 Dict.get(flags, "--emit") == Some("rust") || flags.contains("--performance-json"))
@@ -212,8 +205,9 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             Dict.get(flags, "--backend") == Some("rust") || Dict.get(flags, "--emit") == Some(
                 "rust"
             )
-        ) => Result.map(code => (code, None), RustDriver.command(run, path, flags, links, args)),
+        ) => Result.map(code => (code, None), RustDriver.command(Option.isSome(runner), path, flags, links, args)),
         (Options(path, flags, links, args)) => {
+            run := Option.isSome(runner);
             free := flags.contains("--freestanding");
             format := kind(Dict.get(flags, "--emit") orelse "exe")?;
             backend := Dict.get(flags, "--backend") orelse "llvm";
@@ -225,24 +219,52 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 (false, true) => Ok(Performance.Machine([])),
                 (_, _) => Ok(Performance.Silent),
             }?;
-            trace := MemoryTrace.Mode(flags.contains("--memory-report"), report);
+            profile := flags.contains("--function-report");
+            sites := flags.contains("--runtime-copy-sites");
+            metrics := flags.contains("--runtime-metrics") || sites;
+            trace := MemoryTrace.Mode(flags.contains("--memory-report"), report, metrics, sites);
             sanitized := flags.contains("--sanitize");
             requested := flags.contains("--incremental") || flags.contains("--adaptive");
+            units := Dict.get(flags, "--codegen-units") orelse "1";
+            level := Dict.get(flags, "--opt-level") orelse "3";
             rt := Dict.get(flags, "--runtime-object");
-            bare := match {
-                (None) => Ok(false),
-                (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
+            named := match {
+                (None) => Ok(None),
+                (Some(name)) => Ok(Some(checkTarget(runner, Targets.parse(name)?)?)),
             }(Dict.get(flags, "--target"))?;
+            bare := Option.map(Targets.isBare, named) orelse false;
             match {
+                (_) if (metrics && (format != Toolchain.Executable || requested)) => Err(
+                    bad("--runtime-metrics or --runtime-copy-sites requires a whole LLVM executable without --incremental or --adaptive")
+                ),
+                (_) if (metrics && run && flags.contains("--performance-json")) => Err(
+                    bad("run --runtime-metrics or --runtime-copy-sites cannot share stderr with --performance-json")
+                ),
                 (_) if ((requested && flags.contains("--no-incremental")) ||
                     (flags.contains("--incremental") && flags.contains("--adaptive"))) => Err(
                     bad("choose only one of --adaptive, --incremental and --no-incremental")
                 ),
+                (_) if (flags.contains("--opt-level") && debug) => Err(
+                    bad("--debug selects its own optimization level")
+                ),
+                (_) if (vector && (level == "0" || level == "1")) => Err(
+                    bad("--vector-report requires --opt-level 2 or 3")
+                ),
+                (_) if (units != "1" && (format != Toolchain.Executable || requested || debug || level == "0" ||
+                    sanitized || profile || vector)) => Err(
+                    bad("--codegen-units requires a whole optimized LLVM executable without sanitizers, --function-report or --vector-report")
+                ),
+                (_) if (profile && (requested || flags.contains("--performance-json"))) => Err(
+                    bad("--function-report requires a whole LLVM build without --performance-json")
+                ),
                 (_) if (requested && format != Toolchain.Executable) => Err(
                     bad("incremental builds require an executable")
                 ),
-                (_) if (requested && (debug || vector || sanitized || flags.contains("--memory-report"))) => Err(
-                    bad("incremental builds cannot be combined with debug information, sanitizers, --vector-report or --memory-report")
+                (_) if (flags.contains("--adaptive") && debug) => Err(
+                    bad("--adaptive cannot be combined with debug information")
+                ),
+                (_) if (requested && (vector || sanitized || flags.contains("--memory-report"))) => Err(
+                    bad("incremental builds cannot be combined with sanitizers, --vector-report or --memory-report")
                 ),
                 (_) if (flags.contains("--entry-only") && format != Toolchain.Executable) => Err(
                     bad("--entry-only requires an executable")
@@ -302,27 +324,19 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             explicit := flags.contains("--entry");
             packed := format == Toolchain.Library && explicit && free == false;
             (target, bundle) := match {
-                (Some(s)) if (format != Toolchain.Executable && packed == false) => Ok(
-                    (Targets.parse(s)?, None)
-                ),
-                (Some(s)) if (rt != None) => {
-                    named := Targets.parse(s)?;
-                    data := Targets.compiled(named, rt orelse "")?;
-                    Ok((named, Some(data)))
+                (Some(t)) if (format != Toolchain.Executable && packed == false) => Ok((t, None)),
+                (Some(t)) if (rt != None) => {
+                    data := Targets.compiled(t, rt orelse "")?;
+                    Ok((t, Some(data)))
                 },
                 (requested) => {
                     root := Targets.setting("EIDOS_RUNTIME_ROOT", ".")?;
                     data := Targets.load(root)?;
                     host := Targets.host(data)?;
-                    named := Targets.parse(requested orelse Targets.triple(host))?;
-                    match {
-                        (true) if (host != named) => Err(
-                            bad("cannot run a cross-compiled executable")
-                        ),
-                        (_) => Ok((named, Some(data))),
-                    }(run)
+                    target := checkTarget(runner, requested orelse host)?;
+                    Ok((target, Some(data)))
                 },
-            }(Dict.get(flags, "--target"))?;
+            }(named)?;
             match {
                 (true) if (free == false) => Err(bad("bare-metal targets require --freestanding")),
                 (_) => Ok(()),
@@ -364,7 +378,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             )?;
             // Requests that report compilation details always regenerate them.
             cached := configured.contains("--cache-dir") && !configured.contains("--no-cache") &&
-                format != Toolchain.Llvm && !debug && !vector && !sanitized && !MemoryTrace.enabled(trace);
+                format != Toolchain.Llvm && !profile && !vector && !sanitized && !MemoryTrace.enabled(trace);
             sources := match (cached, ready) {
                 (true, Some(Prepared(_, sources, _, _, _))) => Ok(Some(sources)),
                 (true, None) => Ok(Some(Library.inputs()?)),
@@ -376,9 +390,9 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             };
             root := Targets.setting("EIDOS_SYSROOT", ".")?;
             common := [
-                root, Targets.triple(target), show(format), show(mode), entry, show(explicit),
-                show(packed), show(budget), show(flags.contains("--no-node-reuse")),
-                show(flags.contains("--native")), show(flags.contains("--scalar"))
+                cacheRoot(slot, root), Targets.triple(target), show(format), show(mode), entry, show(explicit),
+                show(packed), show(debug), show(budget), show(flags.contains("--no-node-reuse")),
+                show(flags.contains("--native")), show(flags.contains("--scalar")), units, level
             ];
             history := match (format) {
                 (Toolchain.Executable) => slot,
@@ -388,7 +402,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                 Dict.get(configured, "--cache-dir") orelse "", show(flags.contains("--standalone")), show(links),
                 rt orelse ""
             ]);
-            (settings, trial) := BuildPolicy.select(history, project, configured, policy, run);
+            (settings, trial) := BuildPolicy.select(history, project, configured, policy, run && !debug && units == "1");
             split := settings.contains("--incremental");
             _ := BuildTime.phase(begin, "project");
             generate := fn(store, read) {
@@ -397,17 +411,21 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                         Ok((image.typed, image.ir, ModuleIr.Skip, BuildTime.start(timed))),
                     (None) => {
                         before := BuildTime.start(timed);
-                        program := resolve(project, sources, slot, settings.contains("--explain-cache"))?;
+                        (resolved, prefetched) := BuildTypes.alongside(store, timed, fn() {
+                            resolve(project, sources, slot, store, settings)
+                        });
+                        (program, syntax) := resolved?;
                         solved := BuildTime.phase(before, "resolve");
-                        (checked, scope, types, macros) := BuildTypes.solve(store, program)?;
+                        (checked, scope, types, macros) := BuildTypes.solve(store, program, prefetched)?;
                         match (settings.contains("--explain-cache"), store) {
                             (true, BuildStore.Slot(_, _, _, _, _)) => CheckStore.explain(BuildTypes.reasons(types)),
                             (true, BuildStore.Off) if (split) => CheckStore.explain(["incremental storage disabled"]),
                             (_, _) => (),
                         };
                         lower := BuildTime.phase(solved, "solve");
-                        (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked)?;
+                        (m, update) := ModuleIr.lower(program, timed, store, scope, types, checked, BuildTypes.archive(prefetched))?;
                         MacroCache.publish(slot, settings.contains("--cache-stats"), macros);
+                        SyntaxStore.publish(slot, syntax, Dict.get(settings, "-o") orelse defaultOutput(source, target, format));
                         Ok((checked, m, update, lower))
                     },
                 }?;
@@ -438,14 +456,15 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     mode,
                     entry,
                     info,
-                    MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport),
+                    MemoryTrace.Mode(flags.contains("--memory-report"), requestedReport, metrics, sites),
                     flags.contains("--no-node-reuse") == false,
                     budget,
-                    flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
+                    level != "0" && flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
                         "--debug"
                     ) == false && flags.contains("-g") == false,
                     split,
                     timed,
+                    profile,
                     match (ready) {
                         (Some(Prepared(_, _, image, _, _))) => NativeMemo.resident(store, image.evidence, clean, read),
                         (None) => NativeMemo.select(store, update, clean, read),
@@ -453,7 +472,7 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
                     match (ready) {
                         // Adaptive policy may select an unsplit build. The verified
                         // closure conversion is independent of object partitioning.
-                        (Some(Prepared(_, _, image, _, loaded))) if (requested && !flags.contains("--no-cache")) =>
+                        (Some(Prepared(_, _, image, _, loaded))) if (requested && !debug && !flags.contains("--no-cache")) =>
                             Native.Prior(StaticCalls.current(image.calls), loaded),
                         (_) => Native.Cold,
                     }
@@ -466,12 +485,13 @@ execute :: Option(Prepared) -> bool -> Array(Text) ->{IO} Result(Driver.Failure,
             };
             (unit, hint) := match (sources) {
                 (Some(_)) => {
-                    store := BuildStore.select(project, slot, common.append(show(split)));
+                    store := BuildStore.select(project, slot, common.append(show(split)), debug && split);
                     ir := match (split) {
                         (true) => store,
                         (false) => BuildStore.Off,
                     };
                     hint := match (ready) {
+                        (_) if (debug) => None,
                         (Some(Prepared(_, _, image, _, _))) => NativeProof.hint(
                             NativeMemo.resident(ir, image.evidence, isEmpty(image.warnings), true)
                         ),

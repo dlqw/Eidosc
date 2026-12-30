@@ -19,7 +19,7 @@ public enum CTypeKind
 public sealed record CTypeInfo
 {
     [JsonPropertyName("kind")]
-    public CTypeKind Kind { get; init; }
+    public CTypeKind Kind { get; init; } = CTypeKind.Unknown;
     [JsonPropertyName("name")]
     public string Name { get; init; } = "";
     [JsonPropertyName("spelling")]
@@ -27,23 +27,32 @@ public sealed record CTypeInfo
     [JsonPropertyName("is_const")]
     public bool IsConst { get; init; }
     [JsonPropertyName("is_unsigned")]
-    public bool IsUnsigned { get; init; }
+    public bool? IsUnsigned { get; init; }
     [JsonPropertyName("pointer_depth")]
     public int PointerDepth { get; init; }
     [JsonPropertyName("array_size")]
     public int ArraySize { get; init; }
 
-    public bool IsPointer => Kind == CTypeKind.Pointer || PointerDepth > 0;
-    public bool IsCharPointer => IsPointer && (Spelling.Contains("char") || Spelling.Contains("Char"));
-    public bool IsVoidPointer => IsPointer && Spelling.Contains("void");
-    public bool IsStructValue => Kind == CTypeKind.Struct || (Kind == CTypeKind.Typedef &&
-        Spelling != "bool" && Spelling != "size_t" && Spelling != "uintptr_t" &&
-        Spelling != "int8_t" && Spelling != "int16_t" && Spelling != "int32_t" && Spelling != "int64_t" &&
-        Spelling != "uint8_t" && Spelling != "uint16_t" && Spelling != "uint32_t" && Spelling != "uint64_t" &&
-        Spelling != "float" && Spelling != "double" && Spelling != "int" && Spelling != "unsigned int" &&
-        Spelling != "long" && Spelling != "unsigned long" && Spelling != "short" && Spelling != "unsigned short" &&
-        Spelling != "char" && Spelling != "unsigned char" && Spelling != "void");
-    public bool IsEnumValue => Kind == CTypeKind.Enum;
+    [JsonPropertyName("size")]
+    public int? Size { get; init; }
+    [JsonPropertyName("alignment")]
+    public int? Alignment { get; init; }
+    [JsonPropertyName("return_type")]
+    public CTypeInfo? ReturnType { get; init; }
+    [JsonPropertyName("params")]
+    public List<CParamInfo>? Params { get; init; }
+    [JsonPropertyName("is_variadic")]
+    public bool IsVariadic { get; init; }
+    [JsonPropertyName("calling_convention")]
+    public string? CallingConvention { get; init; }
+
+    // Earlier .NET serializers included these derived properties in the IR.
+    // Only the actual type metadata determines the ABI.
+    [JsonIgnore] public bool IsPointer { get; }
+    [JsonIgnore] public bool IsCharPointer { get; }
+    [JsonIgnore] public bool IsVoidPointer { get; }
+    [JsonIgnore] public bool IsStructValue { get; }
+    [JsonIgnore] public bool IsEnumValue { get; }
 }
 
 public sealed record CParamInfo
@@ -64,6 +73,12 @@ public sealed record CFunctionInfo
     public bool IsVariadic { get; init; }
     [JsonPropertyName("params")]
     public List<CParamInfo> Params { get; init; } = [];
+    [JsonPropertyName("is_static")]
+    public bool IsStatic { get; init; }
+    [JsonPropertyName("is_inline")]
+    public bool IsInline { get; init; }
+    [JsonPropertyName("calling_convention")]
+    public string? CallingConvention { get; init; }
 }
 
 public sealed record CFieldInfo
@@ -73,9 +88,13 @@ public sealed record CFieldInfo
     [JsonPropertyName("type")]
     public CTypeInfo Type { get; init; } = new();
     [JsonPropertyName("offset")]
-    public int Offset { get; init; }
+    public int? Offset { get; init; }
+    [JsonPropertyName("is_bitfield")]
+    public bool IsBitfield { get; init; }
+    [JsonPropertyName("bit_width")]
+    public int? BitWidth { get; init; }
     [JsonPropertyName("size")]
-    public int Size { get; init; }
+    public int? Size { get; init; }
 }
 
 public sealed record CStructInfo
@@ -86,12 +105,16 @@ public sealed record CStructInfo
     public string? TypedefName { get; init; }
     [JsonPropertyName("fields")]
     public List<CFieldInfo> Fields { get; init; } = [];
+    [JsonPropertyName("is_union")]
+    public bool IsUnion { get; init; }
+    [JsonPropertyName("is_packed")]
+    public bool IsPacked { get; init; }
     [JsonPropertyName("size")]
-    public int Size { get; init; }
+    public int? Size { get; init; }
     [JsonPropertyName("alignment")]
-    public int Alignment { get; init; }
+    public int? Alignment { get; init; }
 
-    public string EffectiveName => TypedefName ?? Name;
+    public string EffectiveName => string.IsNullOrEmpty(TypedefName) ? Name : TypedefName;
 }
 
 public sealed record CEnumValueInfo
@@ -99,7 +122,7 @@ public sealed record CEnumValueInfo
     [JsonPropertyName("name")]
     public string Name { get; init; } = "";
     [JsonPropertyName("value")]
-    public long Value { get; init; }
+    public required Int128 Value { get; init; }
 }
 
 public sealed record CEnumInfo
@@ -111,9 +134,11 @@ public sealed record CEnumInfo
     [JsonPropertyName("values")]
     public List<CEnumValueInfo> Values { get; init; } = [];
     [JsonPropertyName("underlying_is_signed")]
-    public bool UnderlyingIsSigned { get; init; }
+    public bool? UnderlyingIsSigned { get; init; }
+    [JsonPropertyName("size")]
+    public int? Size { get; init; }
 
-    public string EffectiveName => TypedefName ?? Name;
+    public string EffectiveName => string.IsNullOrEmpty(TypedefName) ? Name : TypedefName;
 }
 
 public sealed record CTypedefInfo
@@ -128,6 +153,8 @@ public sealed record CHeaderIr
 {
     [JsonPropertyName("header")]
     public string Header { get; init; } = "";
+    [JsonPropertyName("target")]
+    public string? Target { get; init; }
     [JsonPropertyName("functions")]
     public List<CFunctionInfo> Functions { get; init; } = [];
     [JsonPropertyName("structs")]

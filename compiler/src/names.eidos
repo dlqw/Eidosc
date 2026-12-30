@@ -54,13 +54,18 @@ pub parent :: Text -> Text {
 
 @tailrec
 pub lookup :: Index -> Space -> Text -> Text -> Option((Text, Symbol)) {
-    (index, space, prefix, name) => {
-        full := Project.qualify(prefix, name);
-        match {
-            (Some(symbol)) => Some((full, symbol)),
-            (None) if (prefix == "") => None,
-            (_) => lookup(index, space, parent(prefix), name),
-        }(find(index, space, full))
+    (index, space, "", name) => Some((name, find(index, space, name)?)),
+    (index, space, prefix, "") => match (find(index, space, prefix)) {
+        (Some(symbol)) => Some((prefix, symbol)),
+        (None) => lookup(index, space, parent(prefix), ""),
+    },
+    (Index(table, paths, aliases), space, prefix, name) => {
+        // Construct the returned qualified name only on a successful lookup.
+        key := concat([tag(space), prefix, ".", name]);
+        match (Dict.get(table, key)) {
+            (Some(symbol)) => Some((Project.qualify(prefix, name), symbol)),
+            (None) => lookup(Index(table, paths, aliases), space, parent(prefix), name),
+        }
     },
 }
 
@@ -73,7 +78,7 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
         name := Project.qualify(moduleName(decl), value(node));
         key := concat([tag(space), name]);
         visible := has(Tree.Public, Library.node(decl)) && (
-            (form(node) != Tree.Variant && form(node) != Tree.Field) || exported(decl)
+            (form(node) != Tree.Variant && form(node) != Tree.Field) || !has(Tree.Opaque, Library.node(decl))
         );
         symbol := Symbol(decl, node, visible);
         kind := origin(decl);
@@ -92,12 +97,11 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
                             )
                         )
                     ) => {
-                        label := leaf(name);
-                        Dict.insert(
-                            paths,
-                            label,
-                            Array.append(Dict.get(paths, label) orelse [], name)
-                        )
+                        label := match (value(node)) {
+                            ("") => leaf(name),
+                            (member) => leaf(member),
+                        };
+                        Dict.updateWith(paths, label, [], xs => xs.append(name))
                     },
                     (_) => paths,
                 }(space);
@@ -165,22 +169,26 @@ projections :: Library.Decl -> Index -> Array(Tree.Node) -> Result(Driver.Failur
     ),
 }
 
+members :: Tree.Node -> Array(Tree.Node) {
+    (node) => filter(n => form(n) == Tree.Variant || form(n) == Tree.Method, Tree.parts(node)),
+}
+
 register :: Index -> Library.Decl -> Result(Driver.Failure, Index) {
     (index, decl) => {
         node := Library.node(decl);
-        members := filter(n => form(n) == Tree.Variant || form(n) == Tree.Method, Tree.parts(node));
         match {
             (Tree.Import) => Ok(index),
             (Tree.Module) => insert(decl, Module, index, node),
             (Tree.Alias) => insert(decl, Data, index, node),
             (Tree.Union) => {
-                tags := tryFold(insert(decl, Value), insert(decl, Data, index, node)?, members)?;
-                projections(decl, tags, members)
+                variants := members(node);
+                tags := tryFold(insert(decl, Value), insert(decl, Data, index, node)?, variants)?;
+                projections(decl, tags, variants)
             },
             (Tree.Protocol) => tryFold(
                 insert(decl, Value),
                 insert(decl, Protocol, index, node)?,
-                members
+                members(node)
             ),
             (Tree.Instance) => Ok(index),
             (_) => insert(decl, Value, index, node),

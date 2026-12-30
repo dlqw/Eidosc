@@ -149,8 +149,6 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
                 Library.node(d)
             ) == false
         );
-        info := Some(Signatures.render(scheme));
-        t := Some(Catalog.ty(scheme));
         match {
             (Tree.Field) if (Library.origin(d) == Library.User) => match {
                 (Some(file)) => {
@@ -160,20 +158,21 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
                         12,
                         restriction(Names.exported(d), Library.moduleName(d)),
                         pos,
-                        info,
-                        t
+                        Some(Signatures.render(scheme)),
+                        Some(Catalog.ty(scheme))
                     );
                     Index(v, Dict.insert(values, name, item), types)
                 },
                 (_) => Index(v, values, types),
-            }(Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))),
+            }(Array.find(LspFile.belongs(d), LspAnalysis.files(v))),
             (_) if (visible) => {
                 code := match {
                     (Tree.Variant) => 22,
                     (Tree.Method) => 6,
                     (_) => 12,
                 }(form);
-                Index(v, Dict.insert(values, name, Symbol(name, code, "", None, info, t)), types)
+                item := Symbol(name, code, "", None, Some(Signatures.render(scheme)), Some(Catalog.ty(scheme)));
+                Index(v, Dict.insert(values, name, item), types)
             },
             (_) => Index(v, values, types),
         }(form)
@@ -263,7 +262,7 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
                 Symbol(key, 8, "", None, describe(t), Some(t))
             ),
             (Some(LspFields.Field(key, d, first, t, _))) => {
-                source := Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))?;
+                source := Array.find(LspFile.belongs(d), LspAnalysis.files(v))?;
                 Some(Symbol(key, 8, "", Some((number(source), first)), describe(t), Some(t)))
             },
             (_) => ordinary(idx, file, i),

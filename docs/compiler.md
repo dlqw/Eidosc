@@ -1,10 +1,10 @@
-# 如何使用 eidosc 1.10.0
+# 如何使用 eidosc
 
-独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
+独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。我们可以运行 `eidosc --version` 确认当前使用的版本。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
 
 ## 我们怎样使用独立工具包
 
-我们先从 [Eidos 1.10.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。
+我们先从 [Eidos 1.11.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。
 
 如果我们使用 Windows，就可以在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
 
@@ -51,7 +51,7 @@ eidosc doctor
 
 我们可以运行 `eidosc doctor --check-native` 来检查普通的编译和链接环境。工具包通过检查后，编译器会显示 `OPT`、`LLC` 和链接器的配置，然后在临时目录中编译并链接一个内置的小程序。编译器会跳过构建缓存，并且会在检查后清理临时文件。这个过程不会加载当前项目，也不会运行生成的程序。
 
-这项检查不会验证调试信息。我们在 Linux 上使用 `--debug` 或 `-g` 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 `opt` 仍会在 `#dbg_value` 处报告 `expected instruction opcode`。如果系统中安装了多个版本，我们可以把 `OPT` 和 `LLC` 分别指向同一版本的 `opt` 和 `llc`。调试构建不能同时启用 `--incremental`。
+这项检查不会验证调试信息。我们在 Linux 上使用 `--debug` 或 `-g` 时，可以选用 LLVM 19.1 或 20.1。即使普通构建已经成功，LLVM 18.1 的 `opt` 仍会在 `#dbg_value` 处报告 `expected instruction opcode`。如果系统中安装了多个版本，我们可以把 `OPT` 和 `LLC` 分别指向同一版本的 `opt` 和 `llc`。如果我们正在使用 1.10.0，编译器就会拒绝同时启用 `--debug` 和 `--incremental`。
 
 如果检查报告找不到工具，我们将先核对 `PATH` 中的工具名称以及上述环境变量。至于链接器，Windows 会读取 `LLD_LINK`，Linux 会读取 `LD_LLD`。如果 Windows 上的链接器报告缺少 `kernel32.lib` 等导入库，我们还需要核对 `LIB` 是否包含 Windows SDK 的 x64 库目录。
 
@@ -108,6 +108,37 @@ eidosc check . --offline --fix --json
 
 第二条命令会修改项目的源文件。编译器只会补上缺失的分号，或者在文件末尾补上缺失的右括号。编译器会先确认整个文件已经能够解析，再写入修改并重新检查项目。如果编译器修改了文件，报告就会在 `fixedFiles` 中列出这些文件。如果程序仍有类型错误，命令仍会返回退出码 1。对于 IO 效应名称的拼写等其他问题，开发者需要先审阅建议，再决定是否采用。我们还可以在 VS Code 的诊断位置选择快速修复，或者对当前文档运行 **Fix All Safe Syntax Errors**。
 
+#### 我们怎样简化模式和字段操作
+
+使用 1.11.0 时，我们可以先用 `--check` 查看当前项目中哪些文件可以简化，再用 `--write` 写入修改。我们也可以把 `.` 换成单个 `.eidos` 文件的路径。
+
+```sh
+eidosc simplify . --check
+eidosc simplify . --write
+```
+
+第一条命令会列出可以简化的文件，并且会保留源码原样。如果编译器发现了可以简化的写法，命令就会返回退出码 1。如果检查通过并且没有需要修改的文件，命令就会返回退出码 0。
+
+第二条命令会检查修改前后的程序。如果检查失败或者编译器推断出的函数签名发生了变化，编译器就不会写入修改。检查通过后，编译器只会更新当前项目的源码，并且会保留依赖包的源码原样。
+
+| 原来的写法 | 编译器简化后的写法 |
+| --- | --- |
+| `third :: (_, _, item) => item;` | `third :: (2.., item) => item;` |
+| `Track { title = title, plays = 0 }` | `Track { title, plays = 0 }` |
+| `map(t => t.title, tracks)` | `map(.title, tracks)` |
+| `p with { track = p.track with { plays = p.track.plays + 1 } }` | `p with { track.plays += 1 }` |
+| `(Row(id, name)) => (id, Row(id, name))` | `(Row(id, name) as whole) => (id, whole)` |
+| `match (row) { (Row(_, _)) => true, (_) => false }` | `row is Row(2..)` |
+| `Array.filterMap(match { (Row(id, _)) => Some(id), (_) => None }, rows)` | `@collect{ case Row(id, _) <- rows; id }` |
+| `x => digits(1, x, 3)` | `digits(1, _, 3)` |
+| `p with { x = 4 } with { y = 5 }` | `p with { x = 4, y = 5 }` |
+
+编译器会跳过宏参数和可能丢失注释的改写。因为两次调用 `read()` 可能会得到不同的结果，所以编译器会保留 `read() with { plays = read().plays + 1 }` 中的两次调用。
+
+编译器会检查原有绑定和求值顺序。对于 `as`，工具只会改写当前模块中按原参数重建的非泛型构造器。对于连续更新，工具只会合并互不重叠的顶层字段。例如，如果后一次更新需要读取前一次更新的结果，开发者就需要保留两次更新。命令行工具会检查集合函数的来源，因此编辑器只分析单个文档时可能会少显示一些建议。
+
+如果我们只想修改一处代码，就可以在支持 Eidos 语言服务器的编辑器中选中这段代码，然后查看重构建议。编辑器会根据当前文档提供建议。应用建议后，我们可以运行 `eidosc check .` 检查整个项目。
+
 ## 我们怎样用 Eidos 重建编译器
 
 我们可以在仓库根目录使用 Python 3.11 或更高版本运行[原生构建脚本](../scripts/bootstrap/native_stages.py)。我们将先选择适用于本机的 Eidos 1.7、1.8、1.9 或 1.10 工具包。在 Windows x64 上，我们将把 `$sdk` 设为工具包的目录，把 `$out` 设为尚不存在的输出目录。系统需要能从搜索路径中找到 LLVM 的 `opt`、`llc` 和 `lld-link`，并且要能通过 `LIB` 找到 Windows SDK 的导入库。
@@ -120,7 +151,23 @@ python -B scripts/bootstrap/native_stages.py $seed win64 $out
 
 在 Linux 上，我们将使用 `bin/eidosc`，并且会按照本机架构把 `win64` 换成 `linux-x64` 或 `linux-arm64`。系统还需要提供 `ld.lld`。如果旧版本需要过渡编译器，脚本就会先在临时目录中生成它。脚本会在每轮构建时重新生成运行时对象，然后核对第二轮和第三轮的产物，再检查编译器项目。Linux 上生成的编译器位于 `stage3/eidosc`。
 
-使用新编译器时，我们需要把 `EIDOS_SYSROOT` 设为仓库根目录，并把 `EIDOS_RUNTIME_ROOT` 设为构建输出目录下的 `runtime` 目录。脚本已经在这个目录中保存了本机的运行时对象和清单。我们可以用新编译器运行 `doctor` 来检查这两个路径。
+构建成功后，我们会在仓库根目录把 `$out` 设为输出目录的绝对路径，然后在当前终端中启用开发版。脚本已经把本机的运行时对象和清单写入了输出目录下的 `runtime` 目录。接下来，我们将用 `eidosc --version` 确认版本为 1.11.0，再用 `doctor` 检查运行时的路径。
+
+```powershell
+$compiler = Join-Path $out "stage3/eidosc.exe"
+$env:EIDOS_SYSROOT = $PWD.Path
+$env:EIDOS_RUNTIME_ROOT = Join-Path $out "runtime"
+$env:PATH = "$out\stage3;$env:PATH"
+eidosc --version
+eidosc doctor
+```
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$out/runtime"
+export PATH="$out/stage3:$PATH"
+eidosc --version
+eidosc doctor
+```
 
 ## 从源文件运行程序
 
@@ -171,7 +218,7 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 ## 如何检查执行能力和重复检查的开销
 
-这一节介绍了 1.10.0 的[自举编译器](../compiler/src/main.eidos)。我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会执行完整的检查，并且不会读写磁盘缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
+我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会执行完整的检查，并且不会读写磁盘缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
 
 [解释器](../compiler/src/runtime.eidos)在执行入口函数之前，会沿直接调用和无条件跳转检查裸机操作和外部函数。因此，即使程序先写文件再通过辅助函数执行裸机指令，解释器也会在写入前报告错误。至于条件分支和间接调用，[执行器](../compiler/src/machine.eidos)会在程序实际选中操作时检查权限。编译期求值仍然会拒绝带有外部效果的调用。
 
@@ -236,6 +283,28 @@ eidosc build examples/readings.eidos --offline --no-cache --emit llvm --memory-r
 eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
 ```
 
+## 我们怎样测量大型值的复制和主线程的栈用量
+
+使用 1.11.0 时，我们可以先把[大型记录示例](#我们怎样查看大型记录的传递和更新)保存为 `style.eidos`，再运行下面的命令。编译器默认会关闭运行时测量。启用 `--runtime-metrics` 后，程序会在正常退出时向标准错误流写入两行统计，标准输出仍会显示 `(10, 15)`。
+
+```sh
+eidosc run style.eidos --offline --runtime-metrics
+```
+
+第一行的 `kind=dynamic` 会汇总所有线程在运行时执行的复制操作。示例中的 `recordUpdates=2` 表示程序执行了两次记录更新。因为第二次更新可以复用输入的存储空间，所以报告会显示 `recordCopies=1` 和 `recordBytes=32`。如果我们把最后的表达式改为 `(original.x, first.x, last.x)`，程序就需要保留 `first` 的原值，因此会复制两次，共计 64 字节。
+
+`totalCopies` 和 `totalBytes` 只会统计编译器在 LLVM 中间表示中标记的大型值复制操作，包括记录快照、共享堆对象的复制、字段复制、返回值复制和写入数组快照时复制的连续区间。一次数组追加可能会复制多个区间，`arraySpanCopies` 会分别计数。报告不会统计引用计数操作、数组扩容或处理器实际执行的搬移指令。
+
+程序还会用 `zeroFills` 和 `zeroBytes` 分别报告已标记的清零操作次数和字节数。清零操作不会计入 `totalCopies` 和 `totalBytes`。
+
+第二行的 `kind=sampled` 会报告主线程的采样次数 `samples` 和观测到的最大栈用量 `sampledPeakBytes`。程序会以 `eidos_main` 中的栈指针为基准，在进入 Eidos 函数的首个基本块时采样。循环可能会多次进入该基本块。因为采样会改变栈布局，并且可能遗漏两次采样之间的峰值，所以该数值不能用作线程栈容量的上限。
+
+`build` 和 `run` 只会在整程序构建 LLVM 可执行文件时接受 `--runtime-metrics`。开发者可以同时使用 `--memory-report` 查看编译阶段的静态判断。编译器会拒绝同时使用 `--incremental` 或 `--adaptive`，并且 `run` 还会拒绝同时使用 `--performance-json`。
+
+开发者可以运行 `eidosc run style.eidos --offline --runtime-copy-sites` 定位开销。程序会在汇总后分别输出 `runtime copy-site` 和 `runtime zero-site` 记录。`copies` 和 `fills` 会分别给出复制和清零的执行次数。开发者可以按 `bytes` 找到累计字节数最大的操作，再根据 `function`、`file`、`line` 和 `column` 定位源码。因为报告会包含文件路径并且计数会增加运行开销，所以开发者可以在排查问题时单独启用这个选项。
+
+开发者还可以运行 `eidosc build style.eidos --offline --function-report` 查看目标文件中的引用。`object memory relocations` 会分别列出应用的目标文件中引用 `memcpy`、`memmove` 和 `memset` 的重定位项数量。这个统计不会包含已经内联的操作，也无法反映运行时的执行次数。如果报告显示 `unavailable`，开发者可以将环境变量 `LLVM_OBJDUMP` 设为可用的 `llvm-objdump` 路径后重试。
+
 ## 编辑器和构建工具怎样共用编译器进程
 
 我们可以在可信的工作目录中启动 `eidosc serve`。客户端随后就能使用同一份项目检查结果来检查源码、运行测试和构建程序。服务会依次读取标准输入中的请求。每一行都需要包含一条带 `id` 的 JSON-RPC 2.0 请求。客户端需要使用 UTF-8 编码，每行在结尾的 LF 之前最多可以包含 1 MiB 的数据。服务会将每条响应单独写入标准输出的一行。客户端还需要单独读取标准错误流，以便接收构建工具的消息、耗时和缓存报告。
@@ -259,6 +328,8 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 | `shutdown` | 服务会返回 `null` 并退出。客户端也可以关闭标准输入来结束服务。 |
 
 客户端可以用 `path` 指定目录、项目清单或源文件，并且需要把每个选项和参数作为独立字符串放入 `args`。服务会以启动目录为基准解析相对路径。测试客户端还可以用 `cwd` 指明所需的工作目录。如果这个目录与启动目录不同，并且选中的测试带有效应，服务就可能在执行测试前将 `requiresProcess` 设为 `true`。此时，客户端可以在指定目录单独运行 `eidosc test`。如果连接意外中断，客户端就无法据此判断测试是否已经执行了。
+
+如果我们需要在修改后继续调试，就可以把 `--debug` 加入上例的 `eidos/build` 请求参数 `args` 中。即使上次生成的程序仍在磁盘上，本次类型检查也可能失败。因此，客户端只有在 `result.status` 为零时才应启动 `result.output` 指向的程序。
 
 如果请求格式有误，服务会返回 JSON-RPC 的 `error`。如果程序有误，服务就会在 `result` 中返回非零的 `status`。即使客户端请求了测试或构建，`cache` 和 `reusedFunctions` 也只会描述项目检查的复用情况。`reusedExpansions` 和 `executedExpansions` 会分别统计本次检查复用和重新执行的宏展开次数。如果项目没有变化，这两个数字都可能为零。服务可以计时时，`elapsedNanos` 会给出请求耗时。
 
@@ -318,13 +389,31 @@ eidosc run examples/inventory --offline --incremental --cache-stats
 
 默认情况下，`build` 会一起优化整个程序。对于启用了磁盘缓存的多文件项目，`run` 会自动选择构建方式。我们可以给 `build` 加上 `--adaptive` 来使用同样的选择方式。编译器会分别记录局部修改和大范围修改后的成功构建耗时，并且会比较近期耗时的中位数。计时会在程序开始运行前结束。因为首次构建还没有可供比较的历史记录，所以编译器会先根据项目大小选择构建方式。如果系统中缺少 `llvm-extract`，自动选择时就会改用全程序构建。
 
-如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与调试信息、检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
+如果我们希望固定构建方式，就可以使用 `--incremental` 强制分模块构建，或者使用 `--no-incremental` 强制全程序构建。分模块构建会增加工具的启动开销，并且可能限制跨模块内联。`--incremental` 和 `--adaptive` 只适用于原生可执行文件，并且不能与检测工具、内存报告或向量化报告一起使用。如果程序要求验证 SIMD 指令，编译器会把程序作为一个单元处理，并且会验证机器指令。
 
 ```sh
 eidosc check examples/inventory --offline --explain-cache
 eidosc build examples/inventory --offline --adaptive --explain-cache --cache-stats
 eidosc run examples/inventory --offline --no-incremental
 ```
+
+### 1.11.0 怎样支持增量调试构建和并行编译
+
+我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建复用了哪些构建结果。如果编译器直接复用了全部目标文件，输出中就可能没有函数统计。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 `--adaptive`。
+
+编译器复用特化方案时，`plannedInstances` 会显示方案中的实例总数，`reusedInstances` 会显示其中复用的实例数。我们可以用 `reusedLlvmFunctions` 和 `generatedLlvmFunctions` 查看编译器复用和重新生成了多少个 LLVM 函数。如果我们只移动了源码行，编译器可能会重新处理受影响的实例，但是仍然可以复用它们的 LLVM 函数体。
+
+如果开发者只在文件末尾追加注释，并且代码的位置和其他构建输入都没有变化，编译器就可以直接复用已经校验过的目标文件。开发者可以加上 `--explain-cache` 查看原因。如果注释改变了代码的行号，编译器就会更新受影响的调试信息。
+
+如果我们正在频繁修改界面，就可以用 `eidosc build . --opt-level 1 --timings` 试用较低的优化级别。`--opt-level` 会同时设置 LLVM 的优化级别和机器码生成级别。可选值为 `0`、`1`、`2` 和 `3`，默认值仍然是 `3`。不同级别会分别保存缓存。因为降低优化级别可能会影响程序的运行速度和体积，所以我们应该用实际应用比较结果。
+
+`--opt-level 0` 会关闭常规优化，并且不会生成调试信息。如果我们需要设置断点，就应该单独使用 `--debug` 或 `-g`。调试构建和 Rust 后端都不接受 `--opt-level`。并行生成机器码至少需要级别 `1`，向量化报告至少需要级别 `2`。
+
+整程序构建可执行文件时，开发者可以用 `--timings` 查看编译器省略了哪些工作。`LLVM early` 会报告跳过的函数体和包装函数数量。`LLVM unreachable` 会报告生成 LLVM IR 后才移除的定义数量和字节数。因为 `--function-report` 需要统计全部定义，所以这个选项会关闭提前裁剪。
+
+我们可以用 `eidosc build . --codegen-units auto --timings` 并行生成机器码。当优化级别为 `3`、LLVM IR 至少为 8 MiB，并且没有强制 SIMD 检查时，编译器会先在整个程序上优化全局定义并内联函数，再调用 `llvm-split` 拆分位码。多个进程随后会分别优化各个部分并生成机器码。计时报告会分别列出 `llvmPreOpt`、`llvmSplit` 和 `llvmOpt`。其他并行构建仍然会先完成全部优化，再拆分位码。我们可以通过 `LLVM_SPLIT` 指定工具路径。默认值 `1` 会保留串行构建。`auto` 最多会使用四个并行任务，并且会在找不到工具时改用串行构建。我们也可以指定 2 到 16 个任务。因为并行任务会增加内存占用，所以内存不足时我们可以减少任务数。
+
+并行构建只支持经过优化的 LLVM 可执行文件，并且不能与 `--incremental`、`--adaptive`、`--sanitize`、`--function-report` 或 `--vector-report` 同时使用。
 
 ## 如何检查生成的机器指令
 
@@ -524,6 +613,8 @@ Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
 `build`、`emit` 和 `run` 都已经支持这个选项。因为缓存中的目标文件没有保存优化器的诊断，所以请求报告时，编译器会跳过目标文件缓存。报告需要启用优化的 LLVM 后端，因此它不能与 `--scalar`、`--debug` 或 `--backend rust` 一起使用。
 
 ## 如何与 C 程序交换结构体
+
+如果我们已经有了描述头文件的 JSON 数据，就可以用[绑定生成器](bindgen.md)生成函数声明，并且用 C 编译器核对结构体的布局。
 
 我们接下来会使用 Clang 编译 [C 代码](../examples/ffi/layout.c)，再把目标文件链接到 [Eidos 程序](../examples/ffi/layout.eidos)。C 函数将会调用 Eidos 导出的 `ed_transpose`，并且把交换字段后的结构体返回给 Eidos。程序将会打印 `(7, 42)`。
 
