@@ -17,7 +17,7 @@
 
 这个仓库已经收录了[自举的 Eidos 编译器](compiler)、[原生运行时](runtime/native)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.zh-CN.md)。
 
-我们可以从 [Eidos 1.10.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包。我们[启用工具包](docs/compiler.md#我们怎样使用独立工具包)后，就可以使用解释器。如果我们要运行标有 1.11.0 的示例，就需要用 LLVM 和 LLD 从当前仓库的源码[构建开发版编译器和运行时](docs/compiler.md#我们怎样用-eidos-重建编译器)。
+我们可以从 [Eidos 1.11.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包。我们[启用工具包](docs/compiler.md#我们怎样使用独立工具包)后，就可以使用解释器。
 
 我们在修改代码后可以再次运行 `eidosc check .`。[编译器](docs/compiler.md#如何检查执行能力和重复检查的开销)会跨进程复用上一次成功的检查结果。我们可以加上 `--cache-stats` 查看复用情况。
 
@@ -76,4 +76,4 @@ main :: () {
 - [Direct3D 11 示例](examples/triangle/README.md)调用了 Win32 和 DXGI，在窗口中绘制了一个彩色三角形。
 - [软光栅渲染器](examples/cornell/README.md)完全用 Eidos 编写，在 CPU 上渲染了 Cornell Box。
 
-[版本记录](changelogs/1.10.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)
+[版本记录](changelogs/1.11.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)

@@ -72,7 +72,7 @@ An expression macro receives unevaluated syntax. For a literal, `duplicate` emit
 
 ## Reuse a view after a model change
 
-Use the [1.11.0 development compiler](compiler.md#rebuild-with-eidos) for `@tracked` and `@trackedExplain`. `@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
+Use the [1.11.0 SDK](compiler.md#use-the-standalone-sdk) for `@tracked` and `@trackedExplain`. `@tracked(view)` returns a function that produces the view result and a validator for the fields it read. Call the validator with the next model.
 
 ```text
 Player :: union { Player(lyrics: bool, title: Text, line: Text, seconds: i32) }
@@ -115,7 +115,7 @@ The first check returns an empty array, so you can reuse the result. The second 
 
 ## Skip elements that do not match
 
-With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `case` in an `@collect` generator to filter by pattern. In 1.10.0, use `Array.filterMap` with `match`.
+With the [1.11.0 SDK](compiler.md#use-the-standalone-sdk), use `case` in an `@collect` generator to filter by pattern. In 1.10.0, use `Array.filterMap` with `match`.
 
 ```eidos
 main :: () {

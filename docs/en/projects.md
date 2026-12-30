@@ -245,7 +245,7 @@ The [formatter](../../compiler/src/format.eidos) checks tokens and comments and 
 
 ### Align nearby code
 
-Use the [1.11.0 development compiler](compiler.md#rebuild-with-eidos) for alignment, `eidosfmt.toml`, standard input and selection formatting. Its formatter aligns consecutive bindings at the same indentation level. In this example, lining everything up with `lastSuccessfulRefresh` would exceed the default padding limit. The bindings on either side form separate groups.
+Use the [1.11.0 SDK](compiler.md#use-the-standalone-sdk) for alignment, `eidosfmt.toml`, standard input and selection formatting. Its formatter aligns consecutive bindings at the same indentation level. In this example, lining everything up with `lastSuccessfulRefresh` would exceed the default padding limit. The bindings on either side form separate groups.
 
 ```eidos
 main :: () {
@@ -300,7 +300,7 @@ For scripts, `eidosc fmt -` reads UTF-8 source from standard input and writes th
 
 In [VS Code](../../editors/vscode/README.md), run `Eidos: Format Document` or `Eidos: Format Selection`. In Neovim, both `eidos.nvim` and `eidosc.nvim` support `:EidosFormat` for the entire buffer and `:3,8EidosFormat` for lines 3 through 8. To format on save, enable `editor.formatOnSave` in VS Code or `format_on_save` in Neovim.
 
-Both editors use unsaved text and project settings. Explicit plugin options override the corresponding project settings. A selection ending in column zero excludes that line. If your editor still uses 1.10.0, point its compiler setting to the rebuilt `stage3` executable to format a selection.
+Both editors use unsaved text and project settings. Explicit plugin options override the corresponding project settings. A selection ending in column zero excludes that line. If your editor still uses 1.10.0, point its compiler setting to the compiler in the 1.11.0 SDK to format a selection.
 
 You can format a complete function while another function is unfinished. If the server cannot parse the declarations around the selection independently, it leaves the selection unchanged. Whole-document formatting still requires a syntactically valid file.
 

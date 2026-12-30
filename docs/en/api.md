@@ -1080,7 +1080,7 @@ The example returns `(Ok(41), Err(Closed))`. The saved callback can still run, b
 
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
 
-With the [1.11.0 development compiler](compiler.md#rebuild-with-eidos), use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
+With the [1.11.0 SDK](compiler.md#use-the-standalone-sdk), use `Async.withResourceTask(work, release, body)` when a worker returns a resource that needs explicit cleanup. The `body` callback receives the task. Only one call to `Async.takeResource(task, wait)` can claim the result. A successful caller takes responsibility for cleanup. Trying to claim the same completed result again within the scope returns `Closed`. A timeout permits another attempt.
 
 For an unclaimed result, `release` runs once on the calling thread after the worker exits and before the scope returns. This includes an error returned by `body` and a result that arrives after `Async.cancelResource(task)` requests cancellation. Cancellation is cooperative. If starting the task fails, you receive `SpawnFailed` and none of the three callbacks runs.
 
@@ -1312,7 +1312,7 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 Inside a macro, `literalText` and `literalInteger` extract a text or `i32` literal when present. `letIn` introduces a local binding. A type-directed macro can examine constructors with `variantsOf`. A deriver can inspect validation annotations with `fieldRules`. See [macros](macros.md) for examples.
 
-The 1.11.0 development compiler adds `Syntax.matchPattern`. It constructs a function that evaluates the supplied fallback if the pattern fails. See [filtering with `case`](macros.md#skip-elements-that-do-not-match).
+The 1.11.0 compiler adds `Syntax.matchPattern`. It constructs a function that evaluates the supplied fallback if the pattern fails. See [filtering with `case`](macros.md#skip-elements-that-do-not-match).
 
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)

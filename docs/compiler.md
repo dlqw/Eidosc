@@ -1,10 +1,10 @@
 # 如何使用 eidosc
 
-独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。我们可以运行 `eidosc --version` 确认当前使用的版本。如果我们要运行标有 1.11.0 的示例，就需要从当前仓库的源码[构建开发版编译器](#我们怎样用-eidos-重建编译器)。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
+独立工具包已经包含了[自举编译器](../compiler/src/main.eidos)。我们可以运行 `eidosc --version` 确认当前使用的版本。如果程序需要生成 Rust 源码，开发者仍然可以使用 `--emit rust`。
 
 ## 我们怎样使用独立工具包
 
-我们先从 [Eidos 1.10.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。
+我们先从 [Eidos 1.11.0 发布页](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0)下载适用于 Windows x64、Linux x64 或 Linux ARM64 的工具包，然后将它解压到一个新目录中。
 
 如果我们使用 Windows，就可以在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
 
@@ -110,7 +110,7 @@ eidosc check . --offline --fix --json
 
 #### 我们怎样简化模式和字段操作
 
-使用 1.11.0 开发版时，我们可以先用 `--check` 查看当前项目中哪些文件可以简化，再用 `--write` 写入修改。我们也可以把 `.` 换成单个 `.eidos` 文件的路径。
+使用 1.11.0 时，我们可以先用 `--check` 查看当前项目中哪些文件可以简化，再用 `--write` 写入修改。我们也可以把 `.` 换成单个 `.eidos` 文件的路径。
 
 ```sh
 eidosc simplify . --check
@@ -285,7 +285,7 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 
 ## 我们怎样测量大型值的复制和主线程的栈用量
 
-使用 1.11.0 开发版时，我们可以先把[大型记录示例](#我们怎样查看大型记录的传递和更新)保存为 `style.eidos`，再运行下面的命令。编译器默认会关闭运行时测量。启用 `--runtime-metrics` 后，程序会在正常退出时向标准错误流写入两行统计，标准输出仍会显示 `(10, 15)`。
+使用 1.11.0 时，我们可以先把[大型记录示例](#我们怎样查看大型记录的传递和更新)保存为 `style.eidos`，再运行下面的命令。编译器默认会关闭运行时测量。启用 `--runtime-metrics` 后，程序会在正常退出时向标准错误流写入两行统计，标准输出仍会显示 `(10, 15)`。
 
 ```sh
 eidosc run style.eidos --offline --runtime-metrics
@@ -397,7 +397,7 @@ eidosc build examples/inventory --offline --adaptive --explain-cache --cache-sta
 eidosc run examples/inventory --offline --no-incremental
 ```
 
-### 1.11.0 开发版怎样支持增量调试构建和并行编译
+### 1.11.0 怎样支持增量调试构建和并行编译
 
 我们可以用 `eidosc build . --debug --incremental --cache-stats` 查看调试构建复用了哪些构建结果。如果编译器直接复用了全部目标文件，输出中就可能没有函数统计。调试构建和优化构建会分别保存缓存。调试构建仍然不支持 `--adaptive`。
 

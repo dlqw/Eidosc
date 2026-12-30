@@ -1,10 +1,10 @@
 # The Eidos compiler
 
-Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. Run `eidosc --version` to check which compiler is active. For examples marked 1.11.0, [build the development compiler](#rebuild-with-eidos) from this checkout. The optional `--emit rust` backend still generates Rust source.
+Use the [self-hosted compiler](../../compiler/src/main.eidos) in the standalone SDK. Run `eidosc --version` to check which compiler is active. The optional `--emit rust` backend still generates Rust source.
 
 ## Use the standalone SDK
 
-Download the [Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. Extract the archive into a new directory. In PowerShell, run `& .\Enable-Eidos.ps1` from the extracted directory. The script selects this SDK for the current session and runs `eidosc doctor`. If an old launcher still takes precedence, check `Get-Command eidosc -All`. The selected executable should be the SDK's `bin\eidosc.exe`.
+Download the [Eidos 1.11.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0) for Windows x64, Linux x64 or Linux ARM64. Extract the archive into a new directory. In PowerShell, run `& .\Enable-Eidos.ps1` from the extracted directory. The script selects this SDK for the current session and runs `eidosc doctor`. If an old launcher still takes precedence, check `Get-Command eidosc -All`. The selected executable should be the SDK's `bin\eidosc.exe`.
 
 On Linux, run these commands from the extracted directory. In either shell, you can then change to a project directory and run `eidosc help` or `eidosc learn`. The interpreter works without LLVM.
 
@@ -105,7 +105,7 @@ The second command edits the project's source files. It can insert a missing sem
 
 #### Simplify patterns and field operations
 
-In the 1.11.0 development build, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
+In the 1.11.0 release, use `--check` to list files that can be simplified and `--write` to apply the changes. Replace `.` with a single `.eidos` file to limit the scope.
 
 ```sh
 eidosc simplify . --check
@@ -259,7 +259,7 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 
 ## Measure large value copies and main-thread stack usage
 
-With the 1.11.0 development compiler, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
+With the 1.11.0 compiler, save the [large record example](#inspect-large-record-arguments-and-updates) as `style.eidos` and run the command below. Runtime measurements are off by default. With `--runtime-metrics`, the program prints two lines to standard error on normal exit. Standard output still shows `(10, 15)`.
 
 ```sh
 eidosc run style.eidos --offline --runtime-metrics

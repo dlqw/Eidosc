@@ -76,7 +76,7 @@ Get-Content -Raw -Encoding utf8 target/limits.json
 
 ## 比较解释器和原生程序的输出
 
-我们可以先用 `eidosc fmt examples/inventory --check` 检查排版。因为 1.11.0 开发版新增了[局部对齐规则](../../docs/projects.md#怎样对齐相邻的代码)，所以它可能会列出需要调整的文件并返回退出码 `1`。这项检查不会改写源码，也不会影响下面的构建。
+我们可以先用 `eidosc fmt examples/inventory --check` 检查排版。因为 1.11.0 新增了[局部对齐规则](../../docs/projects.md#怎样对齐相邻的代码)，所以它可能会列出需要调整的文件并返回退出码 `1`。这项检查不会改写源码，也不会影响下面的构建。
 
 ```powershell
 & $compiler build $project --locked -o target/inventory.exe

@@ -1061,7 +1061,7 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, 
 
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
 
-[1.11.0 开发版](compiler.md#我们怎样用-eidos-重建编译器)已经提供了 `Async.withResourceTask(work, release, body)`，用于管理工作线程返回的、需要显式释放的资源。程序会把任务交给 `body`。只有一次 `Async.takeResource(task, wait)` 可以成功接管结果。接管成功后，调用方将负责释放资源。在作用域内再次接管同一个已完成的结果时，调用方会收到 `Closed`。等待超时后，调用方仍然可以重试。
+[1.11.0](compiler.md#我们怎样使用独立工具包)已经提供了 `Async.withResourceTask(work, release, body)`，用于管理工作线程返回的、需要显式释放的资源。程序会把任务交给 `body`。只有一次 `Async.takeResource(task, wait)` 可以成功接管结果。接管成功后，调用方将负责释放资源。在作用域内再次接管同一个已完成的结果时，调用方会收到 `Closed`。等待超时后，调用方仍然可以重试。
 
 如果调用方没有接管资源，程序就会在工作线程退出后、作用域返回前，在调用线程上执行一次 `release`。即使 `body` 返回了错误，或者工作线程在 `Async.cancelResource(task)` 请求取消后才返回资源，这条规则仍然适用。取消需要工作线程配合。任务创建失败时，程序会返回 `SpawnFailed`，并且不会调用这三个回调。
 
@@ -1295,7 +1295,7 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 
 宏可以用 `literalText` 和 `literalInteger` 提取文本或 `i32` 字面量。`letIn` 会引入局部绑定。依赖类型的宏可以通过 `variantsOf` 获取构造器。派生宏可以通过 `fieldRules` 读取验证规则。[宏指南](macros.md)提供了使用示例。
 
-1.11.0 开发版已经提供了 `Syntax.matchPattern`。它生成的函数会在模式匹配失败时计算备用表达式。[`case` 的筛选示例](macros.md#怎样跳过不匹配的元素)展示了这种用法。
+1.11.0 已经提供了 `Syntax.matchPattern`。它生成的函数会在模式匹配失败时计算备用表达式。[`case` 的筛选示例](macros.md#怎样跳过不匹配的元素)展示了这种用法。
 
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)

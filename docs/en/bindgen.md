@@ -2,7 +2,7 @@
 
 The generator in this checkout reads a JSON description of a C header and writes Eidos declarations. Supply the JSON yourself or use an extractor that produces the same format. Passing a C header directly will fail.
 
-This example uses the Eidos 1.11.0 development compiler, the .NET 10 SDK and Clang. The generator builds separately from the compiler. [Set up the compiler](compiler.md) and run the commands from the repository root.
+This example uses the Eidos 1.11.0 compiler, the .NET 10 SDK and Clang. The generator builds separately from the compiler. [Set up the compiler](compiler.md) and run the commands from the repository root.
 
 ## Describe a C interface
 

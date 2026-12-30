@@ -17,7 +17,7 @@ In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, 
 
 This repository contains the [self-hosted Eidos compiler](compiler), [native runtime](runtime/native), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
 
-[Download the Eidos 1.10.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.10.0) for Windows x64, Linux x64 or Linux ARM64. [Activate the SDK](docs/en/compiler.md#use-the-standalone-sdk) to use the interpreter. To try examples marked 1.11.0, [build the development compiler and runtime](docs/en/compiler.md#rebuild-with-eidos) from this checkout with LLVM and LLD.
+[Download the Eidos 1.11.0 SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.11.0) for Windows x64, Linux x64 or Linux ARM64. [Activate the SDK](docs/en/compiler.md#use-the-standalone-sdk) to use the interpreter.
 
 After an edit, run `eidosc check .` again. The [checker](docs/en/compiler.md#measuring-checks-and-memory-use) can reuse a successful check across processes. Add `--cache-stats` to see what it reused. To see where the compiler eliminated a temporary array, run `eidosc build examples/inventory --offline --performance-report`. The [report](docs/en/compiler.md#locate-costs-in-source-code) points to the fold over the input lines.
 
@@ -74,4 +74,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.10.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.11.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

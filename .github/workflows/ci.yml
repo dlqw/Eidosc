@@ -170,6 +170,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
 
+      - name: Save verified native binaries for release packaging
+        if: startsWith(github.head_ref, 'feat/eidos-') && endsWith(github.head_ref, '-release')
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/rebuilt/stage3/${{ matrix.binary }}
+            ${{ runner.temp }}/rebuilt/stage3/runtime.o
+          if-no-files-found: error
+          retention-days: 7
+
   tools:
     runs-on: ubuntu-24.04
     permissions:
